@@ -137,33 +137,108 @@ All three types can coexist in the dictionary (when the world has genuinely diff
        - While any active `Edge` between already-activated nodes can start a new interneuron (strength ≥ 3, free neuron slot): pick the single best standing relation (efficiency first, tie-break `static > periodic > scaling`) → check `R43` reuse or allocate one interneuron `n` → **immediately Fit & Elect `n`** (guaranteed ≥ 1 call, covers its edges & lifts neighboring active `Edge`s in place—no fake `claimed` set, no unused interneurons).
        - Once no more edges of already-activated nodes can start a function, activate the newly created calls together (so peer calls like `#WhiteRow` and `#BlackRow` already have their edges lifted on both ends before writing history rows) and continue if new standing edges qualify.
 
+### 4.2 Storage Schema, Continuous Single-End Functions & LIFO Cycles
+*(Focusing on **Static** relations first; `Scaling`, `Periodic`, and `R52` refactoring layer cleanly onto `RelStackFrame` afterward.)*
+
+- **Continuous single-end chains & pure cycles (no branching trees inside a function):**
+  - A function is strictly a **single continuous 1D chain** (`is_cycle = false`) or a **pure 1D cycle** (`is_cycle = true`)—never a branching tree and never a tail hanging off a cycle. (Branching shapes like `T`/`E` and lollipop patterns like `6` or `a b (c d e)+` compose hierarchically across levels.)
+  - **No separate `nodes` array or `node_a`/`node_b` foreign keys needed:** `rels[i]` flows directly into `rels[i + 1]` with the exact invariant **`rels[i].end_b.top.neuron == rels[i + 1].end_a.top.neuron`** (sharing the same Call activation on the board, even if entered at one step/phase and exited at another, e.g. a square's 4 bars).
+  - **Decision 4 (Canonical 2D ordering) solved automatically:** the continuous chain order `0..K-1` *is* the canonical activation order, even in space. No `direction` flag needed on nodes because the stack already preserves each child call's own phase/step.
+- **Monotonic `PhaseId`s (immune to phase-meaning drift):**
+  - Each node slot in `FuncDef` holds a monotonic, never-reused `phase_id: u32` (`phases: Vec<PhaseId>`, `next_phase_id: u32`).
+  - `RelStackFrame` stores **`(neuron, phase_id, lap)`** for Static relations (rather than raw `step`), so popping `White` (`phase_id = 3`) and pushing `Black` (`phase_id = 4`) can never collide in connections (`D25`) or higher-level relations (and the lower stack frame also guards against mismatches).
+- **Strict LIFO growth & cycle opening (no origin shifts, no renumbering, no splits):**
+  - **Join = `rels.push(r)`** at the single end (`rels.last().end_b`). A relation may close a cycle **only** by landing back on `phase 0` (putting every relation on the cycle); closing onto an interior node is forbidden (expressibility rule—no synthetic history splits).
+  - **Leave = `rels.pop()`** from the single end only—for **both** chains and cycles! A cycle opens **only** by popping its closing relation (`rels.last()`). Therefore `phase 0` (origin) never changes, `rels` never rotates/reverses, and phases never renumber.
+- **Complete Schema (`Board` + `Neuron`):**
+  ```text
+  // ── Board (ephemeral, spans S frames) ──
+  Activation { id: ActId, neuron: NeuronId, pos: Pos, strong: bool, covers: Vec<ActId> } // stretch = covers.len().max(1)
+  Edge { id: EdgeId, offset: Offset, end_a: Vec<EdgeStackFrame>, end_b: Vec<EdgeStackFrame> } // Unique: {base_a, base_b}
+  EdgeStackFrame { act: ActId, phase_id: PhaseId, lap: u32, step: u32, proportion: Option<(u32, u32)> }
+  // Board indexes: edge_by_base, edges_by_act (top of stack), edges_by_neuron_level (both ends, every level), unactivated
+
+  // ── Neuron (durable, partitioned across Region / Column) ──
+  Neuron {
+      def:         Option<FuncDef>,                                         // Interneurons only (or Vec for R43 reuse)
+      listeners:   HashMap<(NeuronId, Offset), Vec<NeuronId>>,              // Outgoing axons (Finding R53)
+      exact_rels:  HashMap<FuncRelKey, NeuronId>,                           // D36 global uniqueness (on canonical end)
+      used_by:     Vec<(NeuronId, u32 /* stack_level */)>,                  // R38 cascade & stack queries
+      history:     VecDeque<HistoryRow>,                                    // D18 bounded ring of H rows
+      hist_index:  HashMap<(NeuronId, Offset), Vec<RowSeq>>,                // D47 outside edge counts
+      inner_index: HashMap<RelId, Vec<(RowSeq, f32)>>,                      // Calls only: inside relation hit/miss index
+      connections: HashMap<(PhaseId, NeuronId, PhaseId, Offset), Conn>,     // D25 future connections
+  }
+
+  FuncDef {
+      rels:          Vec<FuncRelation>,  // continuous chain; Join = push, Leave = pop
+      phases:        Vec<PhaseId>,       // monotonic phase_id per node slot (never reused)
+      next_phase_id: u32,
+      is_cycle:      bool,               // if true: rels.last().end_b closes back onto phase 0
+  }
+
+  FuncRelation {
+      rel_id: RelId,                     // local monotonic ID per unique FuncRelKey in this Neuron
+      offset: Offset,                    // base touch-point offset, oriented ALONG the chain (end_a -> end_b)
+      end_a:  Vec<RelStackFrame>,        // bottom (base) -> top
+      end_b:  Vec<RelStackFrame>,        // bottom (base) -> top
+  }
+
+  RelStackFrame { neuron: NeuronId, phase_id: PhaseId, lap: u32 } // Static-only baseline (extends to RelSpec later)
+
+  HistoryRow {
+      act:   ActId,
+      phase: PhaseId,                    // phase of N that fired (0 for base)
+      edges: Vec<EdgeSnapshot>,          // outside active Edges touching this activation (full stacks)
+      inner: Vec<(RelId, f32)>,          // Calls only: inside relations of N -> observed score (1.0 hit / 0.0 fail / 1-err)
+  }
+  ```
+
 ---
 
-## 5. Open Design Decisions (Next Up)
+## 5. Decisions 2 & 3 — Direction-Only Offsets, Symmetric Stack Error & Cartoonization
 
-To work through one by one before editing `algorithm.md` and rewriting code:
+**Status:** Locked!
 
-1. **Decision 1b (cont.) — Function `Relation` Structures, Keys, Transitions & Indexing:**
-   - Exact structure and uniqueness key for `Relation` (including reduced rational `(num, den)` vs float for `Scaling`).
-   - Exact end/level indexes on `Board` and Neurons (finding from either end at any stack level).
-   - Exact mechanics of `Update existing interneurons` (`join` / `leave` / `upgrade` transitions between `static`, `periodic`, and `scaling`).
-2. **Decision 2 — 0.5-Per-End Error Weighting:**
-   - Error is calculated on both ends, each worth `0.5` (perfect match saves `1` edge).
-   - Decide what happens when one end is a **base neuron** (always `0` error): if the call end is at the completely opposite end (`error = 1.0`), does `0.5 * 1.0 + 0.5 * 0.0 = 0.5` still count as a match saving `0.5` edges, or should either end hitting `1.0` fail the match (or should a base-to-call relation weight the single call end at `1.0`)?
-3. **Decision 3 — Multi-Level Stack Error & Identity:**
-   - How per-level errors across a multi-level stack combine with relation types (`static`, `periodic`, `scaling`) into each end's `0.5` error budget.
-   - How matching handles stacks of different depths or different intermediate neurons (e.g. noisy parse where a lower-level call differed or didn't fire).
-   - How to prevent history/dictionary fragmentation across varying bottom-up parses.
-4. **Decision 4 — Canonical Step Ordering in 2D Space:**
-   - Replace history-dependent insertion order (`1..=nodes.len()`) with a deterministic canonical ordering of nodes in 2D space for chains, branching trees (`T`, `+`), and closed shapes (squares/loops).
-5. **Decision 5 — Touch-Point Offsets & Expansion (`R28`):**
-   - Resolve the offset contradiction between lifting (base touch-point offset) and expansion (call-origin offset): compute child call positions during expansion from touch-point offset + both ends' phases/steps.
+- **Direction-only offsets (`{-1, 0, +1}` per shared dimension):**
+  - Because every `Edge` is born at the base level (radius `1`), every `Edge` and `Relation` `offset` has components strictly in `{-1, 0, +1}`—never arbitrary multi-step distances.
+  - **`reach` is NOT needed for recognition** (base activations see `{-1, 0, +1}`; higher calls see only edges lifted onto them). `reach` / `span_s` remain only for future `Connections` (`D25`) and board retention span (`D9`).
+- **Hard precondition for candidate matching:**
+  - **`offset`** must match (`{-1, 0, +1}^d`).
+  - **Top `(neuron, phase_id)`** must match on both ends (prevents `W–W` firing on top of `Digit2`/`Digit4`, prevents `Square@p0` confusing with `Square@p2`, and keeps Finding `R53` O(1)).
+  - **Top call `spec_error < 1.0`** on both ends (for Static: top `(neuron, phase_id, lap)` must match, preventing `┌` `H@(p0, lap 0)` from swallowing `┐` `H@(p0, lap 3)`; for Scaling later: opposite ends `0.0` vs `1.0` fail while `0.55` vs `0.85` still partial-fits and cartoonizes).
+  - Still works cleanly for `x-y` alternation: on Frame 7 (`[y3, C1(F1)] ← [x4]`), `C1(F1)` is at the top of `end_a`, so Fitting sees `C1(F1)` at the top to extend its lap, and Grouping strips `C1(F1)` off the top to expose `y3` and close the cycle.
+- **Symmetric union stack error (linear interpolation over `[0, 1]`):**
+  - Replaces the flawed `0.5`-per-end split.
+  - Everything below the top hard gate has **no hard gate**—align `rel_stack` and `obs_stack` on each end in order by matching `neuron` (scoring the top call's `spec` plus every level below top, including base level `0`):
+    - **Matched level** (`neuron` in both stacks) → `1` unit, error = `spec_error(rel.spec, obs) ∈ [0.0, 1.0]` (`0` for `Base`; `0`/`1` for `Static`; `|obs - want|` for `Scaling` later).
+    - **Missing level** (in `Relation`, absent from `Edge`) → `1` unit, error = `1.0`.
+    - **Extra level** (in `Edge`, absent from `Relation`) → `1` unit, error = `1.0`.
+  - Overall error across both ends combined:
+    $$\text{error} = \frac{\sum \text{unit\_errors}}{\text{matched} + \text{missing} + \text{extra}}$$
+    *(Everything fits → `0.0`; nothing fits → `1.0`; symmetric for missing vs. extra stack levels.)*
+- **Coverage exclusivity & Cartoonization:**
+  - Edges covered via error fit leave the active board and cannot be claimed by another function.
+  - **Structural cartoonization** (distilling a shape like digit `4` down to its core lines) already occurs naturally via `Join` (adding consistent core lines) and `Leave` (pruning inconsistent noisy strokes) over `H` partial-fit calls.
+  - **Future note — Geometric cartoonization (when `Scaling` is designed):** recording the concrete matched observation in `inner` lets a `Scaling` relation drift its target proportion to the **median** of its `H` matched calls whenever that strictly raises `worth` (L1-optimal, zero free parameters)—automatically distilling a lopsided first example into the prototypical core shape.
+
+---
+
+## 6. Open Design Decisions (Next Up)
+
+To work through before editing `algorithm.md` and rewriting code:
+
+1. **Decision 5 — Touch-Point Offsets & Expansion (`R28`):**
+   - Resolve the offset contradiction between lifting (base `{-1, 0, +1}` touch-point offset) and expansion (call-origin offset): compute child call positions during expansion from touch-point offset + both ends' phases/laps/steps.
    - Note for later exploration: whether spatial functions can expand bidirectionally from any touched node.
+2. **Finalizing Static Function Lifecycle Details:**
+   - Confirm `Join` without retroactive `cover_by_join`, `Merge` (leaf-stealing vs. hierarchy-only), and `Leave`.
+3. **Layering `Scaling`, `Periodic`, and `R52` Refactoring** onto the locked Static foundation (including geometric cartoonization via median).
 
 ---
 
-## 6. Execution Plan (Once All Decisions Are Locked)
+## 7. Execution Plan (Once All Decisions Are Locked)
 
-1. Apply all locked decisions to [algorithm.md](algorithm.md).
+1. Apply all locked decisions to [algorithm.md](algorithm.md) (and update [algorithm-xy.md](algorithm-xy.md) for 1-call temporal coverage + stack cycle closing).
 2. Run a full consistency & contradiction-cleanup pass over `algorithm.md` (resolving all Section 1.2 contradictions).
-3. Design and implement the clean Rust architecture in `brain/brain-core` (`Board`, first-class `Edge`s, `Relation`s, typed stack frames, clean `ElectionState`, no `Pos` bit-packing or shadow maps).
+3. Design and implement the clean Rust architecture in `brain/brain-core` (`Board`, first-class `Edge`s, neuron-owned `FuncDef`s / `Relation`s, typed stack frames, direction-only offsets, no `Pos` bit-packing or shadow maps).
