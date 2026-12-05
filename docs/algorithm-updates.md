@@ -208,7 +208,10 @@ All three types can coexist in the dictionary (when the world has genuinely diff
   - **`offset`** must match (`{-1, 0, +1}^d`).
   - **Top `(neuron, phase_id)`** must match on both ends (prevents `W–W` firing on top of `Digit2`/`Digit4`, prevents `Square@p0` confusing with `Square@p2`, and keeps Finding `R53` O(1)).
   - **Top call `spec_error < 1.0`** on both ends (for Static: top `(neuron, phase_id, lap)` must match, preventing `┌` `H@(p0, lap 0)` from swallowing `┐` `H@(p0, lap 3)`; for Scaling later: opposite ends `0.0` vs `1.0` fail while `0.55` vs `0.85` still partial-fits and cartoonizes).
-  - Still works cleanly for `x-y` alternation: on Frame 7 (`[y3, C1(F1)] ← [x4]`), `C1(F1)` is at the top of `end_a`, so Fitting sees `C1(F1)` at the top to extend its lap, and Grouping strips `C1(F1)` off the top to expose `y3` and close the cycle.
+  - **Self-Stripping Rule (for `F`'s own Call `C1` only):**
+    - *Pass 1 (Finding + Extending `C1`):* Any active `Edge` whose top frame on one end is a live Call `C1` of `F` automatically notifies **`F` itself** as a self-extension candidate (no `listeners` lookup needed). When `F` tests that edge against its next expected relation from `C1`'s tip `phase_id`, **`F` strips its own top frame `C1` off that end** (exposing the covered activation underneath, e.g., `[y1, C1(F1)]` → `[y1]`) before running the exact same hard gate and symmetric union stack error.
+    - *Pass 2 (`Join` & cycle closing on `F`):* Same rule—when `F` inspects its own Call `C1`'s outside `HistoryRow.edges` (touching `rels.last()`), `F` strips its own top frame `C1` off `C1`'s end (and off *both* ends for `HistoryRow.absorbed`) to expose the underlying edge as the candidate `FuncRelation`.
+    - **No other function may ever strip `C1`**, so `W–W` still cannot fire under `Digit2` or `Square`.
 - **Symmetric union stack error (linear interpolation over `[0, 1]`):**
   - Replaces the flawed `0.5`-per-end split.
   - Everything below the top hard gate has **no hard gate**—align `rel_stack` and `obs_stack` on each end in order by matching `neuron` (scoring the top call's `spec` plus every level below top, including base level `0`):
