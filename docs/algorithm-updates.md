@@ -39,7 +39,7 @@ This document tracks the ongoing design review and planned overhaul of [algorith
 - **First-class `Edge` instances on the `Board`:** Edges are real objects owned by `Board`, born at the base level for each adjacent pair of base activations `{base_a, base_b}` with a fixed base touch-point `offset`, and **lifted in place** as calls cover their ends.
 - **No lifecycle enum on the board:** If an `Edge` is on the board, it is active; once covered, it leaves the board.
 - **Stacks on both ends:** Each end of an `Edge` carries a stack of activations starting with the base activation at the bottom. Lifting pushes the covering call onto that end's stack in place.
-- **Raw stacks in history:** A neuron's history row (`D18`) stores an immutable observation snapshot of the full observed `Edge` stacks (copying `neuron_id`s out since activations eventually leave the board)—no third relation type needed.
+- **Raw stacks in history:** A neuron's history row (`D18`) stores the observed `Edge` stacks (copying `neuron_id`s out since activations eventually leave the board)—no third relation type needed. While an activation is still live/unfolding, new observations append to its existing row (`inner` if extended, `edges` if outside); once the activation finishes, its row is frozen.
 - **Error-fit matching:** Functions match their `Relation`s against board/history `Edge`s using error fit. A perfect match saves `1` edge; error reduces savings toward `0` (error `1` = failure). Error is evaluated across both ends.
 - **Ordered activation view:** A function represents its covered neurons activating in a canonical order, even when covering space.
 - **Strict UCAR constraint (R4):** History depth `H` remains the only free parameter—no magic constants or arbitrary thresholds.
@@ -114,10 +114,10 @@ All three types can coexist in the dictionary (when the world has genuinely diff
 - **Time = Space coverage (1 call covers an activation immediately):**
   - Covering **one** relation of an activation immediately covers that activation in **both** space and time—each activation is covered by at most **one** call.
   - **Consequences:** Lifting in place is strictly 1-to-1 everywhere (zero edge cloning/forking), no synthetic `{b, b}` shared-activation edges exist, and deadlocks (`refused`, `joined`, `jparent`, `jmembers`, `jdirty`, `joined_stash`, `mark_refused`) are structurally impossible and deleted completely.
-  - **Advancing cycles in time (`x → y → x`):** Frame 1 `x1`, Frame 2 `y1` → call `C1` covers `x1` and `y1` immediately (`phase = y`). On Frame 3 when `x2` fires, `y1` is covered by `C1`, so `x2`'s edge carries stack `[y1, C1(phase = y)]`. Fitting recognizes `C1` as a call of `F` at `phase = y` (with `y1` visible in the stack) and extends `C1` by one step/lap.
-  - **Closing a cycle in grouping:** Before `F` is a cycle (`F = x → y`), when `x2` fires after `C1(phase = y)`, `C1`'s history sees `x2` touching `y1` inside the stack—so `x2 → y1` can be offered to join and close `F` into a cycle.
-  - **Unfolding non-cycles (`a → b → c`):** On Frame 2, `C1(phase = b)` covers `a` and `b`. On Frame 3, if `c` fires, `C1` advances to `phase = c` via the stack; if `d` fires instead, `{b, d}` lifts onto `C1` (`[b, C1(phase = b)] — [d]`), preserving context identically to space.
-  - **Doc reminder:** Also update [algorithm-xy.md](algorithm-xy.md) to reflect 1-call temporal coverage and clarify how joining / closing a cycle works through the edge stack.
+  - **Advancing cycles in time (`x → y → x`):** Strict `D54` (`matches > misses`) applies everywhere with **no half-lap cycle exception**. For 2-relation `x → y → x`, Frame 1 `x1` and Frame 2 `y1` stay uncovered on the board; on Frame 3 when `x2` fires, both `x1 → y1` and `y1 → x2` match (`2 > 0`), so call `C1` covers `x1, y1, x2` immediately (`phase = x, lap = 1`). On Frame 4 when `y2` fires, `x2` is covered by `C1`, so `y2`'s edge carries stack `[x2, C1(phase = x)]`, and Fitting extends `C1` by one step/lap. (A 1-relation cycle like `W — W` has `1 > 0` right away, so it starts on `W1 — W2` and extends on `W3, W4, …`.)
+  - **Closing a cycle in grouping:** Before `F` is a cycle (`F = x → y`, 1 relation), `1 > 0` so `C1(phase = y)` covers `x1, y1` on Frame 2; on Frame 3 when `x2` fires, `C1`'s history sees `x2` touching `y1` inside the stack—so `y1 → x2` can be offered to join and close `F` into a cycle.
+  - **Unfolding non-cycles (`a → b → c → d`):** Strict `D54` waits until `> K/2` relations match (e.g., Frame 3 for `a → b → c`, covering `2/2` cleanly without stealing `a → b` from `a → b → d`; or Frame 3 for `a → b → c → d`, landing at `2/3` and extending to `d` on Frame 4 if `d` arrives, or lifting `{c, z}` onto `C1` if `z` arrives instead).
+  - **Doc reminder:** Also update [algorithm-xy.md](algorithm-xy.md) to reflect 1-call temporal coverage, strict `D54` (no half-lap cycle exception), and stack-based cycle closing.
 
 ### 4.1 Neuron-Owned Definitions & The Frame Loop (No "Levels")
 - **Interneurons own their definitions (no `FuncId` on Calls):**
@@ -260,29 +260,41 @@ All three types can coexist in the dictionary (when the world has genuinely diff
   - **Only the single LIFO end (`rels.last()`) can leave** — for both chains and cycles (a cycle opens strictly by popping its closing relation, preserving `phase 0`).
   - **Universal `with` / `without` rule across chains, closed spatial shapes, AND advancing temporal cycles:**
     - In each Call `C`'s `inner` record: every hit of relation `r` inside `C` adds `(1 - error)` to **`with`** (multi-lap calls accumulate hits per lap; ending cleanly after ≥1 lap is *not* a miss).
-    - If a Call `C` finishes with **0 hits** of `r` (e.g., a partial-fit Hollow Square missing its 4th corner, or a causal temporal `x → y → x` Call that saw `x → y` followed by `z` and never completed `y → x`), that Call adds `1` to **`without`**.
+    - If a Call `C` finishes with **0 hits** of `r` (e.g., a partial-fit Hollow Square missing its 4th corner, or a 3-relation temporal chain `a → b → c → d` that landed at `2/3` on `a → b → c` and saw `z` instead of `d`), that Call adds `1` to **`without`**.
   - **Multi-relation function (`K >= 2`):** `rels.last()` leaves when `with - without - 1 <= 0` over `F`'s `H` calls, or when its raw strength drops below `2`.
   - **Sole-relation function (`K == 1`, chain or 1-node cycle like `W — W`):** a Call only starts when that relation hits (`without == 0`), so it leaves when raw strength drops below `3` (cannot pay for 1 relation + 1 interneuron entry).
   - **Empty `FuncDef` → Decommission (`R38`):** once `rels` is empty, the interneuron is decommissioned (after Connect/Infer for the frame) and cleanly scrubbed from all `used_by` parents' `FuncDef`s, `history`, `hist_index`, and `inner_index`.
 
----
-
-## 8. Open Design Decisions (Next Up)
-
-To work through before editing `algorithm.md` and rewriting code:
-
-1. **Decision 6 — Layering `Scaling`, `Periodic`, and `R52` Refactoring** onto the locked Static foundation:
-   - Exact `RelStackFrame` spec variants (`Static`, `Periodic`, `Scaling`).
-   - Direct creation vs. in-place upgrade (`Static → Periodic`, `Static → Scaling`) and `R52` refactoring (`Static + Static → Scaling / Periodic`) with zero free parameters beyond `H`.
-   - Concrete `inner` observation recording for **geometric cartoonization** (drifting a `Scaling` target proportion to the median of its `H` matched calls when worth strictly rises).
-   - Confirm `Periodic` error baseline (exact `0`/`1`, with linear phase-distance as an isolated benchmark toggle).
-2. **Deferred / Low Priority — Expansion (`R28`) with Touch-Point Offsets:**
-   - Revisit touch-point expansion (spatial/temporal) only once recognition and the core policies need multi-level expansion.
+### 7.1 Static Edge Cases (Locked)
+1. **Strict `D54` (`matches > misses`) everywhere in Space & Time:** No half-lap cycle exception. A new Call starts only once `Σ(1 - error) > Σ(missed)`; once started, it extends step-by-step in time via the edge stack.
+2. **Per-activation `HistoryRow` live updates:** Strictly 1 `HistoryRow` per activation/Call. While a Call is still live/unfolding, new observations update its existing row in place (`inner` + `inner_index` when extended; `edges` + `hist_index` when new outside edges arrive on later frames; no-op if already evicted from `H`).
+3. **Canonical `Edge` orientation & bidirectional lookup:** Each base pair `{base_a, base_b}` spawns one `Edge` ordered deterministically (`t_a < t_b`, then `pos_a < pos_b`, then `neuron_a < neuron_b` for `offset == 0`) to prevent duplicate mirror functions in `Create`; Finding/Fitting/Join check `listeners` from both ends (`+offset` and `-offset`) so chains can walk in any direction.
+4. **Uniform Space = Time chain growth (forward in time):** Both space and time grow identically by pushing onto `rels.last()` (no special "grows toward past" rule for time, resolving the legacy `algorithm-xy.md` contradiction). `R28` expansion works in either direction along `FuncDef.rels` from any `phase_id` (walking backward from a future anchor by negating offsets, or extrapolating forward from a present prefix).
+5. **Election scoring & tie-breaking:** Greedy Election ranks eligible fits (`matches > misses`) by: (1) highest net savings `matches - misses`, (2) fewest misses/errors, (3) inside-channel before cross-channel (`R50` — flagged to benchmark with vs. without since it may be unnecessary once Space/Time are unified), (4) deterministic (`NeuronId`, `ActId`). Winning fits cover `fit.covers` immediately, absorb internal edges, lift outside edges in place, and invalidate overlapping fits.
+6. **Pass 2 wave order (`Update` → `Create` waves, never re-entering Pass 1):**
+   - **Step 2a (`Update`):** Run LIFO `Leave` and `Join` on Pass 1's activated interneurons (no retroactive `cover_by_join`).
+   - **Step 2b (`Create` waves):** Repeatedly pick the single best uncovered standing `Edge` between already-activated nodes (strength `>= 3`, not already held by any listener's `FuncDef.rels`; `is_cycle = true` immediately if `end_a == end_b` and `offset != 0`, e.g. `W — W`) → allocate 1 new interneuron → immediately Fit & Elect it on the remaining board. When no more edges between already-activated nodes qualify, activate that wave's newly created Calls together in batch (so peer calls see each other's lifted edges symmetrically when writing `HistoryRow`s), then repeat `Create` only if edges between those newly activated Calls now reach strength `>= 3` (strictly new functions, e.g., 4 `#WhiteRow`s → `#WhiteBlock`). Stop when a wave creates nothing.
 
 ---
 
-## 9. Execution Plan (Once All Decisions Are Locked)
+## 8. Deferred (Post-Static Proof-of-Concept)
 
-1. Apply all locked decisions to [algorithm.md](algorithm.md) (and update [algorithm-xy.md](algorithm-xy.md) for 1-call temporal coverage + stack cycle closing).
-2. Run a full consistency & contradiction-cleanup pass over `algorithm.md` (resolving all Section 1.2 contradictions).
-3. Design and implement the clean Rust architecture in `brain/brain-core` (`Board`, first-class `Edge`s, neuron-owned `FuncDef`s / `Relation`s, typed stack frames, direction-only offsets, no `Pos` bit-packing or shadow maps).
+Held until the Static core is updated in `algorithm.md`, rebuilt cleanly in `brain/brain-core`, and proven on tests/examples:
+
+1. **Non-Static Relations (`Scaling`, `Periodic`) & Variable Refactoring (`R52` / `D38`):**
+   - **Key insight to explore:** `Periodic` relations may reduce cleanly to static relations on cycles + a **lap variable** (`any lap` on `phase_id`), avoiding separate periodic machinery altogether.
+   - `Scaling` (spatial proportion + geometric cartoonization via median) may likewise unify with neuron/lap/phase variables under one **variable refactoring** mechanism rather than ad-hoc relation types.
+   - Until then, `RelStackFrame` stays strictly `Static { neuron, phase_id, lap }` (and `EdgeStackFrame` keeps `proportion: Option<f32>` ready for future use without adding relation-type branching).
+2. **Both-Ends Chain Growth (Future Experiment):**
+   - Extending `FuncDef.rels` from single-end `Vec` to double-ended `VecDeque` so chains can grow on both ends while `phase 0` stays fixed (monotonic `phase_id`s already support this cleanly; `step`/`lap` become signed `i32` going negative before origin).
+3. **Expansion (`R28`) with Touch-Point Offsets:**
+   - Revisit spatial/temporal expansion once recognition and the core policies need multi-level expansion.
+
+---
+
+## 9. Execution Plan
+
+1. Walk through remaining Static edge cases (Fitting, Election, Activation/History, `x-y` unfolding).
+2. Review and resolve the 6–7 design issues raised externally.
+3. Update [algorithm.md](algorithm.md) (resolving all Section 1.2 contradictions) and [algorithm-xy.md](algorithm-xy.md).
+4. Rewrite/fix `brain/brain-core` on the clean Static architecture, build, and test.
