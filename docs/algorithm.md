@@ -584,12 +584,13 @@ once each. The board is the graph of the frame as it stands, with the calls stan
 > bead is forbidden). No relation joins a closed loop. A 1-relation edge whose both ends are the same neuron at a
 > nonzero offset (`W —(+1,0)— W`, `a —(t=+1)— a`) is a 1-bead loop from creation.
 >
-> **A loop is one of two kinds:**
-> - **Advancing cycle:** Its relation offsets compose round one lap to a nonzero offset (e.g., `W —(+1,0)— W` in
->   space, or `x → y → x` in time). A lap lands on a new activation, so each Call counts `lap = 0, 1, 2, …` from
->   its own first covered activation (e.g., leftmost pixel of a bar, earliest frame of a streak).
-> - **Closed shape:** Its relation offsets compose round one lap to zero (e.g., a Hollow Square). A lap closes back
->   onto the same starting activation, so `lap` is always `0`.
+> **A loop is one of two kinds (recorded explicitly on `FuncDef` at cycle-closing time, since multi-pixel Call touch-point offsets omit internal Call spans):**
+> - **Advancing cycle (`is_closed_shape = false`):** Closes via an outside edge onto a distinct activation (or starts as a
+>   1-bead self-cycle like `W —(+1,0)— W` in space or `x → y → x` in time). A lap lands on a new activation, so each Call
+>   counts `lap = 0, 1, 2, …` from its own first covered activation (e.g., leftmost pixel of a bar, earliest frame of a streak).
+> - **Closed shape (`is_closed_shape = true`):** Closes via an absorbed internal edge (`row.absorbed`) back onto the same
+>   Call's opposite end (e.g., a Hollow Square or Filled Square). A lap closes back onto the same starting activation, so
+>   `lap` is always `0`.
 >
 > **A function is not a neighborhood.** A neighborhood is what one activation saw where it fired, bounded by `H`; a
 > function is a durable claim owned by an interneuron. What followed is in neither, and is held as connections (D25).

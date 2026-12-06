@@ -1,6 +1,6 @@
 CHURN lap 1 | stood at the start 0 | still the same 0 (0.00%) | changed 0 | gone 0 | started in the lap 9 | removed in the lap 8 | stand at the end 1
 CHURN lap 2 | stood at the start 1 | still the same 0 (0.00%) | changed 1 | gone 0 | started in the lap 1 | removed in the lap 0 | stand at the end 2
-CHURN lap 3 | stood at the start 2 | still the same 1 (50.00%) | changed 1 | gone 0 | started in the lap 1 | removed in the lap 0 | stand at the end 3
+CHURN lap 3 | stood at the start 2 | still the same 2 (100.00%) | changed 0 | gone 0 | started in the lap 1 | removed in the lap 0 | stand at the end 3
 CHURN lap 4 | stood at the start 3 | still the same 2 (66.67%) | changed 1 | gone 0 | started in the lap 1 | removed in the lap 0 | stand at the end 4
 CHURN lap 5 | stood at the start 4 | still the same 3 (75.00%) | changed 1 | gone 0 | started in the lap 1 | removed in the lap 0 | stand at the end 5
 CHURN lap 6 | stood at the start 5 | still the same 4 (80.00%) | changed 1 | gone 0 | started in the lap 0 | removed in the lap 0 | stand at the end 5
@@ -8,7 +8,7 @@ CHURN lap 7 | stood at the start 5 | still the same 5 (100.00%) | changed 0 | go
 CHURN lap 8 | stood at the start 5 | still the same 5 (100.00%) | changed 0 | gone 0 | started in the lap 0 | removed in the lap 0 | stand at the end 5
 CHURN lap 9 | stood at the start 5 | still the same 5 (100.00%) | changed 0 | gone 0 | started in the lap 0 | removed in the lap 0 | stand at the end 5
 CHURN lap 10 | stood at the start 5 | still the same 5 (100.00%) | changed 0 | gone 0 | started in the lap 0 | removed in the lap 0 | stand at the end 5
-CHURN lap 11 | stood at the start 5 | still the same 4 (80.00%) | changed 1 | gone 0 | started in the lap 0 | removed in the lap 0 | stand at the end 5
+CHURN lap 11 | stood at the start 5 | still the same 5 (100.00%) | changed 0 | gone 0 | started in the lap 0 | removed in the lap 0 | stand at the end 5
 CHURN lap 12 | stood at the start 5 | still the same 5 (100.00%) | changed 0 | gone 0 | started in the lap 0 | removed in the lap 0 | stand at the end 5
 CHURN lap 13 | stood at the start 5 | still the same 5 (100.00%) | changed 0 | gone 0 | started in the lap 0 | removed in the lap 0 | stand at the end 5
 CHURN lap 14 | stood at the start 5 | still the same 5 (100.00%) | changed 0 | gone 0 | started in the lap 0 | removed in the lap 0 | stand at the end 5

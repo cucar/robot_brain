@@ -67,13 +67,13 @@ node apps/stocks/jobs/multi-channel-test.js
 
 **Expected output:**
 ```
-CYCLE 20 | neurons 47 | functions 35 | highest call level in the cycle 4 | the dictionary last changed at frame 240 | right KGC 91.67%, GLD 83.33%, SPY 100.00%
-inference KGC: right 187 of 239 | every bar right from cycle never
-inference GLD: right 182 of 239 | every bar right from cycle never
-inference SPY: right 188 of 239 | every bar right from cycle 19
+CYCLE 20 | neurons 34 | functions 22 | highest call level in the cycle 5 | the dictionary last changed at frame 238 | right KGC 83.33%, GLD 83.33%, SPY 83.33%
+inference KGC: right 204 of 239 | every bar right from cycle never
+inference GLD: right 200 of 239 | every bar right from cycle never
+inference SPY: right 196 of 239 | every bar right from cycle never
 ```
 
-557 of 717 bars right (77.7%) over the run.
+600 of 717 bars right (83.7%) over the run.
 
 ### More laps
 
@@ -81,11 +81,11 @@ inference SPY: right 188 of 239 | every bar right from cycle 19
 
 | command | right | of | every bar right from lap | functions |
 |---|---|---|---|---|
-| `--mode two --laps 10` (KGC, GLD) | KGC 94, GLD 93 | 118 each | never, never | 14 |
+| `--mode two --laps 10` (KGC, GLD) | KGC 94, GLD 93 | 118 each | never, never | 13 |
 | `--mode lap --laps 30` (A +1 −2 −3 +2 +3 −1, B +2 +1 −1 −3 +3 −2) | A 176, B 139 | 179 each | 4, never | 5 |
-| `--mode lap65 --laps 12` (A on six bars, B on five: they repeat together every 30) | A 250, B 277 | 359 each | never, never | 38 |
-| `--mode three --laps 100` | KGC 1068, GLD 1007, SPY 1092 | 1199 each | never, never, never | 44 |
-| `--mode three4 --laps 100 --all4` | KGC 1113, GLD 1004, SPY 1007, Q 1163 | 1199 each | 100, never, never, 93 | 71 |
+| `--mode lap65 --laps 12` (A on six bars, B on five: they repeat together every 30) | A 271, B 293 | 359 each | never, never | 35 |
+| `--mode three --laps 100` | KGC 1078, GLD 1064, SPY 1074 | 1199 each | never, never, never | 50 |
+| `--mode three4 --laps 100 --all4` | KGC 1099, GLD 1014, SPY 1033, Q 1146 | 1199 each | never, never, 99, 49 | 83 |
 
 ---
 
@@ -103,14 +103,14 @@ node apps/stocks/jobs/test.js --symbols SO,VALE,STLD,GOOGL,MU,PLTR,UUUU,PFE,CRM,
 
 **Expected output** (the end of the lap):
 ```
-TRADER lap 1 | net profit $-5147.10 | ROI -34.31% | -0.042020%/frame | Sharpe -0.39 | transaction cost $3871.44 | trades 4684
-CYCLE 1 | neurons 1182 | functions 1122 | highest call level in the cycle 3 | the dictionary last changed at frame 1000 | right SO 51.95%, VALE 51.15%, STLD 51.35%, GOOGL 49.65%, MU 48.95%, PLTR 0.00%, UUUU 55.88%, PFE 51.85%, CRM 48.85%, HAL 51.75% | net profit $-5147.10, ROI -34.31% (4684 trades)
+TRADER lap 1 | net profit $10614.24 | ROI +70.76% | +0.053524%/frame | Sharpe 0.18 | transaction cost $5958.61 | trades 4589
+CYCLE 1 | neurons 1168 | functions 1108 | highest call level in the cycle 3 | the dictionary last changed at frame 1000 | right SO 52.45%, VALE 52.65%, STLD 51.15%, GOOGL 51.75%, MU 51.65%, PLTR 0.00%, UUUU 54.07%, PFE 50.45%, CRM 51.85%, HAL 52.85% | net profit $10614.24, ROI 70.76% (4589 trades)
 ```
 
-**In one pass, the brain does not predict the next day's move.** Overall accuracy is `50.95%` (every active stock is
-around 49–56%; PLTR was not listed during 2005–2008). Net profit climbed to `+$10,055.60` at frame 900 before dropping
-to `-$5,147.10` (ROI `-34.31%`, Sharpe `-0.39`) during the 2008 crash in frames 900–1000. The 1,000-frame run takes
-about 5 minutes (`303s`).
+**In one pass, the brain does not predict the next day's move.** Overall accuracy is `51.96%` (every active stock is
+around 50–54%; PLTR was not listed during 2005–2008). Net profit climbed to `+$25,124.47` at frame 900 before dropping
+to `+$10,614.24` (ROI `+70.76%`, Sharpe `0.18`) during the 2008 crash in frames 900–1000. The 1,000-frame run takes
+about 4 minutes (`244s`).
 
 The ride is rough. The portfolio holds three stocks on 84% of the bars, nearly always fully invested, with no cash
 cushion:
@@ -184,16 +184,16 @@ node apps/stocks/jobs/test.js --symbols KGC,GOLD,SPY --episodes 5 --volume
 
 | lap | right KGC | right GOLD | right SPY | Sharpe | functions |
 |---|---|---|---|---|---|
-| 1 | 51.02% | 48.59% | 53.61% | 0.13 | 884 |
-| 2 | 51.96% | 49.75% | 53.84% | 0.83 | 1,162 |
-| 3 | 49.79% | 51.36% | 53.97% | 0.06 | 658 |
-| 4 | 52.71% | 53.53% | 53.66% | 0.69 | 496 |
-| 5 | 54.89% | 55.96% | 56.88% | 1.85 | 776 |
+| 1 | 49.70% | 50.16% | 52.42% | 0.06 | 800 |
+| 2 | 51.16% | 51.49% | 54.48% | 0.30 | 1,286 |
+| 3 | 51.31% | 50.94% | 54.16% | 0.37 | 1,602 |
+| 4 | 52.52% | 54.05% | 55.33% | 1.14 | 1,732 |
+| 5 | 53.86% | 54.22% | 56.43% | 1.14 | 1,776 |
 
-**Note (known regression on current Wavefront core):** This benchmark is currently **broken/severely regressed**
-compared to the previous build (`83.51% / 86.08% / 81.87%`, Sharpe `8.77`, `4,576` functions in ~6 min). Here it only
-reaches `55–57%` by lap 5 (Sharpe `1.85`), the dictionary collapses mid-run from `1,162` down to `496` functions on laps
-3–4, and runtime blows up to ~48 minutes due to the open temporal/Pass 2 issues tracked in
+**Note (known regression on current Wavefront core):** This benchmark is currently **regressed**
+compared to the previous build (`83.51% / 86.08% / 81.87%`, Sharpe `8.77`, `4,576` functions in ~6 min). Here the
+dictionary grows steadily without mid-run collapse (`800 → 1,776` functions), but accuracy still only reaches `54–56%`
+by lap 5 (Sharpe `1.14`) and runtime is ~42 minutes due to the open temporal/Pass 2 issues tracked in
 [algorithm-updates.md](algorithm-updates.md), [bugs.md](bugs.md), and [performance.md](performance.md). GOLD is graded
 only on its real bars, 15,234 over the five laps, against 26,864 for KGC and SPY.
 

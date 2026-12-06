@@ -61,6 +61,7 @@ fn scrub_top_neuron_from_def(def: &FuncDef, dead: NeuronId) -> Vec<FuncDef> {
                     rels: std::mem::take(&mut run_rels),
                     phases: std::mem::take(&mut run_phases),
                     is_cycle: false,
+                    is_closed_shape: false,
                 });
             }
         }
@@ -69,6 +70,7 @@ fn scrub_top_neuron_from_def(def: &FuncDef, dead: NeuronId) -> Vec<FuncDef> {
                 rels: run_rels,
                 phases: run_phases,
                 is_cycle: false,
+                is_closed_shape: false,
             });
         }
     } else {
@@ -86,6 +88,7 @@ fn scrub_top_neuron_from_def(def: &FuncDef, dead: NeuronId) -> Vec<FuncDef> {
                     rels: std::mem::take(&mut run_rels),
                     phases: std::mem::take(&mut run_phases),
                     is_cycle: false,
+                    is_closed_shape: false,
                 });
             }
         }
@@ -94,6 +97,7 @@ fn scrub_top_neuron_from_def(def: &FuncDef, dead: NeuronId) -> Vec<FuncDef> {
                 rels: run_rels,
                 phases: run_phases,
                 is_cycle: false,
+                is_closed_shape: false,
             });
         }
     }

@@ -19,26 +19,24 @@ EPISODE 9 | dictionary changed | functions 45 | right 10/10 | calls on the apex 
   episode  9: added 2 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 57 functions 45 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
 EPISODE 10 | dictionary changed | functions 45 | right 10/10 | calls on the apex per image 1.1
   episode 10: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 57 functions 45 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
-EPISODE 11 | dictionary changed | functions 45 | right 10/10 | calls on the apex per image 1.2
+EPISODE 11 | dictionary changed | functions 45 | right 10/10 | calls on the apex per image 1.1
   episode 11: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 57 functions 45 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
-EPISODE 12 | dictionary same | functions 45 | right 10/10 | calls on the apex per image 1.1
+EPISODE 12 | dictionary same | functions 45 | right 10/10 | calls on the apex per image 1.0
   episode 12: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 57 functions 45 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
-EPISODE 13 | dictionary changed | functions 46 | right 10/10 | calls on the apex per image 1.0
-  episode 13: added 1 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 58 functions 46 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
-EPISODE 14 | dictionary same | functions 46 | right 10/10 | calls on the apex per image 1.0
-  episode 14: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 58 functions 46 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
-EPISODE 15 | dictionary same | functions 46 | right 10/10 | calls on the apex per image 1.0
-  episode 15: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 58 functions 46 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
-CHANGE episode 16 image 1 | started 0 | left 0 | changed 1
-    ~ f34 #34(cycle): #27@p2(l0)→#17@p0(l1)[+0,-1,+1] ; #17@p0(l0)→#19@p1(l0)[+0,+0,+1] ; #19@p1(l0)→#27@p2(l0)[+0,+0,-1]
-EPISODE 16 | dictionary changed | functions 46 | right 10/10 | calls on the apex per image 1.0
-  episode 16: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 58 functions 46 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
-EPISODE 17 | dictionary same | functions 46 | right 10/10 | calls on the apex per image 1.0
-  episode 17: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 58 functions 46 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
-EPISODE 18 | dictionary same | functions 46 | right 10/10 | calls on the apex per image 1.0
-  episode 18: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 58 functions 46 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
-EPISODE 19 | dictionary same | functions 46 | right 10/10 | calls on the apex per image 1.0
-  episode 19: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 58 functions 46 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
+EPISODE 13 | dictionary same | functions 45 | right 10/10 | calls on the apex per image 1.0
+  episode 13: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 57 functions 45 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
+EPISODE 14 | dictionary same | functions 45 | right 10/10 | calls on the apex per image 1.0
+  episode 14: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 57 functions 45 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
+EPISODE 15 | dictionary same | functions 45 | right 10/10 | calls on the apex per image 1.0
+  episode 15: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 57 functions 45 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
+EPISODE 16 | dictionary same | functions 45 | right 10/10 | calls on the apex per image 1.0
+  episode 16: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 57 functions 45 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
+EPISODE 17 | dictionary same | functions 45 | right 10/10 | calls on the apex per image 1.0
+  episode 17: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 57 functions 45 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
+EPISODE 18 | dictionary same | functions 45 | right 10/10 | calls on the apex per image 1.0
+  episode 18: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 57 functions 45 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
+EPISODE 19 | dictionary same | functions 45 | right 10/10 | calls on the apex per image 1.0
+  episode 19: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 57 functions 45 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
 LASTEP image 0 (digit 5) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
 LASTEP image 1 (digit 0) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 2 (digit 4) | calls on the apex 1 | bare pixels on the apex 0 | levels 4
@@ -49,24 +47,24 @@ LASTEP image 6 (digit 1) | calls on the apex 1 | bare pixels on the apex 0 | lev
 LASTEP image 7 (digit 3) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
 LASTEP image 8 (digit 1) | calls on the apex 1 | bare pixels on the apex 0 | levels 3
 LASTEP image 9 (digit 4) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
-EPISODE 20 | dictionary same | functions 46 | right 10/10 | calls on the apex per image 1.0
-  episode 20: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 58 functions 46 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
-NEVERCALLED 0 of 46
-  train: 200 images | spoke 199 | right 183 (91.5% of all, 92.0% of spoken) | lessons 200 | apex/image 1.9 | neurons 58 functions 46
-  dictionary by (relations, nodes, cycle, has interneuron): {(1, 1, true, true): 11, (1, 2, false, true): 18, (2, 2, true, true): 1, (2, 3, false, true): 14, (3, 3, true, true): 2}
-    #34(cycle): #27@p2(l0)→#17@p0(l1)[+0,-1,+1] ; #17@p0(l0)→#19@p1(l0)[+0,+0,+1] ; #19@p1(l0)→#27@p2(l0)[+0,+0,-1]
+EPISODE 20 | dictionary same | functions 45 | right 10/10 | calls on the apex per image 1.0
+  episode 20: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 57 functions 45 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
+NEVERCALLED 0 of 45
+  train: 200 images | spoke 199 | right 183 (91.5% of all, 92.0% of spoken) | lessons 200 | apex/image 1.9 | neurons 57 functions 45
+  dictionary by (relations, nodes, cycle, has interneuron): {(1, 1, true, true): 11, (1, 2, false, true): 18, (2, 2, true, true): 1, (2, 3, false, true): 11, (3, 3, true, true): 4}
+    #32(cycle): #14@p0(l1)→#18@p1(l0)[+0,+1,-1] ; #18@p1(l0)→#33@p2(l0)[+0,+1,+1] ; #33@p2(l0)→#14@p0(l1)[+0,-1,+0]
+    #34(cycle): #27@p2(l0)→#17@p0(l1)[+0,-1,+1] ; #17@p0(l0)→#19@p1(l0)[+0,+0,+1] ; #19@p1(l0)→#27@p2(l0)[+0,+1,-1]
+    #42(cycle): #25@p0(l0)→#1@p1(l0)[+0,+1,-1] ; #1@p1(l0)→#41@p2(l0)[+0,+1,-1] ; #41@p2(l0)→#25@p0(l0)[+0,-1,+1]
     #46(cycle): #20@p0(l0)→#28@p1(l0)[+0,+1,-1] ; #28@p1(l0)→#38@p2(l0)[+0,-1,+1] ; #38@p2(l0)→#20@p0(l0)[+0,-1,+1]
     #22(thread): #12@p0(l3)→#13@p1(l0)[+0,+1,-1] ; #13@p1(l0)→#13@p3(l2)[+0,+1,-1]
     #27(thread): #14@p0(l2)→#13@p1(l0)[+0,+1,+1] ; #13@p1(l4)→#20@p2(l0)[+0,-1,+0]
     #29(thread): #1@p2(l0)→#15@p0(l0)[+0,+0,-1] ; #15@p0(l1)→#13@p1(l0)[+0,+1,+0]
     #30(thread): #23@p3(l0)→#12@p0(l0)[+0,+0,+1] ; #12@p0(l0)→#15@p1(l1)[+0,+0,+1]
-    #32(thread): #14@p0(l1)→#18@p1(l0)[+0,+1,-1] ; #18@p1(l0)→#33@p2(l0)[+0,+1,+1]
     #36(thread): #37@p2(l0)→#13@p0(l2)[+0,+1,+0] ; #13@p0(l0)→#23@p1(l0)[+0,+1,-1]
     #38(thread): #1@p2(l0)→#17@p0(l0)[+0,-1,-1] ; #17@p0(l1)→#1@p1(l0)[+0,+1,+0]
     #39(cycle): #14@p0(l1)→#29@p1(l0)[+0,+1,-1] ; #29@p1(l0)→#14@p0(l1)[+0,-1,+0]
-    #42(thread): #25@p0(l0)→#1@p1(l0)[+0,+1,-1] ; #1@p1(l0)→#41@p2(l0)[+0,+1,-1]
     #43(thread): #44@p2(l0)→#26@p0(l1)[+0,-1,-1] ; #26@p0(l0)→#1@p1(l0)[+0,+1,+1]
-  test: 0 images | spoke 0 | right 0 (0.0%) | apex/image 0.0 | neurons 58 functions 46
+  test: 0 images | spoke 0 | right 0 (0.0%) | apex/image 0.0 | neurons 57 functions 45
   confusion (row = digit, column = said):
     0 [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     1 [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]

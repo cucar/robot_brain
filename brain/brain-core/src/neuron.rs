@@ -319,26 +319,62 @@ impl Neuron {
         }
     }
 
-    /// Live causal update (Edge Case 2): append newly matched inner hits and absorbed edges when a live Call extends.
+    /// Live causal update (Edge Case 2): append newly matched inner hits and absorbed edges when a live Call extends,
+    /// and drop consumed (matched or absorbed) edges from `row.edges` / `hist_index` so they no longer linger
+    /// as phantom outside neighbors.
     pub fn record_live_extension(
         &mut self,
         seq: RowSeq,
         new_inner: &[(RelId, f32)],
         new_absorbed: &[EdgeSnapshot],
+        consumed_edges: &[EdgeId],
     ) {
-        let Some(row) = self.find_row_mut(seq) else {
-            return;
-        };
-        for &(rel_id, score) in new_inner {
-            // If an earlier 0.0 miss placeholder existed for `rel_id` (e.g., partial unfolding thread), replace it
-            if let Some(slot) = row.inner.iter_mut().find(|(id, s)| *id == rel_id && *s == 0.0) {
-                slot.1 = score;
-            } else {
-                row.inner.push((rel_id, score));
+        let mut stale_keys: Vec<(NeuronId, Offset)> = Vec::new();
+        {
+            let Some(row) = self.find_row_mut(seq) else {
+                return;
+            };
+            if !consumed_edges.is_empty() {
+                let mut removed_keys: Vec<(NeuronId, Offset)> = Vec::new();
+                row.edges.retain(|e| {
+                    if consumed_edges.contains(&e.edge_id) {
+                        if let Some(tb) = e.top_b() {
+                            removed_keys.push((tb.neuron, e.offset.clone()));
+                        }
+                        false
+                    } else {
+                        true
+                    }
+                });
+                for key in removed_keys {
+                    let still_has = row
+                        .edges
+                        .iter()
+                        .any(|e| e.top_b().map(|tb| (tb.neuron, e.offset.clone())).as_ref() == Some(&key));
+                    if !still_has && !stale_keys.contains(&key) {
+                        stale_keys.push(key);
+                    }
+                }
+            }
+            for &(rel_id, score) in new_inner {
+                // If an earlier 0.0 miss placeholder existed for `rel_id` (e.g., partial unfolding thread), replace it
+                if let Some(slot) = row.inner.iter_mut().find(|(id, s)| *id == rel_id && *s == 0.0) {
+                    slot.1 = score;
+                } else {
+                    row.inner.push((rel_id, score));
+                }
+            }
+            for abs in new_absorbed {
+                row.absorbed.push(abs.clone());
             }
         }
-        for abs in new_absorbed {
-            row.absorbed.push(abs.clone());
+        for key in stale_keys {
+            if let Some(list) = self.hist_index.get_mut(&key) {
+                list.retain(|&s| s != seq);
+                if list.is_empty() {
+                    self.hist_index.remove(&key);
+                }
+            }
         }
         // Keep `inner_index` synchronized for updated `rel_id`s
         for &(rel_id, score) in new_inner {

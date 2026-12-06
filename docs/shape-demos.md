@@ -31,8 +31,8 @@ node apps/shapes/jobs/shapes.js hollow 30
 |---|---|---|---|---|
 | a white horizontal line of 5 pixels in the middle row of a black 7×5 image | 29 of 30 showings | 5 | showing 6 | 1 call |
 | a white vertical line of 5 pixels in the middle column of a black 5×7 image | 29 of 30 showings | 5 | showing 7 | 1 call |
-| a 5×5 image, a black border around a white 3×3 middle | 29 of 30 showings | 8 | showing 15 | 1 call |
-| a 5×5 black border whose 3×3 middle reports nothing | 29 of 30 showings | 4 | showing 25 | 1 call |
+| a 5×5 image, a black border around a white 3×3 middle | 29 of 30 showings | 6 | showing 7 | 1 call |
+| a 5×5 black border whose 3×3 middle reports nothing | 29 of 30 showings | 4 | showing 6 | 1 call |
 
 The first showing says nothing: the brain has not yet been taught a digit. From the second on it says 0 every time,
 and at the end one call stands on the apex.
@@ -61,9 +61,9 @@ node apps/shapes/jobs/shapes.js teach23 30
 | the 3 said 3 | 28 of 30 rounds |
 | with learning off, the 2 without its digit | says 2 |
 | with learning off, the 3 without its digit | says 3 |
-| functions at the end | 17 |
+| functions at the end | 15 |
 | edges at the end | 22 |
-| the dictionary last changed | round 28 |
+| the dictionary last changed | round 9 |
 
 Each of these runs in under a second. They are the `hline`, `vline`, `filled-square`, `hollow-square` and
 `two-and-three` benchmarks; their full outputs are saved in [benchmarks/output](benchmarks/output) (see

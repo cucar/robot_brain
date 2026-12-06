@@ -31,102 +31,52 @@ struct PendingCallData {
     absorbed: Vec<EdgeSnapshot>,
 }
 
+/// Neurons touched during Pass 1, used to scope Pass 2a's Update checks.
+#[derive(Default)]
+struct FrameActivity {
+    all_neurons: FxHashSet<NeuronId>,
+    pass1_inters: FxHashSet<NeuronId>,
+}
+
+impl FrameActivity {
+    fn record(&mut self, neuron: NeuronId, kind: Kind) {
+        self.all_neurons.insert(neuron);
+        if kind == Kind::Inter {
+            self.pass1_inters.insert(neuron);
+        }
+    }
+
+    fn record_inter(&mut self, neuron: NeuronId) {
+        self.all_neurons.insert(neuron);
+        self.pass1_inters.insert(neuron);
+    }
+}
+
+/// Candidate relation proposed by Pass 2a Thread `Join` (`R50`).
+#[derive(Clone)]
+struct JoinCand {
+    /// Oriented along the thread: `back -> new` (or `back -> front`), or `new -> front`.
+    rel: FuncRelation,
+    at_back: bool,
+    closes_cycle: bool,
+    is_absorbed: bool,
+}
+
 impl Brain {
     /// Entry point for compressing the current frame (Pass 1 + Pass 2).
     pub(crate) fn recognize_frame(&mut self) {
-        let fno = self.frame_no;
         let mut pending: FxHashMap<ActId, PendingCallData> = FxHashMap::default();
-        let mut frame_activated_neurons: FxHashSet<NeuronId> = FxHashSet::default();
-        let mut pass1_activated_inters: FxHashSet<NeuronId> = FxHashSet::default();
+        let mut activity = FrameActivity::default();
 
-        // Spawn canonical direction-only base edges for the new frame's base activations
-        let prior_notifies = self.thalamus.board.spawn_base_edges(fno, &self.policy);
-        let mut extra_probe_edges: Vec<EdgeId> = Vec::new();
-        for (eid, prior_act) in prior_notifies {
-            extra_probe_edges.push(eid);
-            // Live causal update (Edge Case 2): older activation's row appends the newly arrived edge
-            if let Some(act) = self.thalamus.board.act(prior_act) {
-                let nid = act.neuron;
-                let kind = act.kind;
-                let seq_opt = act.row_seq;
-                frame_activated_neurons.insert(nid);
-                if kind == Kind::Inter {
-                    pass1_activated_inters.insert(nid);
-                }
-                if self.learning {
-                    if let (Some(seq), Some(snap)) = (
-                        seq_opt,
-                        self.thalamus.board.edge(eid).and_then(|e| e.snapshot_from(prior_act)),
-                    ) {
-                        if let Some(n) = self.thalamus.neuron_mut(nid) {
-                            n.append_live_edge(seq, snap);
-                        }
-                    }
-                }
-            }
-        }
+        let extra_probe_edges = self.spawn_and_notify_base_edges(&mut activity);
 
-        // ── Pass 1: Recognize to fixed point (zero definition mutations) ────
-        let mut waves = 0usize;
-        let mut extended_acts: Vec<ActId> = Vec::new();
-        for wave in 0..MAX_WAVES {
-            if self.thalamus.board.unactivated.is_empty() && extended_acts.is_empty() {
-                break;
-            }
-            waves = wave + 1;
-            let newly_act = self.activate_unactivated_batch(&mut pending);
-            for &aid in &newly_act {
-                if let Some(a) = self.thalamus.board.act(aid) {
-                    frame_activated_neurons.insert(a.neuron);
-                    if a.kind == Kind::Inter {
-                        pass1_activated_inters.insert(a.neuron);
-                    }
-                }
-            }
+        // Pass 1: Recognize to fixed point (zero definition mutations)
+        let mut waves = self.run_pass1_waves(&extra_probe_edges, &mut pending, &mut activity);
 
-            // Collect active edges touching `newly_act` and any in-place extended Calls (+ prior-frame edges on wave 0)
-            let mut probe_set: FxHashSet<EdgeId> = FxHashSet::default();
-            if wave == 0 {
-                probe_set.extend(extra_probe_edges.iter().copied());
-            }
-            for &aid in newly_act.iter().chain(extended_acts.iter()) {
-                if let Some(eids) = self.thalamus.board.edges_by_act.get(&aid) {
-                    probe_set.extend(eids.iter().copied());
-                }
-            }
-            extended_acts.clear();
-            let probe_edges: Vec<EdgeId> = probe_set.into_iter().collect();
-            if probe_edges.is_empty() {
-                break;
-            }
-
-            let fits = find_and_fit(&self.thalamus, &probe_edges, None);
-            if fits.is_empty() {
-                break;
-            }
-            let elected = elect_fits(&mut self.thalamus, fits, fno, self.same_channel_tiebreak);
-            if elected.is_empty() {
-                break;
-            }
-            for e in &elected {
-                if e.is_extension {
-                    pass1_activated_inters.insert(e.neuron);
-                    frame_activated_neurons.insert(e.neuron);
-                    extended_acts.push(e.call_id);
-                }
-            }
-            let lifted_inters = self.apply_elected_calls(elected, &mut pending);
-            for nid in lifted_inters {
-                pass1_activated_inters.insert(nid);
-                frame_activated_neurons.insert(nid);
-            }
-        }
-
-        // ── Pass 2: Learn strictly on what remains (never re-enters Pass 1) ─
+        // Pass 2: Learn strictly on what remains (never re-enters Pass 1)
         if self.learning {
-            self.update_pass_2a(&frame_activated_neurons, &pass1_activated_inters);
-            let create_waves = self.create_pass_2b(&mut pending);
-            waves += create_waves;
+            self.update_pass_2a(&activity.all_neurons, &activity.pass1_inters);
+            waves += self.create_pass_2b(&mut pending);
         }
 
         // Ensure any remaining unactivated Calls (if any) are activated
@@ -135,6 +85,115 @@ impl Brain {
         }
 
         self.last_stats.levels = waves;
+    }
+
+    /// Spawn canonical base edges for the current frame and append newly arrived edges
+    /// onto already-activated prior-frame activations' live `HistoryRow`s (Edge Case 2).
+    fn spawn_and_notify_base_edges(&mut self, activity: &mut FrameActivity) -> Vec<EdgeId> {
+        let prior_notifies = self.thalamus.board.spawn_base_edges(self.frame_no, &self.policy);
+        let mut extra_probe_edges = Vec::with_capacity(prior_notifies.len());
+        for (eid, prior_act) in prior_notifies {
+            extra_probe_edges.push(eid);
+            let Some(act) = self.thalamus.board.act(prior_act) else {
+                continue;
+            };
+            let (nid, kind, seq_opt) = (act.neuron, act.kind, act.row_seq);
+            activity.record(nid, kind);
+            if self.learning {
+                if let (Some(seq), Some(snap)) = (
+                    seq_opt,
+                    self.thalamus.board.edge(eid).and_then(|e| e.snapshot_from(prior_act)),
+                ) {
+                    if let Some(n) = self.thalamus.neuron_mut(nid) {
+                        n.append_live_edge(seq, snap);
+                    }
+                }
+            }
+        }
+        extra_probe_edges
+    }
+
+    /// Pass 1 fixed-point wave loop: activate -> Find & Fit -> Elect -> apply Calls.
+    fn run_pass1_waves(
+        &mut self,
+        extra_probe_edges: &[EdgeId],
+        pending: &mut FxHashMap<ActId, PendingCallData>,
+        activity: &mut FrameActivity,
+    ) -> usize {
+        let fno = self.frame_no;
+        let mut waves = 0usize;
+        let mut extended_acts: Vec<ActId> = Vec::new();
+
+        for wave in 0..MAX_WAVES {
+            // Stop once no new activations or in-place Call extensions remain to probe.
+            if self.thalamus.board.unactivated.is_empty() && extended_acts.is_empty() {
+                break;
+            }
+            waves = wave + 1;
+
+            // Batch-activate all queued activations for this wave and record them for Pass 2a.
+            let newly_act = self.activate_unactivated_batch(pending);
+            for &aid in &newly_act {
+                if let Some(a) = self.thalamus.board.act(aid) {
+                    activity.record(a.neuron, a.kind);
+                }
+            }
+
+            // Gather active edges touching this wave's newly activated or extended Calls.
+            let probe_edges = self.collect_probe_edges(wave, extra_probe_edges, &newly_act, &extended_acts);
+            extended_acts.clear();
+            if probe_edges.is_empty() {
+                break;
+            }
+
+            // Find and fit all eligible functions anchored on those active edges.
+            let fits = find_and_fit(&self.thalamus, &probe_edges, None);
+            if fits.is_empty() {
+                break;
+            }
+
+            // Greedily elect non-overlapping Calls (and live-Call extensions) on the board.
+            let elected = elect_fits(&mut self.thalamus, fits, fno, self.same_channel_tiebreak);
+            if elected.is_empty() {
+                break;
+            }
+
+            // Queue any in-place extended Calls so the next wave probes their newly lifted edges.
+            for e in &elected {
+                if e.is_extension {
+                    activity.record_inter(e.neuron);
+                    extended_acts.push(e.call_id);
+                }
+            }
+
+            // Sync covered children, lifted peer edges, and pending Call metadata into histories.
+            for nid in self.apply_elected_calls(elected, pending) {
+                activity.record_inter(nid);
+            }
+        }
+
+        waves
+    }
+
+    /// Collect deduplicated active edges touching newly activated or in-place extended Calls
+    /// (plus newly spawned prior-frame edges on wave 0).
+    fn collect_probe_edges(
+        &self,
+        wave: usize,
+        extra_probe_edges: &[EdgeId],
+        newly_act: &[ActId],
+        extended_acts: &[ActId],
+    ) -> Vec<EdgeId> {
+        let mut probe_set: FxHashSet<EdgeId> = FxHashSet::default();
+        if wave == 0 {
+            probe_set.extend(extra_probe_edges.iter().copied());
+        }
+        for &aid in newly_act.iter().chain(extended_acts.iter()) {
+            if let Some(eids) = self.thalamus.board.edges_by_act.get(&aid) {
+                probe_set.extend(eids.iter().copied());
+            }
+        }
+        probe_set.into_iter().collect()
     }
 
     /// Batch-activate all activations currently queued in `board.unactivated` (R1, R20).
@@ -253,7 +312,7 @@ impl Brain {
                     let row_seq = self.thalamus.board.act(e.call_id).and_then(|a| a.row_seq);
                     if let Some(seq) = row_seq {
                         if let Some(n) = self.thalamus.neuron_mut(e.neuron) {
-                            n.record_live_extension(seq, &e.inner, &e.absorbed);
+                            n.record_live_extension(seq, &e.inner, &e.absorbed, &e.consumed_edges);
                         }
                     }
                 }
@@ -344,10 +403,13 @@ impl Brain {
         }
 
         // 4. Thread Join (R50 — only Pass 1 activated interneurons with open threads; no cover_by_join!)
+        // Track current-board activations claimed by an earlier Join in this frame so two open threads
+        // don't simultaneously grab the same sole activation and collide 1-to-1 on the next frame.
         let mut join_cands: Vec<NeuronId> = pass1_activated_inters.iter().copied().collect();
         join_cands.sort_unstable();
+        let mut claimed_by_join: FxHashSet<ActId> = FxHashSet::default();
         for inter in join_cands {
-            self.try_join_interneuron(inter);
+            self.try_join_interneuron(inter, &mut claimed_by_join);
         }
     }
 
@@ -589,7 +651,12 @@ impl Brain {
         // Update `inter` to keep the longer/stronger half
         {
             let n = self.thalamus.neuron_mut(inter).unwrap();
-            n.defs[def_idx] = FuncDef { rels: kept_rels, phases: kept_phases, is_cycle: false };
+            n.defs[def_idx] = FuncDef {
+                rels: kept_rels,
+                phases: kept_phases,
+                is_cycle: false,
+                is_closed_shape: false,
+            };
         }
         self.thalamus.sync_interneuron_indexes(inter, &old_refs);
 
@@ -633,7 +700,12 @@ impl Brain {
                 nr.rel_id = nr_id;
                 new_rels.push_back(nr);
             }
-            n2.defs.push(FuncDef { rels: new_rels, phases: new_phases, is_cycle: false });
+            n2.defs.push(FuncDef {
+                rels: new_rels,
+                phases: new_phases,
+                is_cycle: false,
+                is_closed_shape: false,
+            });
         }
 
         // Carry over real `inner` records from `inter.history` into `f2.history`
@@ -747,6 +819,7 @@ impl Brain {
                             def.rels.rotate_left(rot);
                             def.phases.rotate_left(rot);
                             def.is_cycle = false;
+                            def.is_closed_shape = false;
                             // Add a closing phase bead if needed
                             if def.phases.len() == def.rels.len() {
                                 let extra_p = *next_pid;
@@ -964,7 +1037,12 @@ impl Brain {
             .collect();
         {
             let pn = self.thalamus.neuron_mut(parent_id).unwrap();
-            pn.defs[0] = FuncDef { rels: final_rels, phases: final_phases, is_cycle: parent_def.is_cycle };
+            pn.defs[0] = FuncDef {
+                rels: final_rels,
+                phases: final_phases,
+                is_cycle: parent_def.is_cycle,
+                is_closed_shape: parent_def.is_closed_shape,
+            };
             let p_len = pn.history.len();
             let c_len = child_inners.len();
             let take = p_len.min(c_len);
@@ -1038,7 +1116,7 @@ impl Brain {
     ///   `C.absorbed` connecting `phases.back() <-> phases.front()` passing BOTH Pass-2 Cycle-Closing Guards
     ///   (`offset != 0` AND `K >= 3`).
     /// - No retroactive `cover_by_join`!
-    fn try_join_interneuron(&mut self, inter: NeuronId) {
+    fn try_join_interneuron(&mut self, inter: NeuronId, claimed_by_join: &mut FxHashSet<ActId>) {
         if !self.thalamus.registry.is_alive(inter) {
             return;
         }
@@ -1056,344 +1134,426 @@ impl Brain {
                 }
                 d.clone()
             };
-
-            let p_front = *def.phases.front().unwrap();
-            let p_back = *def.phases.back().unwrap();
-            let front_neuron = def.bead_neuron(0);
-            let back_neuron = def.bead_neuron(def.bead_count() - 1);
-            let front_top_frame = def.rels.front().unwrap().top_a();
-            let back_top_frame = def.rels.back().unwrap().top_b();
-            let thread_offset_sum: Offset = def
-                .rels
-                .iter()
-                .fold(Pos::zero(), |acc, r| acc.plus(&r.offset));
-
-            #[derive(Clone)]
-            struct JoinCand {
-                rel: FuncRelation, // oriented ALONG thread: back->new (or back->front), or new->front
-                at_back: bool,
-                closes_cycle: bool,
-                is_absorbed: bool,
-            }
-
-            // Collect unique structural candidates from `inter.history`
-            let mut raw_cands: Vec<JoinCand> = Vec::new();
-            let mut push_unique = |cand: JoinCand| {
-                if raw_cands.iter().any(|c| {
-                    c.at_back == cand.at_back
-                        && c.closes_cycle == cand.closes_cycle
-                        && c.rel.structural_eq(&cand.rel)
-                }) {
-                    return;
-                }
-                raw_cands.push(cand);
-            };
-
             let history_clone: Vec<HistoryRow> = self
                 .thalamus
                 .neuron(inter)
                 .map(|n| n.history.iter().cloned().collect())
                 .unwrap_or_default();
 
-            for row in &history_clone {
-                // Only uncovered Calls (standing on the apex, `D24`/`R50`) may propose Join candidates;
-                // a Call covered by a parent had its edges claimed by that parent!
-                if row.covered_by.is_some() {
-                    continue;
-                }
-                // 1. Outside edges touching `p_back` or `p_front` (Self-Stripping `inter` off `end_a`,
-                //    and off `end_b` as well when an adjacent Call of `inter` stands at the opposite end!)
-                for snap in &row.edges {
-                    let Some(ta) = snap.end_a.last() else {
-                        continue;
-                    };
-                    if ta.neuron != inter || snap.end_a.len() < 2 {
-                        continue;
-                    }
-                    let Some(tb) = snap.end_b.last() else {
-                        continue;
-                    };
-                    let stripped_a: Vec<RelStackFrame> =
-                        snap.end_a[..snap.end_a.len() - 1].iter().map(SnapFrame::to_rel_frame).collect();
-
-                    // Case 1a: Adjacent Call of the SAME interneuron (`C1@p_back — C2@p_front`):
-                    // Self-Strip `inter` off BOTH ends to propose closing an advancing cycle!
-                    if tb.neuron == inter {
-                        if snap.offset.is_zero()
-                            || snap.end_b.len() < 2
-                            || snap.end_b[..snap.end_b.len() - 1].iter().any(|f| f.neuron == inter)
-                        {
-                            continue;
-                        }
-                        let stripped_b: Vec<RelStackFrame> =
-                            snap.end_b[..snap.end_b.len() - 1].iter().map(SnapFrame::to_rel_frame).collect();
-                        if ta.phase_id == p_back
-                            && tb.phase_id == p_front
-                            && stripped_a.last().unwrap().neuron == back_neuron
-                            && stripped_b.last().unwrap().neuron == front_neuron
-                            && !thread_offset_sum.plus(&snap.offset).is_zero()
-                        {
-                            let rel = FuncRelation {
-                                rel_id: 0,
-                                offset: snap.offset.clone(),
-                                end_a: stripped_a,
-                                end_b: stripped_b,
-                            };
-                            if !def.rels.iter().any(|r| r.matches_undirected_exact(&rel)) {
-                                push_unique(JoinCand { rel, at_back: true, closes_cycle: true, is_absorbed: false });
-                            }
-                        } else if ta.phase_id == p_front
-                            && tb.phase_id == p_back
-                            && stripped_a.last().unwrap().neuron == front_neuron
-                            && stripped_b.last().unwrap().neuron == back_neuron
-                            && !thread_offset_sum.plus(&snap.offset.negated()).is_zero()
-                        {
-                            let rel = FuncRelation {
-                                rel_id: 0,
-                                offset: snap.offset.negated(),
-                                end_a: stripped_b,
-                                end_b: stripped_a,
-                            };
-                            if !def.rels.iter().any(|r| r.matches_undirected_exact(&rel)) {
-                                push_unique(JoinCand { rel, at_back: false, closes_cycle: true, is_absorbed: false });
-                            }
-                        }
-                        continue;
-                    }
-
-                    // Never join an edge whose far end contains `inter` deeper or depends on `inter` (prevents cycles in defs)
-                    if snap.end_b.iter().any(|f| f.neuron == inter) {
-                        continue;
-                    }
-                    if self.reaches_down_def(tb.neuron, inter) {
-                        continue;
-                    }
-                    let end_b_frames: Vec<RelStackFrame> =
-                        snap.end_b.iter().map(SnapFrame::to_rel_frame).collect();
-
-                    if ta.phase_id == p_back && stripped_a.last().unwrap().neuron == back_neuron {
-                        let rel = FuncRelation {
-                            rel_id: 0,
-                            offset: snap.offset.clone(),
-                            end_a: stripped_a.clone(),
-                            end_b: end_b_frames.clone(),
-                        };
-                        // An outside edge can only close a genuine advancing cycle:
-                        // both ends must match the exact `(neuron, phase_id, lap)` touch points AND
-                        // the loop's net displacement `thread_offset_sum + rel.offset` must be nonzero
-                        // (closed shapes with net displacement 0 close strictly via `row.absorbed`!).
-                        let closes = !rel.offset.is_zero()
-                            && *stripped_a.last().unwrap() == back_top_frame
-                            && *end_b_frames.last().unwrap() == front_top_frame
-                            && !thread_offset_sum.plus(&rel.offset).is_zero();
-                        // Never allow joining a relation already in `def.rels`
-                        if !def.rels.iter().any(|r| r.matches_undirected_exact(&rel)) {
-                            push_unique(JoinCand { rel, at_back: true, closes_cycle: closes, is_absorbed: false });
-                        }
-                    }
-                    if ta.phase_id == p_front && stripped_a.last().unwrap().neuron == front_neuron {
-                        // Oriented along thread: `new_node -> front`, so negate offset and swap ends!
-                        let rel = FuncRelation {
-                            rel_id: 0,
-                            offset: snap.offset.negated(),
-                            end_a: end_b_frames,
-                            end_b: stripped_a,
-                        };
-                        let closes = !rel.offset.is_zero()
-                            && *rel.end_b.last().unwrap() == front_top_frame
-                            && *rel.end_a.last().unwrap() == back_top_frame
-                            && !thread_offset_sum.plus(&rel.offset).is_zero();
-                        if !def.rels.iter().any(|r| r.matches_undirected_exact(&rel)) {
-                            push_unique(JoinCand { rel, at_back: false, closes_cycle: closes, is_absorbed: false });
-                        }
-                    }
-                }
-
-                // 2. Absorbed internal edges connecting `p_back` <-> `p_front` (BOTH Pass-2 Cycle-Closing Guards!)
-                // Guard 2: `bead_count >= 3` (`p_back` and `p_front` not already joined by a relation in `def`)
-                if def.bead_count() >= 3 {
-                    for snap in &row.absorbed {
-                        // Guard 1: `offset != 0` (associations can never close a cycle!)
-                        if snap.offset.is_zero() {
-                            continue;
-                        }
-                        let (Some(ta), Some(tb)) = (snap.end_a.last(), snap.end_b.last()) else {
-                            continue;
-                        };
-                        if ta.neuron != inter || tb.neuron != inter || snap.end_a.len() < 2 || snap.end_b.len() < 2 {
-                            continue;
-                        }
-                        let sa: Vec<RelStackFrame> =
-                            snap.end_a[..snap.end_a.len() - 1].iter().map(SnapFrame::to_rel_frame).collect();
-                        let sb: Vec<RelStackFrame> =
-                            snap.end_b[..snap.end_b.len() - 1].iter().map(SnapFrame::to_rel_frame).collect();
-
-                        let rel_opt = if ta.phase_id == p_back && tb.phase_id == p_front {
-                            Some(FuncRelation { rel_id: 0, offset: snap.offset.clone(), end_a: sa, end_b: sb })
-                        } else if tb.phase_id == p_back && ta.phase_id == p_front {
-                            Some(FuncRelation { rel_id: 0, offset: snap.offset.negated(), end_a: sb, end_b: sa })
-                        } else {
-                            None
-                        };
-                        if let Some(rel) = rel_opt {
-                            if !def.rels.iter().any(|r| r.matches_undirected_exact(&rel)) {
-                                push_unique(JoinCand { rel, at_back: true, closes_cycle: true, is_absorbed: true });
-                            }
-                        }
-                    }
-                }
-            }
-
+            let raw_cands = self.collect_join_candidates(inter, &def, &history_clone);
             if raw_cands.is_empty() {
                 continue;
             }
 
-            // Score each candidate over eligible calls in `inter.history`: `gain = with - without - 1.0 > 0`
-            let front_rid = def.rels.front().unwrap().rel_id;
-            let back_rid = def.rels.back().unwrap().rel_id;
-            let mut best: Option<(JoinCand, f32)> = None;
+            let mut best: Option<(JoinCand, f32, Vec<ActId>)> = None;
             for cand in raw_cands {
-                // Skip if another existing function already holds this exact relation (no stealing!)
-                if self.any_listener_holds_exact(&cand.rel) {
+                let Some((gain, targets)) =
+                    self.score_join_candidate(inter, &def, &history_clone, &cand, claimed_by_join)
+                else {
                     continue;
-                }
-                let mut with = 0.0f32;
-                let mut without = 0.0f32;
-                let mut seen_eids: FxHashSet<EdgeId> = FxHashSet::default();
-                let req_rid = if cand.at_back { back_rid } else { front_rid };
-                for row in &history_clone {
-                    // Only score calls where the attachment end actually existed in `def` (exact Join/Leave duality!)
-                    if cand.is_absorbed {
-                        if !row.inner.iter().any(|&(rid, _)| rid == front_rid)
-                            || !row.inner.iter().any(|&(rid, _)| rid == back_rid)
-                        {
-                            continue;
-                        }
-                    } else if !row.inner.iter().any(|&(rid, _)| rid == req_rid) {
-                        continue;
-                    }
-                    // A Call already covered by a parent cannot credit a Join candidate (its outside edges
-                    // belong to the parent, not to `inter`!).
-                    if row.covered_by.is_some() {
-                        without += 1.0;
-                        continue;
-                    }
-                    let mut best_hit: Option<(f32, EdgeId)> = None;
-                    if cand.is_absorbed {
-                        for snap in &row.absorbed {
-                            if seen_eids.contains(&snap.edge_id) {
-                                continue;
-                            }
-                            let (Some(ta), Some(tb)) = (snap.end_a.last(), snap.end_b.last()) else {
-                                continue;
-                            };
-                            if ta.neuron != inter || tb.neuron != inter || snap.end_a.len() < 2 || snap.end_b.len() < 2 {
-                                continue;
-                            }
-                            let sa = &snap.end_a[..snap.end_a.len() - 1];
-                            let sb = &snap.end_b[..snap.end_b.len() - 1];
-                            let err_opt = if ta.phase_id == p_back && tb.phase_id == p_front {
-                                match_oriented(&cand.rel, sa, sb, &snap.offset)
-                            } else if tb.phase_id == p_back && ta.phase_id == p_front {
-                                match_oriented(&cand.rel, sb, sa, &snap.offset.negated())
-                            } else {
-                                None
-                            };
-                            if let Some(err) = err_opt {
-                                let g = 1.0 - err;
-                                if best_hit.map_or(true, |(bg, _)| g > bg) {
-                                    best_hit = Some((g, snap.edge_id));
-                                }
-                            }
-                        }
-                    } else {
-                        let (attach_p, other_p) = if cand.at_back { (p_back, p_front) } else { (p_front, p_back) };
-                        for snap in &row.edges {
-                            if seen_eids.contains(&snap.edge_id) {
-                                continue;
-                            }
-                            let Some(ta) = snap.end_a.last() else {
-                                continue;
-                            };
-                            if ta.neuron != inter || ta.phase_id != attach_p || snap.end_a.len() < 2 {
-                                continue;
-                            }
-                            let sa = &snap.end_a[..snap.end_a.len() - 1];
-                            let tb = snap.end_b.last();
-                            let b_is_self = tb.map_or(false, |f| f.neuron == inter && snap.end_b.len() >= 2);
-                            if b_is_self && (!cand.closes_cycle || tb.unwrap().phase_id != other_p) {
-                                continue;
-                            }
-                            let sb = if b_is_self {
-                                &snap.end_b[..snap.end_b.len() - 1]
-                            } else {
-                                &snap.end_b[..]
-                            };
-                            let err_opt = if cand.at_back {
-                                match_oriented(&cand.rel, sa, sb, &snap.offset)
-                            } else {
-                                match_oriented(&cand.rel, sb, sa, &snap.offset.negated())
-                            };
-                            if let Some(err) = err_opt {
-                                let g = 1.0 - err;
-                                if best_hit.map_or(true, |(bg, _)| g > bg) {
-                                    best_hit = Some((g, snap.edge_id));
-                                }
-                            }
-                        }
-                    }
-                    if let Some((g, eid)) = best_hit {
-                        seen_eids.insert(eid);
-                        with += g;
-                    } else {
-                        without += 1.0;
-                    }
-                }
-                let gain = with - without - 1.0;
-                if gain <= 1e-6 {
-                    continue;
-                }
+                };
                 let better = match &best {
                     None => true,
-                    Some((bc, bg)) => {
+                    Some((bc, bg, _)) => {
                         gain > *bg + 1e-6
                             || ((gain - *bg).abs() <= 1e-6 && cand.closes_cycle && !bc.closes_cycle)
                     }
                 };
                 if better {
-                    best = Some((cand, gain));
+                    best = Some((cand, gain, targets));
                 }
             }
 
-            if let Some((winner, _)) = best {
-                let old_refs: Vec<NeuronId> = def.referenced_neurons().into_iter().map(|(id, _)| id).collect();
-                {
-                    let n = self.thalamus.neuron_mut(inter).unwrap();
-                    let new_rid = n.alloc_rel_id();
-                    let mut rel = winner.rel;
-                    rel.rel_id = new_rid;
-                    if winner.closes_cycle {
-                        // Orient closing edge `back -> front`
-                        if !winner.at_back {
-                            // `winner.rel` was `back_top_frame -> front` already!
-                            n.defs[def_idx].rels.push_back(rel);
-                        } else {
-                            n.defs[def_idx].rels.push_back(rel);
-                        }
-                        n.defs[def_idx].is_cycle = true;
-                    } else if winner.at_back {
-                        let new_p = n.alloc_phase_id();
-                        n.defs[def_idx].rels.push_back(rel);
-                        n.defs[def_idx].phases.push_back(new_p);
-                    } else {
-                        let new_p = n.alloc_phase_id();
-                        n.defs[def_idx].rels.push_front(rel);
-                        n.defs[def_idx].phases.push_front(new_p);
-                    }
+            if let Some((winner, _, winner_targets)) = best {
+                if !winner.is_absorbed {
+                    claimed_by_join.extend(winner_targets);
                 }
-                self.thalamus.sync_interneuron_indexes(inter, &old_refs);
+                self.apply_join_winner(inter, def_idx, &def, winner);
             }
         }
+    }
+
+    /// Collect unique structural `Join` candidates (outside edges & absorbed closing edges)
+    /// from `inter`'s uncovered history rows.
+    fn collect_join_candidates(
+        &self,
+        inter: NeuronId,
+        def: &FuncDef,
+        history: &[HistoryRow],
+    ) -> Vec<JoinCand> {
+        let p_front = *def.phases.front().unwrap();
+        let p_back = *def.phases.back().unwrap();
+        let front_neuron = def.bead_neuron(0);
+        let back_neuron = def.bead_neuron(def.bead_count() - 1);
+        let front_top_frame = def.rels.front().unwrap().top_a();
+        let back_top_frame = def.rels.back().unwrap().top_b();
+        let thread_offset_sum: Offset = def.rels.iter().fold(Pos::zero(), |acc, r| acc.plus(&r.offset));
+
+        let mut raw_cands: Vec<JoinCand> = Vec::new();
+        let mut push_unique = |cand: JoinCand| {
+            if raw_cands.iter().any(|c| {
+                c.at_back == cand.at_back
+                    && c.closes_cycle == cand.closes_cycle
+                    && c.rel.structural_eq(&cand.rel)
+            }) {
+                return;
+            }
+            raw_cands.push(cand);
+        };
+
+        for row in history {
+            // Only uncovered Calls (standing on the apex, `D24`/`R50`) may propose Join candidates.
+            if row.covered_by.is_some() {
+                continue;
+            }
+            // 1. Outside edges touching `p_back` or `p_front` (Self-Stripping `inter` off `end_a`,
+            //    and off `end_b` as well when an adjacent Call of `inter` stands at the opposite end!)
+            for snap in &row.edges {
+                let Some(ta) = snap.end_a.last() else {
+                    continue;
+                };
+                if ta.neuron != inter || snap.end_a.len() < 2 {
+                    continue;
+                }
+                let Some(tb) = snap.end_b.last() else {
+                    continue;
+                };
+                let stripped_a: Vec<RelStackFrame> =
+                    snap.end_a[..snap.end_a.len() - 1].iter().map(SnapFrame::to_rel_frame).collect();
+
+                // Case 1a: Adjacent Call of the SAME interneuron (`C1@p_back — C2@p_front`):
+                // Self-Strip `inter` off BOTH ends to propose closing an advancing cycle!
+                if tb.neuron == inter {
+                    if snap.offset.is_zero()
+                        || snap.end_b.len() < 2
+                        || snap.end_b[..snap.end_b.len() - 1].iter().any(|f| f.neuron == inter)
+                    {
+                        continue;
+                    }
+                    let stripped_b: Vec<RelStackFrame> =
+                        snap.end_b[..snap.end_b.len() - 1].iter().map(SnapFrame::to_rel_frame).collect();
+                    if ta.phase_id == p_back
+                        && tb.phase_id == p_front
+                        && stripped_a.last().unwrap().neuron == back_neuron
+                        && stripped_b.last().unwrap().neuron == front_neuron
+                        && !thread_offset_sum.plus(&snap.offset).is_zero()
+                    {
+                        let rel = FuncRelation {
+                            rel_id: 0,
+                            offset: snap.offset.clone(),
+                            end_a: stripped_a,
+                            end_b: stripped_b,
+                        };
+                        if !def.rels.iter().any(|r| r.matches_undirected_exact(&rel)) {
+                            push_unique(JoinCand { rel, at_back: true, closes_cycle: true, is_absorbed: false });
+                        }
+                    } else if ta.phase_id == p_front
+                        && tb.phase_id == p_back
+                        && stripped_a.last().unwrap().neuron == front_neuron
+                        && stripped_b.last().unwrap().neuron == back_neuron
+                        && !thread_offset_sum.plus(&snap.offset.negated()).is_zero()
+                    {
+                        let rel = FuncRelation {
+                            rel_id: 0,
+                            offset: snap.offset.negated(),
+                            end_a: stripped_b,
+                            end_b: stripped_a,
+                        };
+                        if !def.rels.iter().any(|r| r.matches_undirected_exact(&rel)) {
+                            push_unique(JoinCand { rel, at_back: false, closes_cycle: true, is_absorbed: false });
+                        }
+                    }
+                    continue;
+                }
+
+                // Never join an edge whose far end contains `inter` deeper or depends on `inter` (prevents cycles in defs)
+                if snap.end_b.iter().any(|f| f.neuron == inter) || self.reaches_down_def(tb.neuron, inter) {
+                    continue;
+                }
+                let end_b_frames: Vec<RelStackFrame> =
+                    snap.end_b.iter().map(SnapFrame::to_rel_frame).collect();
+
+                if ta.phase_id == p_back && stripped_a.last().unwrap().neuron == back_neuron {
+                    let rel = FuncRelation {
+                        rel_id: 0,
+                        offset: snap.offset.clone(),
+                        end_a: stripped_a.clone(),
+                        end_b: end_b_frames.clone(),
+                    };
+                    // An outside edge can only close a genuine advancing cycle; closed shapes close via `row.absorbed`.
+                    let closes = !rel.offset.is_zero()
+                        && *stripped_a.last().unwrap() == back_top_frame
+                        && *end_b_frames.last().unwrap() == front_top_frame
+                        && !thread_offset_sum.plus(&rel.offset).is_zero();
+                    if !def.rels.iter().any(|r| r.matches_undirected_exact(&rel)) {
+                        push_unique(JoinCand { rel, at_back: true, closes_cycle: closes, is_absorbed: false });
+                    }
+                }
+                if ta.phase_id == p_front && stripped_a.last().unwrap().neuron == front_neuron {
+                    // Oriented along thread: `new_node -> front`, so negate offset and swap ends!
+                    let rel = FuncRelation {
+                        rel_id: 0,
+                        offset: snap.offset.negated(),
+                        end_a: end_b_frames,
+                        end_b: stripped_a,
+                    };
+                    let closes = !rel.offset.is_zero()
+                        && *rel.end_b.last().unwrap() == front_top_frame
+                        && *rel.end_a.last().unwrap() == back_top_frame
+                        && !thread_offset_sum.plus(&rel.offset).is_zero();
+                    if !def.rels.iter().any(|r| r.matches_undirected_exact(&rel)) {
+                        push_unique(JoinCand { rel, at_back: false, closes_cycle: closes, is_absorbed: false });
+                    }
+                }
+            }
+
+            // 2. Absorbed internal edges connecting `p_back` <-> `p_front` (BOTH Pass-2 Cycle-Closing Guards!)
+            if def.bead_count() >= 3 {
+                for snap in &row.absorbed {
+                    if snap.offset.is_zero() {
+                        continue;
+                    }
+                    let (Some(ta), Some(tb)) = (snap.end_a.last(), snap.end_b.last()) else {
+                        continue;
+                    };
+                    if ta.neuron != inter || tb.neuron != inter || snap.end_a.len() < 2 || snap.end_b.len() < 2 {
+                        continue;
+                    }
+                    let sa: Vec<RelStackFrame> =
+                        snap.end_a[..snap.end_a.len() - 1].iter().map(SnapFrame::to_rel_frame).collect();
+                    let sb: Vec<RelStackFrame> =
+                        snap.end_b[..snap.end_b.len() - 1].iter().map(SnapFrame::to_rel_frame).collect();
+
+                    let rel_opt = if ta.phase_id == p_back && tb.phase_id == p_front {
+                        Some(FuncRelation { rel_id: 0, offset: snap.offset.clone(), end_a: sa, end_b: sb })
+                    } else if tb.phase_id == p_back && ta.phase_id == p_front {
+                        Some(FuncRelation { rel_id: 0, offset: snap.offset.negated(), end_a: sb, end_b: sa })
+                    } else {
+                        None
+                    };
+                    if let Some(rel) = rel_opt {
+                        if !def.rels.iter().any(|r| r.matches_undirected_exact(&rel)) {
+                            push_unique(JoinCand { rel, at_back: true, closes_cycle: true, is_absorbed: true });
+                        }
+                    }
+                }
+            }
+        }
+        raw_cands
+    }
+
+    /// Score one `JoinCand` over eligible rows of `history` (`gain = with - without - 1.0 > 0`),
+    /// respecting `claimed_by_join` for current-board targets.
+    fn score_join_candidate(
+        &self,
+        inter: NeuronId,
+        def: &FuncDef,
+        history: &[HistoryRow],
+        cand: &JoinCand,
+        claimed_by_join: &FxHashSet<ActId>,
+    ) -> Option<(f32, Vec<ActId>)> {
+        // Skip if another existing function already holds this exact relation (no stealing!)
+        if self.any_listener_holds_exact(&cand.rel) {
+            return None;
+        }
+        let p_front = *def.phases.front().unwrap();
+        let p_back = *def.phases.back().unwrap();
+        let front_rid = def.rels.front().unwrap().rel_id;
+        let back_rid = def.rels.back().unwrap().rel_id;
+        let req_rid = if cand.at_back { back_rid } else { front_rid };
+
+        let mut with = 0.0f32;
+        let mut without = 0.0f32;
+        let mut seen_eids: FxHashSet<EdgeId> = FxHashSet::default();
+        let mut cand_board_targets: Vec<ActId> = Vec::new();
+        let mut any_current_board_hit = false;
+
+        for row in history {
+            // Only score calls where the attachment end actually existed in `def` (exact Join/Leave duality!)
+            if cand.is_absorbed {
+                if !row.inner.iter().any(|&(rid, _)| rid == front_rid)
+                    || !row.inner.iter().any(|&(rid, _)| rid == back_rid)
+                {
+                    continue;
+                }
+            } else if !row.inner.iter().any(|&(rid, _)| rid == req_rid) {
+                continue;
+            }
+            // A Call already covered by a parent cannot credit a Join candidate.
+            if row.covered_by.is_some() {
+                without += 1.0;
+                continue;
+            }
+
+            let best_hit = if cand.is_absorbed {
+                Self::best_absorbed_join_hit(inter, p_front, p_back, row, cand, &seen_eids)
+            } else {
+                self.best_outside_join_hit(
+                    inter,
+                    p_front,
+                    p_back,
+                    row,
+                    cand,
+                    &seen_eids,
+                    claimed_by_join,
+                    &mut any_current_board_hit,
+                )
+            };
+
+            if let Some((g, eid, board_target)) = best_hit {
+                seen_eids.insert(eid);
+                with += g;
+                if let Some(oa) = board_target {
+                    cand_board_targets.push(oa);
+                }
+            } else {
+                without += 1.0;
+            }
+        }
+
+        // If every current-board instance of this candidate was already claimed by an earlier Join
+        // in this frame, skip it so two functions do not grab the same activation simultaneously.
+        if !cand.is_absorbed && any_current_board_hit && cand_board_targets.is_empty() {
+            return None;
+        }
+        let gain = with - without - 1.0;
+        if gain <= 1e-6 {
+            return None;
+        }
+        Some((gain, cand_board_targets))
+    }
+
+    /// Best matching absorbed edge in `row` for an absorbed cycle-closing `JoinCand`.
+    fn best_absorbed_join_hit(
+        inter: NeuronId,
+        p_front: PhaseId,
+        p_back: PhaseId,
+        row: &HistoryRow,
+        cand: &JoinCand,
+        seen_eids: &FxHashSet<EdgeId>,
+    ) -> Option<(f32, EdgeId, Option<ActId>)> {
+        let mut best_hit: Option<(f32, EdgeId, Option<ActId>)> = None;
+        for snap in &row.absorbed {
+            if seen_eids.contains(&snap.edge_id) {
+                continue;
+            }
+            let (Some(ta), Some(tb)) = (snap.end_a.last(), snap.end_b.last()) else {
+                continue;
+            };
+            if ta.neuron != inter || tb.neuron != inter || snap.end_a.len() < 2 || snap.end_b.len() < 2 {
+                continue;
+            }
+            let sa = &snap.end_a[..snap.end_a.len() - 1];
+            let sb = &snap.end_b[..snap.end_b.len() - 1];
+            let err_opt = if ta.phase_id == p_back && tb.phase_id == p_front {
+                match_oriented(&cand.rel, sa, sb, &snap.offset)
+            } else if tb.phase_id == p_back && ta.phase_id == p_front {
+                match_oriented(&cand.rel, sb, sa, &snap.offset.negated())
+            } else {
+                None
+            };
+            if let Some(err) = err_opt {
+                let g = 1.0 - err;
+                if best_hit.map_or(true, |(bg, _, _)| g > bg) {
+                    best_hit = Some((g, snap.edge_id, None));
+                }
+            }
+        }
+        best_hit
+    }
+
+    /// Best matching outside edge in `row` for a non-absorbed `JoinCand`, checking `claimed_by_join`
+    /// for any edge still live on the current board.
+    #[allow(clippy::too_many_arguments)]
+    fn best_outside_join_hit(
+        &self,
+        inter: NeuronId,
+        p_front: PhaseId,
+        p_back: PhaseId,
+        row: &HistoryRow,
+        cand: &JoinCand,
+        seen_eids: &FxHashSet<EdgeId>,
+        claimed_by_join: &FxHashSet<ActId>,
+        any_current_board_hit: &mut bool,
+    ) -> Option<(f32, EdgeId, Option<ActId>)> {
+        let (attach_p, other_p) = if cand.at_back { (p_back, p_front) } else { (p_front, p_back) };
+        let mut best_hit: Option<(f32, EdgeId, Option<ActId>)> = None;
+        for snap in &row.edges {
+            if seen_eids.contains(&snap.edge_id) {
+                continue;
+            }
+            let Some(ta) = snap.end_a.last() else {
+                continue;
+            };
+            if ta.neuron != inter || ta.phase_id != attach_p || snap.end_a.len() < 2 {
+                continue;
+            }
+            let sa = &snap.end_a[..snap.end_a.len() - 1];
+            let tb = snap.end_b.last();
+            let b_is_self = tb.map_or(false, |f| f.neuron == inter && snap.end_b.len() >= 2);
+            if b_is_self && (!cand.closes_cycle || tb.unwrap().phase_id != other_p) {
+                continue;
+            }
+            let sb = if b_is_self {
+                &snap.end_b[..snap.end_b.len() - 1]
+            } else {
+                &snap.end_b[..]
+            };
+            let err_opt = if cand.at_back {
+                match_oriented(&cand.rel, sa, sb, &snap.offset)
+            } else {
+                match_oriented(&cand.rel, sb, sa, &snap.offset.negated())
+            };
+            if let Some(err) = err_opt {
+                let mut board_target: Option<ActId> = None;
+                if let Some(board_edge) = self.thalamus.board.edge(snap.edge_id) {
+                    let other_act = if board_edge.top_a().act == row.act {
+                        Some(board_edge.top_b().act)
+                    } else if board_edge.top_b().act == row.act {
+                        Some(board_edge.top_a().act)
+                    } else {
+                        None
+                    };
+                    if let Some(oa) = other_act {
+                        *any_current_board_hit = true;
+                        if claimed_by_join.contains(&oa) {
+                            continue;
+                        }
+                        board_target = Some(oa);
+                    }
+                }
+                let g = 1.0 - err;
+                if best_hit.map_or(true, |(bg, _, _)| g > bg) {
+                    best_hit = Some((g, snap.edge_id, board_target));
+                }
+            }
+        }
+        best_hit
+    }
+
+    /// Install a winning `JoinCand` onto `inter.defs[def_idx]` and sync `listeners`/`used_by`.
+    fn apply_join_winner(&mut self, inter: NeuronId, def_idx: usize, old_def: &FuncDef, winner: JoinCand) {
+        let old_refs: Vec<NeuronId> = old_def.referenced_neurons().into_iter().map(|(id, _)| id).collect();
+        {
+            let n = self.thalamus.neuron_mut(inter).unwrap();
+            let new_rid = n.alloc_rel_id();
+            let mut rel = winner.rel;
+            rel.rel_id = new_rid;
+            if winner.closes_cycle {
+                n.defs[def_idx].rels.push_back(rel);
+                n.defs[def_idx].is_cycle = true;
+                n.defs[def_idx].is_closed_shape = winner.is_absorbed;
+            } else if winner.at_back {
+                let new_p = n.alloc_phase_id();
+                n.defs[def_idx].rels.push_back(rel);
+                n.defs[def_idx].phases.push_back(new_p);
+            } else {
+                let new_p = n.alloc_phase_id();
+                n.defs[def_idx].rels.push_front(rel);
+                n.defs[def_idx].phases.push_front(new_p);
+            }
+        }
+        self.thalamus.sync_interneuron_indexes(inter, &old_refs);
     }
 
     /// D36 uniqueness check using `listeners` (zero `exact_rels` map!).

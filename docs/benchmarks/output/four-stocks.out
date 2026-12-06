@@ -40,7 +40,7 @@ ALL4 32 |
 ALL4 33 | 
 ALL4 34 | 
 ALL4 35 | 
-CYCLE 3 | neurons 30 | functions 14 | highest call level in the cycle 3 | the dictionary last changed at frame 34 | right KGC 58.33%, GLD 75.00%, SPY 50.00%, Q 50.00%
+CYCLE 3 | neurons 30 | functions 14 | highest call level in the cycle 3 | the dictionary last changed at frame 33 | right KGC 58.33%, GLD 75.00%, SPY 50.00%, Q 50.00%
 ALL4 36 | 
 ALL4 37 | 
 ALL4 38 | 
@@ -53,7 +53,7 @@ ALL4 44 |
 ALL4 45 | 
 ALL4 46 | 
 ALL4 47 | 
-CYCLE 4 | neurons 34 | functions 18 | highest call level in the cycle 2 | the dictionary last changed at frame 48 | right KGC 66.67%, GLD 58.33%, SPY 58.33%, Q 58.33%
+CYCLE 4 | neurons 34 | functions 18 | highest call level in the cycle 2 | the dictionary last changed at frame 48 | right KGC 66.67%, GLD 50.00%, SPY 58.33%, Q 50.00%
 ALL4 48 | 
 ALL4 49 | 
 ALL4 50 | 
@@ -66,7 +66,7 @@ ALL4 56 |
 ALL4 57 | 
 ALL4 58 | 
 ALL4 59 | 
-CYCLE 5 | neurons 38 | functions 22 | highest call level in the cycle 3 | the dictionary last changed at frame 58 | right KGC 75.00%, GLD 66.67%, SPY 58.33%, Q 75.00%
+CYCLE 5 | neurons 38 | functions 22 | highest call level in the cycle 3 | the dictionary last changed at frame 57 | right KGC 75.00%, GLD 58.33%, SPY 75.00%, Q 66.67%
 ALL4 60 | 
 ALL4 61 | 
 ALL4 62 | 
@@ -79,7 +79,7 @@ ALL4 68 |
 ALL4 69 | 
 ALL4 70 | 
 ALL4 71 | 
-CYCLE 6 | neurons 41 | functions 25 | highest call level in the cycle 5 | the dictionary last changed at frame 69 | right KGC 83.33%, GLD 75.00%, SPY 75.00%, Q 66.67%
+CYCLE 6 | neurons 44 | functions 28 | highest call level in the cycle 3 | the dictionary last changed at frame 72 | right KGC 75.00%, GLD 50.00%, SPY 50.00%, Q 58.33%
 ALL4 72 | 
 ALL4 73 | 
 ALL4 74 | 
@@ -92,7 +92,7 @@ ALL4 80 |
 ALL4 81 | 
 ALL4 82 | 
 ALL4 83 | 
-CYCLE 7 | neurons 45 | functions 29 | highest call level in the cycle 4 | the dictionary last changed at frame 84 | right KGC 91.67%, GLD 75.00%, SPY 100.00%, Q 83.33%
+CYCLE 7 | neurons 47 | functions 31 | highest call level in the cycle 5 | the dictionary last changed at frame 83 | right KGC 100.00%, GLD 58.33%, SPY 75.00%, Q 83.33%
 ALL4 84 | 
 ALL4 85 | 
 ALL4 86 | 
@@ -105,7 +105,7 @@ ALL4 92 |
 ALL4 93 | 
 ALL4 94 | 
 ALL4 95 | 
-CYCLE 8 | neurons 48 | functions 32 | highest call level in the cycle 4 | the dictionary last changed at frame 95 | right KGC 83.33%, GLD 91.67%, SPY 91.67%, Q 91.67%
+CYCLE 8 | neurons 51 | functions 35 | highest call level in the cycle 2 | the dictionary last changed at frame 96 | right KGC 75.00%, GLD 66.67%, SPY 83.33%, Q 66.67%
 ALL4 96 | 
 ALL4 97 | 
 ALL4 98 | 
@@ -118,7 +118,7 @@ ALL4 104 |
 ALL4 105 | 
 ALL4 106 | 
 ALL4 107 | 
-CYCLE 9 | neurons 48 | functions 32 | highest call level in the cycle 5 | the dictionary last changed at frame 108 | right KGC 83.33%, GLD 83.33%, SPY 91.67%, Q 100.00%
+CYCLE 9 | neurons 55 | functions 39 | highest call level in the cycle 2 | the dictionary last changed at frame 108 | right KGC 75.00%, GLD 75.00%, SPY 58.33%, Q 91.67%
 ALL4 108 | 
 ALL4 109 | 
 ALL4 110 | 
@@ -131,7 +131,7 @@ ALL4 116 |
 ALL4 117 | 
 ALL4 118 | 
 ALL4 119 | 
-CYCLE 10 | neurons 51 | functions 35 | highest call level in the cycle 4 | the dictionary last changed at frame 119 | right KGC 100.00%, GLD 75.00%, SPY 83.33%, Q 100.00%
+CYCLE 10 | neurons 57 | functions 41 | highest call level in the cycle 3 | the dictionary last changed at frame 120 | right KGC 100.00%, GLD 91.67%, SPY 83.33%, Q 83.33%
 ALL4 120 | 
 ALL4 121 | 
 ALL4 122 | 
@@ -144,7 +144,7 @@ ALL4 128 |
 ALL4 129 | 
 ALL4 130 | 
 ALL4 131 | 
-CYCLE 11 | neurons 51 | functions 35 | highest call level in the cycle 5 | the dictionary last changed at frame 132 | right KGC 100.00%, GLD 91.67%, SPY 91.67%, Q 100.00%
+CYCLE 11 | neurons 64 | functions 48 | highest call level in the cycle 3 | the dictionary last changed at frame 132 | right KGC 75.00%, GLD 91.67%, SPY 83.33%, Q 100.00%
 ALL4 132 | 
 ALL4 133 | 
 ALL4 134 | 
@@ -157,7 +157,7 @@ ALL4 140 |
 ALL4 141 | 
 ALL4 142 | 
 ALL4 143 | 
-CYCLE 12 | neurons 53 | functions 37 | highest call level in the cycle 5 | the dictionary last changed at frame 144 | right KGC 91.67%, GLD 91.67%, SPY 83.33%, Q 100.00%
+CYCLE 12 | neurons 66 | functions 50 | highest call level in the cycle 5 | the dictionary last changed at frame 143 | right KGC 75.00%, GLD 83.33%, SPY 66.67%, Q 100.00%
 ALL4 144 | 
 ALL4 145 | 
 ALL4 146 | 
@@ -170,7 +170,7 @@ ALL4 152 |
 ALL4 153 | 
 ALL4 154 | 
 ALL4 155 | 
-CYCLE 13 | neurons 54 | functions 38 | highest call level in the cycle 5 | the dictionary last changed at frame 155 | right KGC 100.00%, GLD 100.00%, SPY 83.33%, Q 91.67%
+CYCLE 13 | neurons 66 | functions 50 | highest call level in the cycle 3 | the dictionary last changed at frame 154 | right KGC 91.67%, GLD 75.00%, SPY 75.00%, Q 100.00%
 ALL4 156 | 
 ALL4 157 | 
 ALL4 158 | 
@@ -179,11 +179,11 @@ ALL4 160 |
 ALL4 161 | 
 ALL4 162 | 
 ALL4 163 | 
-ALL4 164 | 
+ALL4 164 | L4 f68
 ALL4 165 | 
 ALL4 166 | 
 ALL4 167 | 
-CYCLE 14 | neurons 55 | functions 39 | highest call level in the cycle 5 | the dictionary last changed at frame 165 | right KGC 100.00%, GLD 83.33%, SPY 83.33%, Q 100.00%
+CYCLE 14 | neurons 69 | functions 53 | highest call level in the cycle 4 | the dictionary last changed at frame 168 | right KGC 91.67%, GLD 66.67%, SPY 91.67%, Q 91.67%
 ALL4 168 | 
 ALL4 169 | 
 ALL4 170 | 
@@ -196,7 +196,7 @@ ALL4 176 |
 ALL4 177 | 
 ALL4 178 | 
 ALL4 179 | 
-CYCLE 15 | neurons 55 | functions 39 | highest call level in the cycle 6 | the dictionary last changed at frame 177 | right KGC 91.67%, GLD 75.00%, SPY 83.33%, Q 100.00%
+CYCLE 15 | neurons 67 | functions 51 | highest call level in the cycle 3 | the dictionary last changed at frame 169 | right KGC 83.33%, GLD 75.00%, SPY 91.67%, Q 100.00%
 ALL4 180 | 
 ALL4 181 | 
 ALL4 182 | 
@@ -209,7 +209,7 @@ ALL4 188 |
 ALL4 189 | 
 ALL4 190 | 
 ALL4 191 | 
-CYCLE 16 | neurons 55 | functions 39 | highest call level in the cycle 5 | the dictionary last changed at frame 177 | right KGC 91.67%, GLD 83.33%, SPY 83.33%, Q 100.00%
+CYCLE 16 | neurons 75 | functions 59 | highest call level in the cycle 2 | the dictionary last changed at frame 192 | right KGC 83.33%, GLD 83.33%, SPY 50.00%, Q 91.67%
 ALL4 192 | 
 ALL4 193 | 
 ALL4 194 | 
@@ -218,11 +218,11 @@ ALL4 196 |
 ALL4 197 | 
 ALL4 198 | 
 ALL4 199 | 
-ALL4 200 | 
+ALL4 200 | L4 f68
 ALL4 201 | 
 ALL4 202 | 
 ALL4 203 | 
-CYCLE 17 | neurons 56 | functions 40 | highest call level in the cycle 5 | the dictionary last changed at frame 202 | right KGC 91.67%, GLD 91.67%, SPY 83.33%, Q 100.00%
+CYCLE 17 | neurons 77 | functions 61 | highest call level in the cycle 4 | the dictionary last changed at frame 203 | right KGC 66.67%, GLD 66.67%, SPY 83.33%, Q 91.67%
 ALL4 204 | 
 ALL4 205 | 
 ALL4 206 | 
@@ -235,7 +235,7 @@ ALL4 212 |
 ALL4 213 | 
 ALL4 214 | 
 ALL4 215 | 
-CYCLE 18 | neurons 59 | functions 43 | highest call level in the cycle 5 | the dictionary last changed at frame 215 | right KGC 100.00%, GLD 91.67%, SPY 91.67%, Q 100.00%
+CYCLE 18 | neurons 79 | functions 63 | highest call level in the cycle 3 | the dictionary last changed at frame 211 | right KGC 66.67%, GLD 75.00%, SPY 91.67%, Q 91.67%
 ALL4 216 | 
 ALL4 217 | 
 ALL4 218 | 
@@ -248,7 +248,7 @@ ALL4 224 |
 ALL4 225 | 
 ALL4 226 | 
 ALL4 227 | 
-CYCLE 19 | neurons 59 | functions 43 | highest call level in the cycle 5 | the dictionary last changed at frame 215 | right KGC 100.00%, GLD 91.67%, SPY 91.67%, Q 100.00%
+CYCLE 19 | neurons 81 | functions 65 | highest call level in the cycle 4 | the dictionary last changed at frame 228 | right KGC 75.00%, GLD 83.33%, SPY 91.67%, Q 100.00%
 ALL4 228 | 
 ALL4 229 | 
 ALL4 230 | 
@@ -261,7 +261,7 @@ ALL4 236 |
 ALL4 237 | 
 ALL4 238 | 
 ALL4 239 | 
-CYCLE 20 | neurons 59 | functions 43 | highest call level in the cycle 6 | the dictionary last changed at frame 240 | right KGC 83.33%, GLD 75.00%, SPY 75.00%, Q 100.00%
+CYCLE 20 | neurons 84 | functions 68 | highest call level in the cycle 3 | the dictionary last changed at frame 237 | right KGC 91.67%, GLD 83.33%, SPY 100.00%, Q 91.67%
 ALL4 240 | 
 ALL4 241 | 
 ALL4 242 | 
@@ -274,7 +274,7 @@ ALL4 248 |
 ALL4 249 | 
 ALL4 250 | 
 ALL4 251 | 
-CYCLE 21 | neurons 60 | functions 44 | highest call level in the cycle 5 | the dictionary last changed at frame 250 | right KGC 91.67%, GLD 91.67%, SPY 83.33%, Q 91.67%
+CYCLE 21 | neurons 84 | functions 68 | highest call level in the cycle 4 | the dictionary last changed at frame 249 | right KGC 100.00%, GLD 83.33%, SPY 91.67%, Q 100.00%
 ALL4 252 | 
 ALL4 253 | 
 ALL4 254 | 
@@ -287,7 +287,7 @@ ALL4 260 |
 ALL4 261 | 
 ALL4 262 | 
 ALL4 263 | 
-CYCLE 22 | neurons 62 | functions 46 | highest call level in the cycle 5 | the dictionary last changed at frame 263 | right KGC 100.00%, GLD 83.33%, SPY 83.33%, Q 100.00%
+CYCLE 22 | neurons 86 | functions 70 | highest call level in the cycle 5 | the dictionary last changed at frame 263 | right KGC 100.00%, GLD 83.33%, SPY 100.00%, Q 100.00%
 ALL4 264 | 
 ALL4 265 | 
 ALL4 266 | 
@@ -300,7 +300,7 @@ ALL4 272 |
 ALL4 273 | 
 ALL4 274 | 
 ALL4 275 | 
-CYCLE 23 | neurons 63 | functions 47 | highest call level in the cycle 6 | the dictionary last changed at frame 276 | right KGC 100.00%, GLD 83.33%, SPY 83.33%, Q 100.00%
+CYCLE 23 | neurons 87 | functions 71 | highest call level in the cycle 4 | the dictionary last changed at frame 271 | right KGC 100.00%, GLD 83.33%, SPY 100.00%, Q 100.00%
 ALL4 276 | 
 ALL4 277 | 
 ALL4 278 | 
@@ -313,7 +313,7 @@ ALL4 284 |
 ALL4 285 | 
 ALL4 286 | 
 ALL4 287 | 
-CYCLE 24 | neurons 63 | functions 47 | highest call level in the cycle 7 | the dictionary last changed at frame 287 | right KGC 91.67%, GLD 91.67%, SPY 91.67%, Q 100.00%
+CYCLE 24 | neurons 88 | functions 72 | highest call level in the cycle 4 | the dictionary last changed at frame 284 | right KGC 100.00%, GLD 91.67%, SPY 100.00%, Q 100.00%
 ALL4 288 | 
 ALL4 289 | 
 ALL4 290 | 
@@ -326,7 +326,7 @@ ALL4 296 |
 ALL4 297 | 
 ALL4 298 | 
 ALL4 299 | 
-CYCLE 25 | neurons 64 | functions 48 | highest call level in the cycle 8 | the dictionary last changed at frame 298 | right KGC 100.00%, GLD 83.33%, SPY 83.33%, Q 100.00%
+CYCLE 25 | neurons 88 | functions 72 | highest call level in the cycle 6 | the dictionary last changed at frame 298 | right KGC 100.00%, GLD 91.67%, SPY 100.00%, Q 100.00%
 ALL4 300 | 
 ALL4 301 | 
 ALL4 302 | 
@@ -339,7 +339,7 @@ ALL4 308 |
 ALL4 309 | 
 ALL4 310 | 
 ALL4 311 | 
-CYCLE 26 | neurons 65 | functions 49 | highest call level in the cycle 6 | the dictionary last changed at frame 311 | right KGC 100.00%, GLD 83.33%, SPY 83.33%, Q 100.00%
+CYCLE 26 | neurons 90 | functions 74 | highest call level in the cycle 6 | the dictionary last changed at frame 309 | right KGC 91.67%, GLD 91.67%, SPY 75.00%, Q 91.67%
 ALL4 312 | 
 ALL4 313 | 
 ALL4 314 | 
@@ -352,7 +352,7 @@ ALL4 320 |
 ALL4 321 | 
 ALL4 322 | 
 ALL4 323 | 
-CYCLE 27 | neurons 66 | functions 50 | highest call level in the cycle 6 | the dictionary last changed at frame 317 | right KGC 83.33%, GLD 83.33%, SPY 83.33%, Q 100.00%
+CYCLE 27 | neurons 90 | functions 74 | highest call level in the cycle 6 | the dictionary last changed at frame 321 | right KGC 91.67%, GLD 91.67%, SPY 91.67%, Q 100.00%
 ALL4 324 | 
 ALL4 325 | 
 ALL4 326 | 
@@ -365,7 +365,7 @@ ALL4 332 |
 ALL4 333 | 
 ALL4 334 | 
 ALL4 335 | 
-CYCLE 28 | neurons 66 | functions 50 | highest call level in the cycle 8 | the dictionary last changed at frame 335 | right KGC 83.33%, GLD 83.33%, SPY 91.67%, Q 91.67%
+CYCLE 28 | neurons 91 | functions 75 | highest call level in the cycle 6 | the dictionary last changed at frame 331 | right KGC 91.67%, GLD 83.33%, SPY 83.33%, Q 100.00%
 ALL4 336 | 
 ALL4 337 | 
 ALL4 338 | 
@@ -378,7 +378,7 @@ ALL4 344 |
 ALL4 345 | 
 ALL4 346 | 
 ALL4 347 | 
-CYCLE 29 | neurons 67 | functions 51 | highest call level in the cycle 6 | the dictionary last changed at frame 341 | right KGC 100.00%, GLD 83.33%, SPY 83.33%, Q 91.67%
+CYCLE 29 | neurons 91 | functions 75 | highest call level in the cycle 6 | the dictionary last changed at frame 345 | right KGC 91.67%, GLD 91.67%, SPY 91.67%, Q 100.00%
 ALL4 348 | 
 ALL4 349 | 
 ALL4 350 | 
@@ -391,7 +391,7 @@ ALL4 356 |
 ALL4 357 | 
 ALL4 358 | 
 ALL4 359 | 
-CYCLE 30 | neurons 67 | functions 51 | highest call level in the cycle 8 | the dictionary last changed at frame 358 | right KGC 100.00%, GLD 91.67%, SPY 91.67%, Q 100.00%
+CYCLE 30 | neurons 92 | functions 76 | highest call level in the cycle 6 | the dictionary last changed at frame 355 | right KGC 91.67%, GLD 83.33%, SPY 91.67%, Q 100.00%
 ALL4 360 | 
 ALL4 361 | 
 ALL4 362 | 
@@ -404,7 +404,7 @@ ALL4 368 |
 ALL4 369 | 
 ALL4 370 | 
 ALL4 371 | 
-CYCLE 31 | neurons 67 | functions 51 | highest call level in the cycle 9 | the dictionary last changed at frame 372 | right KGC 91.67%, GLD 75.00%, SPY 83.33%, Q 100.00%
+CYCLE 31 | neurons 94 | functions 78 | highest call level in the cycle 6 | the dictionary last changed at frame 368 | right KGC 100.00%, GLD 91.67%, SPY 91.67%, Q 100.00%
 ALL4 372 | 
 ALL4 373 | 
 ALL4 374 | 
@@ -417,7 +417,7 @@ ALL4 380 |
 ALL4 381 | 
 ALL4 382 | 
 ALL4 383 | 
-CYCLE 32 | neurons 67 | functions 51 | highest call level in the cycle 8 | the dictionary last changed at frame 372 | right KGC 100.00%, GLD 100.00%, SPY 91.67%, Q 100.00%
+CYCLE 32 | neurons 94 | functions 78 | highest call level in the cycle 6 | the dictionary last changed at frame 368 | right KGC 91.67%, GLD 91.67%, SPY 83.33%, Q 100.00%
 ALL4 384 | 
 ALL4 385 | 
 ALL4 386 | 
@@ -430,7 +430,7 @@ ALL4 392 |
 ALL4 393 | 
 ALL4 394 | 
 ALL4 395 | 
-CYCLE 33 | neurons 68 | functions 52 | highest call level in the cycle 10 | the dictionary last changed at frame 396 | right KGC 91.67%, GLD 91.67%, SPY 83.33%, Q 100.00%
+CYCLE 33 | neurons 94 | functions 78 | highest call level in the cycle 6 | the dictionary last changed at frame 393 | right KGC 83.33%, GLD 91.67%, SPY 83.33%, Q 91.67%
 ALL4 396 | 
 ALL4 397 | 
 ALL4 398 | 
@@ -443,7 +443,7 @@ ALL4 404 |
 ALL4 405 | 
 ALL4 406 | 
 ALL4 407 | 
-CYCLE 34 | neurons 68 | functions 52 | highest call level in the cycle 6 | the dictionary last changed at frame 408 | right KGC 100.00%, GLD 75.00%, SPY 83.33%, Q 100.00%
+CYCLE 34 | neurons 95 | functions 79 | highest call level in the cycle 6 | the dictionary last changed at frame 403 | right KGC 91.67%, GLD 91.67%, SPY 100.00%, Q 100.00%
 ALL4 408 | 
 ALL4 409 | 
 ALL4 410 | 
@@ -456,7 +456,7 @@ ALL4 416 |
 ALL4 417 | 
 ALL4 418 | 
 ALL4 419 | 
-CYCLE 35 | neurons 68 | functions 52 | highest call level in the cycle 8 | the dictionary last changed at frame 408 | right KGC 100.00%, GLD 83.33%, SPY 83.33%, Q 100.00%
+CYCLE 35 | neurons 95 | functions 79 | highest call level in the cycle 6 | the dictionary last changed at frame 417 | right KGC 100.00%, GLD 91.67%, SPY 83.33%, Q 100.00%
 ALL4 420 | 
 ALL4 421 | 
 ALL4 422 | 
@@ -469,7 +469,7 @@ ALL4 428 |
 ALL4 429 | 
 ALL4 430 | 
 ALL4 431 | 
-CYCLE 36 | neurons 68 | functions 52 | highest call level in the cycle 10 | the dictionary last changed at frame 408 | right KGC 91.67%, GLD 100.00%, SPY 91.67%, Q 100.00%
+CYCLE 36 | neurons 96 | functions 80 | highest call level in the cycle 6 | the dictionary last changed at frame 427 | right KGC 83.33%, GLD 83.33%, SPY 91.67%, Q 100.00%
 ALL4 432 | 
 ALL4 433 | 
 ALL4 434 | 
@@ -482,7 +482,7 @@ ALL4 440 |
 ALL4 441 | 
 ALL4 442 | 
 ALL4 443 | 
-CYCLE 37 | neurons 69 | functions 53 | highest call level in the cycle 7 | the dictionary last changed at frame 444 | right KGC 91.67%, GLD 83.33%, SPY 91.67%, Q 100.00%
+CYCLE 37 | neurons 96 | functions 80 | highest call level in the cycle 6 | the dictionary last changed at frame 441 | right KGC 83.33%, GLD 91.67%, SPY 100.00%, Q 100.00%
 ALL4 444 | 
 ALL4 445 | 
 ALL4 446 | 
@@ -495,7 +495,7 @@ ALL4 452 |
 ALL4 453 | 
 ALL4 454 | 
 ALL4 455 | 
-CYCLE 38 | neurons 69 | functions 53 | highest call level in the cycle 7 | the dictionary last changed at frame 455 | right KGC 91.67%, GLD 83.33%, SPY 83.33%, Q 100.00%
+CYCLE 38 | neurons 96 | functions 80 | highest call level in the cycle 6 | the dictionary last changed at frame 451 | right KGC 100.00%, GLD 83.33%, SPY 91.67%, Q 91.67%
 ALL4 456 | 
 ALL4 457 | 
 ALL4 458 | 
@@ -508,7 +508,7 @@ ALL4 464 |
 ALL4 465 | 
 ALL4 466 | 
 ALL4 467 | 
-CYCLE 39 | neurons 70 | functions 54 | highest call level in the cycle 7 | the dictionary last changed at frame 468 | right KGC 100.00%, GLD 83.33%, SPY 91.67%, Q 100.00%
+CYCLE 39 | neurons 96 | functions 80 | highest call level in the cycle 6 | the dictionary last changed at frame 465 | right KGC 83.33%, GLD 91.67%, SPY 83.33%, Q 100.00%
 ALL4 468 | 
 ALL4 469 | 
 ALL4 470 | 
@@ -521,7 +521,7 @@ ALL4 476 |
 ALL4 477 | 
 ALL4 478 | 
 ALL4 479 | 
-CYCLE 40 | neurons 70 | functions 54 | highest call level in the cycle 7 | the dictionary last changed at frame 468 | right KGC 91.67%, GLD 100.00%, SPY 91.67%, Q 100.00%
+CYCLE 40 | neurons 97 | functions 81 | highest call level in the cycle 6 | the dictionary last changed at frame 475 | right KGC 100.00%, GLD 83.33%, SPY 83.33%, Q 100.00%
 ALL4 480 | 
 ALL4 481 | 
 ALL4 482 | 
@@ -534,7 +534,7 @@ ALL4 488 |
 ALL4 489 | 
 ALL4 490 | 
 ALL4 491 | 
-CYCLE 41 | neurons 71 | functions 55 | highest call level in the cycle 8 | the dictionary last changed at frame 486 | right KGC 100.00%, GLD 91.67%, SPY 75.00%, Q 100.00%
+CYCLE 41 | neurons 97 | functions 81 | highest call level in the cycle 6 | the dictionary last changed at frame 489 | right KGC 100.00%, GLD 91.67%, SPY 91.67%, Q 100.00%
 ALL4 492 | 
 ALL4 493 | 
 ALL4 494 | 
@@ -547,7 +547,7 @@ ALL4 500 |
 ALL4 501 | 
 ALL4 502 | 
 ALL4 503 | 
-CYCLE 42 | neurons 71 | functions 55 | highest call level in the cycle 8 | the dictionary last changed at frame 486 | right KGC 100.00%, GLD 91.67%, SPY 75.00%, Q 100.00%
+CYCLE 42 | neurons 98 | functions 82 | highest call level in the cycle 5 | the dictionary last changed at frame 500 | right KGC 83.33%, GLD 83.33%, SPY 91.67%, Q 100.00%
 ALL4 504 | 
 ALL4 505 | 
 ALL4 506 | 
@@ -560,7 +560,7 @@ ALL4 512 |
 ALL4 513 | 
 ALL4 514 | 
 ALL4 515 | 
-CYCLE 43 | neurons 71 | functions 55 | highest call level in the cycle 6 | the dictionary last changed at frame 515 | right KGC 83.33%, GLD 75.00%, SPY 83.33%, Q 100.00%
+CYCLE 43 | neurons 97 | functions 81 | highest call level in the cycle 6 | the dictionary last changed at frame 515 | right KGC 91.67%, GLD 91.67%, SPY 91.67%, Q 100.00%
 ALL4 516 | 
 ALL4 517 | 
 ALL4 518 | 
@@ -573,7 +573,7 @@ ALL4 524 |
 ALL4 525 | 
 ALL4 526 | 
 ALL4 527 | 
-CYCLE 44 | neurons 74 | functions 57 | highest call level in the cycle 4 | the dictionary last changed at frame 526 | right KGC 66.67%, GLD 66.67%, SPY 58.33%, Q 83.33%
+CYCLE 44 | neurons 99 | functions 83 | highest call level in the cycle 5 | the dictionary last changed at frame 527 | right KGC 91.67%, GLD 91.67%, SPY 83.33%, Q 100.00%
 ALL4 528 | 
 ALL4 529 | 
 ALL4 530 | 
@@ -582,11 +582,11 @@ ALL4 532 |
 ALL4 533 | 
 ALL4 534 | 
 ALL4 535 | 
-ALL4 536 | 
+ALL4 536 | L4 f68; L5 f112
 ALL4 537 | 
 ALL4 538 | 
 ALL4 539 | 
-CYCLE 45 | neurons 73 | functions 57 | highest call level in the cycle 6 | the dictionary last changed at frame 533 | right KGC 100.00%, GLD 91.67%, SPY 91.67%, Q 100.00%
+CYCLE 45 | neurons 99 | functions 83 | highest call level in the cycle 5 | the dictionary last changed at frame 539 | right KGC 91.67%, GLD 66.67%, SPY 83.33%, Q 100.00%
 ALL4 540 | 
 ALL4 541 | 
 ALL4 542 | 
@@ -599,7 +599,7 @@ ALL4 548 |
 ALL4 549 | 
 ALL4 550 | 
 ALL4 551 | 
-CYCLE 46 | neurons 73 | functions 57 | highest call level in the cycle 8 | the dictionary last changed at frame 533 | right KGC 100.00%, GLD 83.33%, SPY 91.67%, Q 100.00%
+CYCLE 46 | neurons 100 | functions 84 | highest call level in the cycle 4 | the dictionary last changed at frame 552 | right KGC 83.33%, GLD 75.00%, SPY 50.00%, Q 83.33%
 ALL4 552 | 
 ALL4 553 | 
 ALL4 554 | 
@@ -612,8 +612,8 @@ ALL4 560 |
 ALL4 561 | 
 ALL4 562 | 
 ALL4 563 | 
-CYCLE 47 | neurons 73 | functions 57 | highest call level in the cycle 6 | the dictionary last changed at frame 564 | right KGC 83.33%, GLD 75.00%, SPY 83.33%, Q 100.00%
-ALL4 564 | 
+CYCLE 47 | neurons 104 | functions 88 | highest call level in the cycle 3 | the dictionary last changed at frame 564 | right KGC 83.33%, GLD 50.00%, SPY 58.33%, Q 66.67%
+ALL4 564 | L2 f117
 ALL4 565 | 
 ALL4 566 | 
 ALL4 567 | 
@@ -625,8 +625,8 @@ ALL4 572 |
 ALL4 573 | 
 ALL4 574 | 
 ALL4 575 | 
-CYCLE 48 | neurons 73 | functions 57 | highest call level in the cycle 8 | the dictionary last changed at frame 564 | right KGC 100.00%, GLD 91.67%, SPY 91.67%, Q 100.00%
-ALL4 576 | 
+CYCLE 48 | neurons 106 | functions 89 | highest call level in the cycle 4 | the dictionary last changed at frame 576 | right KGC 83.33%, GLD 75.00%, SPY 83.33%, Q 91.67%
+ALL4 576 | L2 f117
 ALL4 577 | 
 ALL4 578 | 
 ALL4 579 | 
@@ -635,11 +635,11 @@ ALL4 581 |
 ALL4 582 | 
 ALL4 583 | 
 ALL4 584 | 
-ALL4 585 | 
+ALL4 585 | L3 f115
 ALL4 586 | 
-ALL4 587 | 
-CYCLE 49 | neurons 74 | functions 58 | highest call level in the cycle 7 | the dictionary last changed at frame 588 | right KGC 100.00%, GLD 83.33%, SPY 91.67%, Q 100.00%
-ALL4 588 | 
+ALL4 587 | L4 f116
+CYCLE 49 | neurons 103 | functions 87 | highest call level in the cycle 5 | the dictionary last changed at frame 588 | right KGC 75.00%, GLD 83.33%, SPY 66.67%, Q 100.00%
+ALL4 588 | L5 f117
 ALL4 589 | 
 ALL4 590 | 
 ALL4 591 | 
@@ -648,1013 +648,1013 @@ ALL4 593 |
 ALL4 594 | 
 ALL4 595 | 
 ALL4 596 | 
-ALL4 597 | 
+ALL4 597 | L3 f115
 ALL4 598 | 
-ALL4 599 | 
-CYCLE 50 | neurons 74 | functions 58 | highest call level in the cycle 7 | the dictionary last changed at frame 588 | right KGC 91.67%, GLD 91.67%, SPY 91.67%, Q 100.00%
-ALL4 600 | 
+ALL4 599 | L4 f116
+CYCLE 50 | neurons 103 | functions 87 | highest call level in the cycle 5 | the dictionary last changed at frame 594 | right KGC 100.00%, GLD 75.00%, SPY 83.33%, Q 100.00%
+ALL4 600 | L5 f117
 ALL4 601 | 
 ALL4 602 | 
 ALL4 603 | 
-ALL4 604 | 
-ALL4 605 | 
-ALL4 606 | 
+ALL4 604 | L4 f120
+ALL4 605 | L5 f119
+ALL4 606 | L6 f124
 ALL4 607 | 
 ALL4 608 | 
-ALL4 609 | 
+ALL4 609 | L3 f115
 ALL4 610 | 
-ALL4 611 | 
-CYCLE 51 | neurons 74 | functions 58 | highest call level in the cycle 8 | the dictionary last changed at frame 611 | right KGC 83.33%, GLD 75.00%, SPY 83.33%, Q 100.00%
-ALL4 612 | 
+ALL4 611 | L4 f116
+CYCLE 51 | neurons 106 | functions 90 | highest call level in the cycle 6 | the dictionary last changed at frame 608 | right KGC 100.00%, GLD 83.33%, SPY 83.33%, Q 100.00%
+ALL4 612 | L5 f117
 ALL4 613 | 
 ALL4 614 | 
 ALL4 615 | 
-ALL4 616 | 
+ALL4 616 | L4 f120
 ALL4 617 | 
-ALL4 618 | 
+ALL4 618 | L2 f119
 ALL4 619 | 
 ALL4 620 | 
-ALL4 621 | 
+ALL4 621 | L3 f115
 ALL4 622 | 
-ALL4 623 | 
-CYCLE 52 | neurons 74 | functions 58 | highest call level in the cycle 8 | the dictionary last changed at frame 611 | right KGC 100.00%, GLD 91.67%, SPY 83.33%, Q 100.00%
-ALL4 624 | 
+ALL4 623 | L4 f116
+CYCLE 52 | neurons 107 | functions 91 | highest call level in the cycle 5 | the dictionary last changed at frame 619 | right KGC 100.00%, GLD 83.33%, SPY 91.67%, Q 100.00%
+ALL4 624 | L5 f117
 ALL4 625 | 
 ALL4 626 | 
 ALL4 627 | 
-ALL4 628 | 
+ALL4 628 | L4 f120
 ALL4 629 | 
-ALL4 630 | 
+ALL4 630 | L2 f119
 ALL4 631 | 
 ALL4 632 | 
-ALL4 633 | 
+ALL4 633 | L3 f115
 ALL4 634 | 
-ALL4 635 | 
-CYCLE 53 | neurons 75 | functions 59 | highest call level in the cycle 9 | the dictionary last changed at frame 629 | right KGC 100.00%, GLD 83.33%, SPY 83.33%, Q 100.00%
-ALL4 636 | 
+ALL4 635 | L4 f116
+CYCLE 53 | neurons 108 | functions 92 | highest call level in the cycle 5 | the dictionary last changed at frame 631 | right KGC 91.67%, GLD 83.33%, SPY 83.33%, Q 100.00%
+ALL4 636 | L5 f117
 ALL4 637 | 
 ALL4 638 | 
 ALL4 639 | 
-ALL4 640 | 
+ALL4 640 | L4 f120
 ALL4 641 | 
-ALL4 642 | 
+ALL4 642 | L2 f119
 ALL4 643 | 
 ALL4 644 | 
-ALL4 645 | 
+ALL4 645 | L3 f115
 ALL4 646 | 
-ALL4 647 | 
-CYCLE 54 | neurons 75 | functions 59 | highest call level in the cycle 8 | the dictionary last changed at frame 629 | right KGC 100.00%, GLD 75.00%, SPY 91.67%, Q 100.00%
-ALL4 648 | 
+ALL4 647 | L4 f116
+CYCLE 54 | neurons 109 | functions 93 | highest call level in the cycle 7 | the dictionary last changed at frame 645 | right KGC 91.67%, GLD 91.67%, SPY 91.67%, Q 100.00%
+ALL4 648 | L5 f117
 ALL4 649 | 
 ALL4 650 | 
 ALL4 651 | 
-ALL4 652 | 
+ALL4 652 | L4 f120
 ALL4 653 | 
-ALL4 654 | 
+ALL4 654 | L2 f119
 ALL4 655 | 
 ALL4 656 | 
-ALL4 657 | 
+ALL4 657 | L3 f115
 ALL4 658 | 
-ALL4 659 | 
-CYCLE 55 | neurons 74 | functions 58 | highest call level in the cycle 9 | the dictionary last changed at frame 659 | right KGC 83.33%, GLD 75.00%, SPY 83.33%, Q 100.00%
-ALL4 660 | 
+ALL4 659 | L4 f116
+CYCLE 55 | neurons 110 | functions 94 | highest call level in the cycle 5 | the dictionary last changed at frame 649 | right KGC 100.00%, GLD 83.33%, SPY 83.33%, Q 100.00%
+ALL4 660 | L5 f117
 ALL4 661 | 
 ALL4 662 | 
 ALL4 663 | 
-ALL4 664 | 
+ALL4 664 | L4 f120
 ALL4 665 | 
-ALL4 666 | 
+ALL4 666 | L2 f119
 ALL4 667 | 
 ALL4 668 | 
-ALL4 669 | 
+ALL4 669 | L3 f115
 ALL4 670 | 
-ALL4 671 | 
-CYCLE 56 | neurons 74 | functions 58 | highest call level in the cycle 8 | the dictionary last changed at frame 659 | right KGC 100.00%, GLD 91.67%, SPY 91.67%, Q 100.00%
-ALL4 672 | 
+ALL4 671 | L4 f116
+CYCLE 56 | neurons 111 | functions 95 | highest call level in the cycle 7 | the dictionary last changed at frame 667 | right KGC 83.33%, GLD 91.67%, SPY 91.67%, Q 100.00%
+ALL4 672 | L5 f117
 ALL4 673 | 
 ALL4 674 | 
 ALL4 675 | 
-ALL4 676 | 
+ALL4 676 | L4 f120; L5 f133
 ALL4 677 | 
-ALL4 678 | 
+ALL4 678 | L2 f119
 ALL4 679 | 
 ALL4 680 | 
-ALL4 681 | 
+ALL4 681 | L3 f115
 ALL4 682 | 
-ALL4 683 | 
-CYCLE 57 | neurons 75 | functions 59 | highest call level in the cycle 9 | the dictionary last changed at frame 677 | right KGC 100.00%, GLD 91.67%, SPY 91.67%, Q 100.00%
-ALL4 684 | 
+ALL4 683 | L4 f116
+CYCLE 57 | neurons 113 | functions 97 | highest call level in the cycle 5 | the dictionary last changed at frame 676 | right KGC 100.00%, GLD 83.33%, SPY 91.67%, Q 100.00%
+ALL4 684 | L5 f117
 ALL4 685 | 
 ALL4 686 | 
 ALL4 687 | 
-ALL4 688 | 
+ALL4 688 | L4 f120; L5 f133
 ALL4 689 | 
-ALL4 690 | 
+ALL4 690 | L2 f119
 ALL4 691 | 
 ALL4 692 | 
-ALL4 693 | 
+ALL4 693 | L3 f115
 ALL4 694 | 
-ALL4 695 | 
-CYCLE 58 | neurons 75 | functions 59 | highest call level in the cycle 8 | the dictionary last changed at frame 677 | right KGC 100.00%, GLD 83.33%, SPY 91.67%, Q 100.00%
-ALL4 696 | 
+ALL4 695 | L4 f116
+CYCLE 58 | neurons 113 | functions 97 | highest call level in the cycle 5 | the dictionary last changed at frame 691 | right KGC 100.00%, GLD 91.67%, SPY 83.33%, Q 100.00%
+ALL4 696 | L5 f117
 ALL4 697 | 
 ALL4 698 | 
 ALL4 699 | 
-ALL4 700 | 
+ALL4 700 | L4 f120; L5 f133
 ALL4 701 | 
-ALL4 702 | 
+ALL4 702 | L2 f119
 ALL4 703 | 
 ALL4 704 | 
-ALL4 705 | 
+ALL4 705 | L3 f115
 ALL4 706 | 
-ALL4 707 | 
-CYCLE 59 | neurons 75 | functions 59 | highest call level in the cycle 9 | the dictionary last changed at frame 707 | right KGC 91.67%, GLD 75.00%, SPY 75.00%, Q 100.00%
-ALL4 708 | 
+ALL4 707 | L4 f116
+CYCLE 59 | neurons 114 | functions 98 | highest call level in the cycle 6 | the dictionary last changed at frame 703 | right KGC 100.00%, GLD 91.67%, SPY 91.67%, Q 100.00%
+ALL4 708 | L5 f117
 ALL4 709 | 
 ALL4 710 | 
 ALL4 711 | 
-ALL4 712 | 
+ALL4 712 | L4 f120; L5 f133
 ALL4 713 | 
-ALL4 714 | 
+ALL4 714 | L2 f119
 ALL4 715 | 
 ALL4 716 | 
-ALL4 717 | 
+ALL4 717 | L3 f115
 ALL4 718 | 
-ALL4 719 | 
-CYCLE 60 | neurons 75 | functions 59 | highest call level in the cycle 8 | the dictionary last changed at frame 707 | right KGC 100.00%, GLD 91.67%, SPY 91.67%, Q 100.00%
-ALL4 720 | 
+ALL4 719 | L4 f116
+CYCLE 60 | neurons 114 | functions 98 | highest call level in the cycle 6 | the dictionary last changed at frame 715 | right KGC 100.00%, GLD 83.33%, SPY 83.33%, Q 100.00%
+ALL4 720 | L5 f117
 ALL4 721 | 
 ALL4 722 | 
 ALL4 723 | 
-ALL4 724 | 
+ALL4 724 | L4 f120; L5 f133
 ALL4 725 | 
-ALL4 726 | 
+ALL4 726 | L2 f119
 ALL4 727 | 
 ALL4 728 | 
-ALL4 729 | 
+ALL4 729 | L3 f115
 ALL4 730 | 
-ALL4 731 | 
-CYCLE 61 | neurons 76 | functions 60 | highest call level in the cycle 9 | the dictionary last changed at frame 725 | right KGC 100.00%, GLD 91.67%, SPY 91.67%, Q 100.00%
-ALL4 732 | 
+ALL4 731 | L4 f116
+CYCLE 61 | neurons 115 | functions 99 | highest call level in the cycle 8 | the dictionary last changed at frame 727 | right KGC 100.00%, GLD 91.67%, SPY 91.67%, Q 100.00%
+ALL4 732 | L5 f117
 ALL4 733 | 
 ALL4 734 | 
 ALL4 735 | 
-ALL4 736 | 
+ALL4 736 | L4 f120; L5 f133
 ALL4 737 | 
-ALL4 738 | 
+ALL4 738 | L2 f119
 ALL4 739 | 
 ALL4 740 | 
-ALL4 741 | 
+ALL4 741 | L3 f115
 ALL4 742 | 
-ALL4 743 | 
-CYCLE 62 | neurons 76 | functions 60 | highest call level in the cycle 8 | the dictionary last changed at frame 725 | right KGC 91.67%, GLD 91.67%, SPY 83.33%, Q 100.00%
-ALL4 744 | 
+ALL4 743 | L4 f116
+CYCLE 62 | neurons 116 | functions 100 | highest call level in the cycle 6 | the dictionary last changed at frame 733 | right KGC 100.00%, GLD 91.67%, SPY 91.67%, Q 100.00%
+ALL4 744 | L5 f117
 ALL4 745 | 
 ALL4 746 | 
 ALL4 747 | 
-ALL4 748 | 
+ALL4 748 | L4 f120; L5 f133
 ALL4 749 | 
-ALL4 750 | 
+ALL4 750 | L2 f119
 ALL4 751 | 
 ALL4 752 | 
-ALL4 753 | 
+ALL4 753 | L3 f115
 ALL4 754 | 
-ALL4 755 | 
-CYCLE 63 | neurons 76 | functions 60 | highest call level in the cycle 9 | the dictionary last changed at frame 755 | right KGC 83.33%, GLD 66.67%, SPY 83.33%, Q 100.00%
-ALL4 756 | 
+ALL4 755 | L4 f116
+CYCLE 63 | neurons 116 | functions 100 | highest call level in the cycle 6 | the dictionary last changed at frame 751 | right KGC 100.00%, GLD 91.67%, SPY 75.00%, Q 100.00%
+ALL4 756 | L5 f117
 ALL4 757 | 
 ALL4 758 | 
 ALL4 759 | 
-ALL4 760 | 
+ALL4 760 | L4 f120; L5 f133
 ALL4 761 | 
-ALL4 762 | 
+ALL4 762 | L2 f119
 ALL4 763 | 
 ALL4 764 | 
-ALL4 765 | 
+ALL4 765 | L3 f115
 ALL4 766 | 
-ALL4 767 | 
-CYCLE 64 | neurons 76 | functions 60 | highest call level in the cycle 8 | the dictionary last changed at frame 755 | right KGC 100.00%, GLD 83.33%, SPY 91.67%, Q 100.00%
-ALL4 768 | 
+ALL4 767 | L4 f116
+CYCLE 64 | neurons 116 | functions 100 | highest call level in the cycle 7 | the dictionary last changed at frame 757 | right KGC 100.00%, GLD 91.67%, SPY 91.67%, Q 100.00%
+ALL4 768 | L5 f117
 ALL4 769 | 
 ALL4 770 | 
 ALL4 771 | 
-ALL4 772 | 
+ALL4 772 | L4 f120; L5 f133
 ALL4 773 | 
-ALL4 774 | 
+ALL4 774 | L2 f119
 ALL4 775 | 
 ALL4 776 | 
-ALL4 777 | 
+ALL4 777 | L3 f115
 ALL4 778 | 
-ALL4 779 | 
-CYCLE 65 | neurons 77 | functions 61 | highest call level in the cycle 9 | the dictionary last changed at frame 773 | right KGC 100.00%, GLD 83.33%, SPY 91.67%, Q 100.00%
-ALL4 780 | 
+ALL4 779 | L4 f116
+CYCLE 65 | neurons 117 | functions 101 | highest call level in the cycle 7 | the dictionary last changed at frame 776 | right KGC 100.00%, GLD 91.67%, SPY 91.67%, Q 100.00%
+ALL4 780 | L5 f117
 ALL4 781 | 
 ALL4 782 | 
 ALL4 783 | 
-ALL4 784 | 
+ALL4 784 | L4 f120; L5 f133
 ALL4 785 | 
-ALL4 786 | 
+ALL4 786 | L2 f119
 ALL4 787 | 
 ALL4 788 | 
-ALL4 789 | 
+ALL4 789 | L3 f115
 ALL4 790 | 
-ALL4 791 | 
-CYCLE 66 | neurons 77 | functions 61 | highest call level in the cycle 8 | the dictionary last changed at frame 773 | right KGC 100.00%, GLD 91.67%, SPY 91.67%, Q 100.00%
-ALL4 792 | 
+ALL4 791 | L4 f116
+CYCLE 66 | neurons 117 | functions 101 | highest call level in the cycle 7 | the dictionary last changed at frame 776 | right KGC 100.00%, GLD 83.33%, SPY 83.33%, Q 100.00%
+ALL4 792 | L5 f117
 ALL4 793 | 
 ALL4 794 | 
 ALL4 795 | 
-ALL4 796 | 
+ALL4 796 | L4 f120; L5 f133
 ALL4 797 | 
-ALL4 798 | 
+ALL4 798 | L2 f119
 ALL4 799 | 
 ALL4 800 | 
-ALL4 801 | 
+ALL4 801 | L3 f115
 ALL4 802 | 
-ALL4 803 | 
-CYCLE 67 | neurons 77 | functions 61 | highest call level in the cycle 9 | the dictionary last changed at frame 803 | right KGC 83.33%, GLD 75.00%, SPY 66.67%, Q 100.00%
-ALL4 804 | 
+ALL4 803 | L4 f116
+CYCLE 67 | neurons 118 | functions 102 | highest call level in the cycle 7 | the dictionary last changed at frame 799 | right KGC 100.00%, GLD 91.67%, SPY 91.67%, Q 100.00%
+ALL4 804 | L5 f117
 ALL4 805 | 
 ALL4 806 | 
 ALL4 807 | 
-ALL4 808 | 
+ALL4 808 | L4 f120; L5 f133
 ALL4 809 | 
-ALL4 810 | 
+ALL4 810 | L2 f119
 ALL4 811 | 
 ALL4 812 | 
-ALL4 813 | 
+ALL4 813 | L3 f115
 ALL4 814 | 
-ALL4 815 | 
-CYCLE 68 | neurons 77 | functions 61 | highest call level in the cycle 8 | the dictionary last changed at frame 805 | right KGC 91.67%, GLD 91.67%, SPY 91.67%, Q 100.00%
-ALL4 816 | 
+ALL4 815 | L4 f116
+CYCLE 68 | neurons 118 | functions 102 | highest call level in the cycle 7 | the dictionary last changed at frame 814 | right KGC 100.00%, GLD 83.33%, SPY 91.67%, Q 100.00%
+ALL4 816 | L5 f117
 ALL4 817 | 
 ALL4 818 | 
 ALL4 819 | 
-ALL4 820 | 
+ALL4 820 | L4 f120; L5 f133
 ALL4 821 | 
-ALL4 822 | 
+ALL4 822 | L2 f119
 ALL4 823 | 
 ALL4 824 | 
-ALL4 825 | 
+ALL4 825 | L3 f115
 ALL4 826 | 
-ALL4 827 | 
-CYCLE 69 | neurons 78 | functions 62 | highest call level in the cycle 9 | the dictionary last changed at frame 824 | right KGC 100.00%, GLD 83.33%, SPY 91.67%, Q 100.00%
-ALL4 828 | 
+ALL4 827 | L4 f116
+CYCLE 69 | neurons 119 | functions 103 | highest call level in the cycle 7 | the dictionary last changed at frame 823 | right KGC 100.00%, GLD 91.67%, SPY 91.67%, Q 100.00%
+ALL4 828 | L5 f117
 ALL4 829 | 
 ALL4 830 | 
 ALL4 831 | 
-ALL4 832 | 
+ALL4 832 | L4 f120; L5 f133
 ALL4 833 | 
-ALL4 834 | 
+ALL4 834 | L2 f119
 ALL4 835 | 
 ALL4 836 | 
-ALL4 837 | 
+ALL4 837 | L3 f115
 ALL4 838 | 
-ALL4 839 | 
-CYCLE 70 | neurons 78 | functions 62 | highest call level in the cycle 8 | the dictionary last changed at frame 824 | right KGC 100.00%, GLD 83.33%, SPY 83.33%, Q 100.00%
-ALL4 840 | 
+ALL4 839 | L4 f116
+CYCLE 70 | neurons 119 | functions 103 | highest call level in the cycle 7 | the dictionary last changed at frame 823 | right KGC 100.00%, GLD 91.67%, SPY 83.33%, Q 100.00%
+ALL4 840 | L5 f117
 ALL4 841 | 
 ALL4 842 | 
 ALL4 843 | 
-ALL4 844 | 
+ALL4 844 | L4 f120; L5 f133
 ALL4 845 | 
-ALL4 846 | 
+ALL4 846 | L2 f119
 ALL4 847 | 
 ALL4 848 | 
-ALL4 849 | 
+ALL4 849 | L3 f115
 ALL4 850 | 
-ALL4 851 | 
-CYCLE 71 | neurons 78 | functions 62 | highest call level in the cycle 9 | the dictionary last changed at frame 851 | right KGC 91.67%, GLD 66.67%, SPY 83.33%, Q 100.00%
-ALL4 852 | 
+ALL4 851 | L4 f116
+CYCLE 71 | neurons 119 | functions 103 | highest call level in the cycle 7 | the dictionary last changed at frame 851 | right KGC 100.00%, GLD 91.67%, SPY 91.67%, Q 100.00%
+ALL4 852 | L5 f117
 ALL4 853 | 
 ALL4 854 | 
 ALL4 855 | 
-ALL4 856 | 
+ALL4 856 | L4 f120; L5 f133
 ALL4 857 | 
-ALL4 858 | 
+ALL4 858 | L2 f119
 ALL4 859 | 
 ALL4 860 | 
-ALL4 861 | 
+ALL4 861 | L3 f115
 ALL4 862 | 
-ALL4 863 | 
-CYCLE 72 | neurons 78 | functions 62 | highest call level in the cycle 8 | the dictionary last changed at frame 851 | right KGC 100.00%, GLD 91.67%, SPY 91.67%, Q 100.00%
-ALL4 864 | 
+ALL4 863 | L4 f116
+CYCLE 72 | neurons 119 | functions 103 | highest call level in the cycle 7 | the dictionary last changed at frame 851 | right KGC 91.67%, GLD 83.33%, SPY 91.67%, Q 100.00%
+ALL4 864 | L5 f117
 ALL4 865 | 
 ALL4 866 | 
 ALL4 867 | 
-ALL4 868 | 
+ALL4 868 | L4 f120; L5 f133
 ALL4 869 | 
-ALL4 870 | 
+ALL4 870 | L2 f119
 ALL4 871 | 
 ALL4 872 | 
-ALL4 873 | 
+ALL4 873 | L3 f115
 ALL4 874 | 
-ALL4 875 | 
-CYCLE 73 | neurons 79 | functions 63 | highest call level in the cycle 9 | the dictionary last changed at frame 869 | right KGC 100.00%, GLD 91.67%, SPY 91.67%, Q 100.00%
-ALL4 876 | 
+ALL4 875 | L4 f116
+CYCLE 73 | neurons 120 | functions 104 | highest call level in the cycle 7 | the dictionary last changed at frame 871 | right KGC 100.00%, GLD 91.67%, SPY 100.00%, Q 100.00%
+ALL4 876 | L5 f117
 ALL4 877 | 
 ALL4 878 | 
 ALL4 879 | 
-ALL4 880 | 
+ALL4 880 | L4 f120; L5 f133
 ALL4 881 | 
-ALL4 882 | 
+ALL4 882 | L2 f119
 ALL4 883 | 
 ALL4 884 | 
-ALL4 885 | 
+ALL4 885 | L3 f115
 ALL4 886 | 
-ALL4 887 | 
-CYCLE 74 | neurons 79 | functions 63 | highest call level in the cycle 8 | the dictionary last changed at frame 869 | right KGC 100.00%, GLD 91.67%, SPY 91.67%, Q 100.00%
-ALL4 888 | 
+ALL4 887 | L4 f116
+CYCLE 74 | neurons 120 | functions 104 | highest call level in the cycle 7 | the dictionary last changed at frame 871 | right KGC 100.00%, GLD 91.67%, SPY 83.33%, Q 100.00%
+ALL4 888 | L5 f117
 ALL4 889 | 
 ALL4 890 | 
 ALL4 891 | 
-ALL4 892 | 
+ALL4 892 | L4 f120; L5 f133
 ALL4 893 | 
-ALL4 894 | 
+ALL4 894 | L2 f119
 ALL4 895 | 
 ALL4 896 | 
-ALL4 897 | 
+ALL4 897 | L3 f115
 ALL4 898 | 
-ALL4 899 | 
-CYCLE 75 | neurons 79 | functions 63 | highest call level in the cycle 9 | the dictionary last changed at frame 899 | right KGC 75.00%, GLD 75.00%, SPY 75.00%, Q 100.00%
-ALL4 900 | 
+ALL4 899 | L4 f116
+CYCLE 75 | neurons 121 | functions 105 | highest call level in the cycle 7 | the dictionary last changed at frame 895 | right KGC 100.00%, GLD 91.67%, SPY 100.00%, Q 100.00%
+ALL4 900 | L5 f117
 ALL4 901 | 
 ALL4 902 | 
 ALL4 903 | 
-ALL4 904 | 
+ALL4 904 | L4 f120; L5 f133
 ALL4 905 | 
-ALL4 906 | 
+ALL4 906 | L2 f119
 ALL4 907 | 
 ALL4 908 | 
-ALL4 909 | 
+ALL4 909 | L3 f115
 ALL4 910 | 
-ALL4 911 | 
-CYCLE 76 | neurons 79 | functions 63 | highest call level in the cycle 8 | the dictionary last changed at frame 899 | right KGC 100.00%, GLD 83.33%, SPY 91.67%, Q 100.00%
-ALL4 912 | 
+ALL4 911 | L4 f116
+CYCLE 76 | neurons 121 | functions 105 | highest call level in the cycle 7 | the dictionary last changed at frame 895 | right KGC 91.67%, GLD 91.67%, SPY 91.67%, Q 100.00%
+ALL4 912 | L5 f117
 ALL4 913 | 
 ALL4 914 | 
 ALL4 915 | 
-ALL4 916 | 
+ALL4 916 | L4 f120; L5 f133
 ALL4 917 | 
-ALL4 918 | 
+ALL4 918 | L2 f119
 ALL4 919 | 
 ALL4 920 | 
-ALL4 921 | 
+ALL4 921 | L3 f115
 ALL4 922 | 
-ALL4 923 | 
-CYCLE 77 | neurons 80 | functions 64 | highest call level in the cycle 9 | the dictionary last changed at frame 917 | right KGC 100.00%, GLD 83.33%, SPY 91.67%, Q 100.00%
-ALL4 924 | 
+ALL4 923 | L4 f116
+CYCLE 77 | neurons 121 | functions 105 | highest call level in the cycle 7 | the dictionary last changed at frame 895 | right KGC 100.00%, GLD 91.67%, SPY 100.00%, Q 100.00%
+ALL4 924 | L5 f117
 ALL4 925 | 
 ALL4 926 | 
 ALL4 927 | 
-ALL4 928 | 
+ALL4 928 | L4 f120; L5 f133
 ALL4 929 | 
-ALL4 930 | 
+ALL4 930 | L2 f119
 ALL4 931 | 
 ALL4 932 | 
-ALL4 933 | 
+ALL4 933 | L3 f115
 ALL4 934 | 
-ALL4 935 | 
-CYCLE 78 | neurons 80 | functions 64 | highest call level in the cycle 8 | the dictionary last changed at frame 917 | right KGC 100.00%, GLD 91.67%, SPY 83.33%, Q 100.00%
-ALL4 936 | 
+ALL4 935 | L4 f116
+CYCLE 78 | neurons 122 | functions 106 | highest call level in the cycle 6 | the dictionary last changed at frame 925 | right KGC 100.00%, GLD 91.67%, SPY 100.00%, Q 100.00%
+ALL4 936 | L5 f117
 ALL4 937 | 
 ALL4 938 | 
 ALL4 939 | 
-ALL4 940 | 
+ALL4 940 | L4 f120; L5 f133
 ALL4 941 | 
-ALL4 942 | 
+ALL4 942 | L2 f119
 ALL4 943 | 
 ALL4 944 | 
-ALL4 945 | 
+ALL4 945 | L3 f115
 ALL4 946 | 
-ALL4 947 | 
-CYCLE 79 | neurons 80 | functions 64 | highest call level in the cycle 9 | the dictionary last changed at frame 947 | right KGC 91.67%, GLD 75.00%, SPY 83.33%, Q 100.00%
-ALL4 948 | 
+ALL4 947 | L4 f116
+CYCLE 79 | neurons 122 | functions 106 | highest call level in the cycle 7 | the dictionary last changed at frame 925 | right KGC 100.00%, GLD 91.67%, SPY 83.33%, Q 100.00%
+ALL4 948 | L5 f117
 ALL4 949 | 
 ALL4 950 | 
 ALL4 951 | 
-ALL4 952 | 
+ALL4 952 | L4 f120; L5 f133
 ALL4 953 | 
-ALL4 954 | 
+ALL4 954 | L2 f119
 ALL4 955 | 
 ALL4 956 | 
-ALL4 957 | 
+ALL4 957 | L3 f115
 ALL4 958 | 
-ALL4 959 | 
-CYCLE 80 | neurons 80 | functions 64 | highest call level in the cycle 8 | the dictionary last changed at frame 947 | right KGC 100.00%, GLD 91.67%, SPY 91.67%, Q 100.00%
-ALL4 960 | 
+ALL4 959 | L4 f116
+CYCLE 80 | neurons 122 | functions 106 | highest call level in the cycle 6 | the dictionary last changed at frame 955 | right KGC 91.67%, GLD 91.67%, SPY 91.67%, Q 100.00%
+ALL4 960 | L5 f117
 ALL4 961 | 
 ALL4 962 | 
 ALL4 963 | 
-ALL4 964 | 
+ALL4 964 | L4 f120; L5 f133
 ALL4 965 | 
-ALL4 966 | 
+ALL4 966 | L2 f119
 ALL4 967 | 
 ALL4 968 | 
-ALL4 969 | 
+ALL4 969 | L3 f115
 ALL4 970 | 
-ALL4 971 | 
-CYCLE 81 | neurons 81 | functions 65 | highest call level in the cycle 9 | the dictionary last changed at frame 965 | right KGC 100.00%, GLD 83.33%, SPY 83.33%, Q 100.00%
-ALL4 972 | 
+ALL4 971 | L4 f116
+CYCLE 81 | neurons 122 | functions 106 | highest call level in the cycle 7 | the dictionary last changed at frame 955 | right KGC 100.00%, GLD 91.67%, SPY 100.00%, Q 100.00%
+ALL4 972 | L5 f117
 ALL4 973 | 
 ALL4 974 | 
 ALL4 975 | 
-ALL4 976 | 
+ALL4 976 | L4 f120; L5 f133
 ALL4 977 | 
-ALL4 978 | 
+ALL4 978 | L2 f119
 ALL4 979 | 
 ALL4 980 | 
-ALL4 981 | 
+ALL4 981 | L3 f115
 ALL4 982 | 
-ALL4 983 | 
-CYCLE 82 | neurons 81 | functions 65 | highest call level in the cycle 8 | the dictionary last changed at frame 965 | right KGC 91.67%, GLD 91.67%, SPY 91.67%, Q 100.00%
-ALL4 984 | 
+ALL4 983 | L4 f116
+CYCLE 82 | neurons 123 | functions 107 | highest call level in the cycle 6 | the dictionary last changed at frame 973 | right KGC 100.00%, GLD 91.67%, SPY 100.00%, Q 100.00%
+ALL4 984 | L5 f117
 ALL4 985 | 
 ALL4 986 | 
 ALL4 987 | 
-ALL4 988 | 
+ALL4 988 | L4 f120; L5 f133
 ALL4 989 | 
-ALL4 990 | 
+ALL4 990 | L2 f119
 ALL4 991 | 
 ALL4 992 | 
-ALL4 993 | 
+ALL4 993 | L3 f115
 ALL4 994 | 
-ALL4 995 | 
-CYCLE 83 | neurons 81 | functions 65 | highest call level in the cycle 9 | the dictionary last changed at frame 995 | right KGC 83.33%, GLD 66.67%, SPY 75.00%, Q 100.00%
-ALL4 996 | 
+ALL4 995 | L4 f116
+CYCLE 83 | neurons 123 | functions 107 | highest call level in the cycle 7 | the dictionary last changed at frame 973 | right KGC 100.00%, GLD 91.67%, SPY 100.00%, Q 100.00%
+ALL4 996 | L5 f117
 ALL4 997 | 
 ALL4 998 | 
 ALL4 999 | 
-ALL4 1000 | 
+ALL4 1000 | L4 f120; L5 f133
 ALL4 1001 | 
-ALL4 1002 | 
+ALL4 1002 | L2 f119
 ALL4 1003 | 
 ALL4 1004 | 
-ALL4 1005 | 
+ALL4 1005 | L3 f115
 ALL4 1006 | 
-ALL4 1007 | 
-CYCLE 84 | neurons 81 | functions 65 | highest call level in the cycle 8 | the dictionary last changed at frame 995 | right KGC 100.00%, GLD 83.33%, SPY 91.67%, Q 100.00%
-ALL4 1008 | 
+ALL4 1007 | L4 f116
+CYCLE 84 | neurons 123 | functions 107 | highest call level in the cycle 6 | the dictionary last changed at frame 1003 | right KGC 100.00%, GLD 91.67%, SPY 91.67%, Q 100.00%
+ALL4 1008 | L5 f117
 ALL4 1009 | 
 ALL4 1010 | 
 ALL4 1011 | 
-ALL4 1012 | 
+ALL4 1012 | L4 f120; L5 f133
 ALL4 1013 | 
-ALL4 1014 | 
+ALL4 1014 | L2 f119
 ALL4 1015 | 
 ALL4 1016 | 
-ALL4 1017 | 
+ALL4 1017 | L3 f115
 ALL4 1018 | 
-ALL4 1019 | 
-CYCLE 85 | neurons 81 | functions 65 | highest call level in the cycle 7 | the dictionary last changed at frame 995 | right KGC 83.33%, GLD 91.67%, SPY 83.33%, Q 100.00%
-ALL4 1020 | 
+ALL4 1019 | L4 f116
+CYCLE 85 | neurons 123 | functions 107 | highest call level in the cycle 7 | the dictionary last changed at frame 1003 | right KGC 100.00%, GLD 83.33%, SPY 100.00%, Q 100.00%
+ALL4 1020 | L5 f117
 ALL4 1021 | 
 ALL4 1022 | 
 ALL4 1023 | 
-ALL4 1024 | 
+ALL4 1024 | L4 f120; L5 f133
 ALL4 1025 | 
-ALL4 1026 | 
+ALL4 1026 | L2 f119
 ALL4 1027 | 
 ALL4 1028 | 
-ALL4 1029 | 
+ALL4 1029 | L3 f115
 ALL4 1030 | 
-ALL4 1031 | 
-CYCLE 86 | neurons 81 | functions 65 | highest call level in the cycle 7 | the dictionary last changed at frame 1026 | right KGC 100.00%, GLD 83.33%, SPY 83.33%, Q 100.00%
-ALL4 1032 | 
+ALL4 1031 | L4 f116
+CYCLE 86 | neurons 124 | functions 108 | highest call level in the cycle 6 | the dictionary last changed at frame 1021 | right KGC 100.00%, GLD 91.67%, SPY 100.00%, Q 100.00%
+ALL4 1032 | L5 f117
 ALL4 1033 | 
 ALL4 1034 | 
 ALL4 1035 | 
-ALL4 1036 | 
+ALL4 1036 | L4 f120; L5 f133
 ALL4 1037 | 
-ALL4 1038 | 
+ALL4 1038 | L2 f119
 ALL4 1039 | 
 ALL4 1040 | 
-ALL4 1041 | 
+ALL4 1041 | L3 f115
 ALL4 1042 | 
-ALL4 1043 | 
-CYCLE 87 | neurons 82 | functions 66 | highest call level in the cycle 8 | the dictionary last changed at frame 1037 | right KGC 91.67%, GLD 91.67%, SPY 91.67%, Q 100.00%
-ALL4 1044 | 
+ALL4 1043 | L4 f116
+CYCLE 87 | neurons 110 | functions 94 | highest call level in the cycle 7 | the dictionary last changed at frame 1042 | right KGC 100.00%, GLD 91.67%, SPY 100.00%, Q 100.00%
+ALL4 1044 | L5 f117
 ALL4 1045 | 
 ALL4 1046 | 
 ALL4 1047 | 
 ALL4 1048 | 
 ALL4 1049 | 
-ALL4 1050 | 
+ALL4 1050 | L2 f119
 ALL4 1051 | 
 ALL4 1052 | 
-ALL4 1053 | 
+ALL4 1053 | L3 f115
 ALL4 1054 | 
-ALL4 1055 | 
-CYCLE 88 | neurons 82 | functions 66 | highest call level in the cycle 8 | the dictionary last changed at frame 1037 | right KGC 100.00%, GLD 91.67%, SPY 83.33%, Q 100.00%
-ALL4 1056 | 
+ALL4 1055 | L4 f116
+CYCLE 88 | neurons 113 | functions 97 | highest call level in the cycle 5 | the dictionary last changed at frame 1051 | right KGC 83.33%, GLD 91.67%, SPY 91.67%, Q 100.00%
+ALL4 1056 | L5 f117
 ALL4 1057 | 
 ALL4 1058 | 
 ALL4 1059 | 
 ALL4 1060 | 
 ALL4 1061 | 
-ALL4 1062 | 
+ALL4 1062 | L2 f119
 ALL4 1063 | 
 ALL4 1064 | 
-ALL4 1065 | 
+ALL4 1065 | L3 f115
 ALL4 1066 | 
-ALL4 1067 | 
-CYCLE 89 | neurons 82 | functions 66 | highest call level in the cycle 7 | the dictionary last changed at frame 1037 | right KGC 100.00%, GLD 75.00%, SPY 91.67%, Q 100.00%
-ALL4 1068 | 
+ALL4 1067 | L4 f116
+CYCLE 89 | neurons 103 | functions 87 | highest call level in the cycle 5 | the dictionary last changed at frame 1063 | right KGC 91.67%, GLD 91.67%, SPY 83.33%, Q 100.00%
+ALL4 1068 | L5 f117
 ALL4 1069 | 
 ALL4 1070 | 
-ALL4 1071 | 
-ALL4 1072 | 
+ALL4 1071 | L2 f147
+ALL4 1072 | L3 f148
 ALL4 1073 | 
-ALL4 1074 | 
+ALL4 1074 | L2 f119
 ALL4 1075 | 
 ALL4 1076 | 
-ALL4 1077 | 
+ALL4 1077 | L3 f115
 ALL4 1078 | 
-ALL4 1079 | 
-CYCLE 90 | neurons 83 | functions 67 | highest call level in the cycle 8 | the dictionary last changed at frame 1074 | right KGC 100.00%, GLD 91.67%, SPY 83.33%, Q 100.00%
-ALL4 1080 | 
+ALL4 1079 | L4 f116
+CYCLE 90 | neurons 103 | functions 87 | highest call level in the cycle 7 | the dictionary last changed at frame 1079 | right KGC 100.00%, GLD 91.67%, SPY 83.33%, Q 100.00%
+ALL4 1080 | L5 f117
 ALL4 1081 | 
 ALL4 1082 | 
-ALL4 1083 | 
-ALL4 1084 | 
+ALL4 1083 | L2 f147
+ALL4 1084 | L3 f148
 ALL4 1085 | 
-ALL4 1086 | 
+ALL4 1086 | L2 f119
 ALL4 1087 | 
 ALL4 1088 | 
-ALL4 1089 | 
+ALL4 1089 | L3 f115
 ALL4 1090 | 
-ALL4 1091 | 
-CYCLE 91 | neurons 83 | functions 67 | highest call level in the cycle 8 | the dictionary last changed at frame 1074 | right KGC 100.00%, GLD 75.00%, SPY 83.33%, Q 100.00%
-ALL4 1092 | 
+ALL4 1091 | L4 f116
+CYCLE 91 | neurons 104 | functions 88 | highest call level in the cycle 8 | the dictionary last changed at frame 1087 | right KGC 100.00%, GLD 91.67%, SPY 100.00%, Q 100.00%
+ALL4 1092 | L5 f117
 ALL4 1093 | 
 ALL4 1094 | 
-ALL4 1095 | 
-ALL4 1096 | 
+ALL4 1095 | L2 f147
+ALL4 1096 | L3 f148
 ALL4 1097 | 
-ALL4 1098 | 
+ALL4 1098 | L2 f119
 ALL4 1099 | 
 ALL4 1100 | 
-ALL4 1101 | 
+ALL4 1101 | L3 f115
 ALL4 1102 | 
-ALL4 1103 | 
-CYCLE 92 | neurons 84 | functions 68 | highest call level in the cycle 5 | the dictionary last changed at frame 1103 | right KGC 83.33%, GLD 83.33%, SPY 75.00%, Q 91.67%
-ALL4 1104 | 
+ALL4 1103 | L4 f116
+CYCLE 92 | neurons 104 | functions 88 | highest call level in the cycle 8 | the dictionary last changed at frame 1087 | right KGC 91.67%, GLD 91.67%, SPY 91.67%, Q 100.00%
+ALL4 1104 | L5 f117
 ALL4 1105 | 
 ALL4 1106 | 
-ALL4 1107 | 
-ALL4 1108 | 
+ALL4 1107 | L2 f147
+ALL4 1108 | L3 f148
 ALL4 1109 | 
-ALL4 1110 | 
+ALL4 1110 | L2 f119
 ALL4 1111 | 
 ALL4 1112 | 
-ALL4 1113 | 
+ALL4 1113 | L3 f115
 ALL4 1114 | 
-ALL4 1115 | 
-CYCLE 93 | neurons 84 | functions 68 | highest call level in the cycle 5 | the dictionary last changed at frame 1103 | right KGC 91.67%, GLD 91.67%, SPY 83.33%, Q 100.00%
-ALL4 1116 | 
+ALL4 1115 | L4 f116
+CYCLE 93 | neurons 105 | functions 89 | highest call level in the cycle 8 | the dictionary last changed at frame 1111 | right KGC 100.00%, GLD 91.67%, SPY 83.33%, Q 100.00%
+ALL4 1116 | L5 f117
 ALL4 1117 | 
 ALL4 1118 | 
-ALL4 1119 | 
-ALL4 1120 | 
+ALL4 1119 | L2 f147
+ALL4 1120 | L3 f148
 ALL4 1121 | 
-ALL4 1122 | 
+ALL4 1122 | L2 f119
 ALL4 1123 | 
 ALL4 1124 | 
-ALL4 1125 | 
+ALL4 1125 | L3 f115
 ALL4 1126 | 
-ALL4 1127 | 
-CYCLE 94 | neurons 84 | functions 68 | highest call level in the cycle 5 | the dictionary last changed at frame 1103 | right KGC 100.00%, GLD 83.33%, SPY 83.33%, Q 100.00%
-ALL4 1128 | 
+ALL4 1127 | L4 f116
+CYCLE 94 | neurons 105 | functions 89 | highest call level in the cycle 8 | the dictionary last changed at frame 1111 | right KGC 100.00%, GLD 91.67%, SPY 91.67%, Q 100.00%
+ALL4 1128 | L5 f117
 ALL4 1129 | 
 ALL4 1130 | 
-ALL4 1131 | 
-ALL4 1132 | 
+ALL4 1131 | L2 f147
+ALL4 1132 | L3 f148
 ALL4 1133 | 
-ALL4 1134 | 
+ALL4 1134 | L2 f119
 ALL4 1135 | 
 ALL4 1136 | 
-ALL4 1137 | 
+ALL4 1137 | L3 f115
 ALL4 1138 | 
-ALL4 1139 | 
-CYCLE 95 | neurons 85 | functions 69 | highest call level in the cycle 6 | the dictionary last changed at frame 1135 | right KGC 100.00%, GLD 91.67%, SPY 91.67%, Q 100.00%
-ALL4 1140 | 
+ALL4 1139 | L4 f116
+CYCLE 95 | neurons 106 | functions 90 | highest call level in the cycle 8 | the dictionary last changed at frame 1135 | right KGC 100.00%, GLD 91.67%, SPY 100.00%, Q 100.00%
+ALL4 1140 | L5 f117
 ALL4 1141 | 
 ALL4 1142 | 
-ALL4 1143 | 
-ALL4 1144 | 
+ALL4 1143 | L2 f147
+ALL4 1144 | L3 f148
 ALL4 1145 | 
-ALL4 1146 | 
+ALL4 1146 | L2 f119
 ALL4 1147 | 
 ALL4 1148 | 
-ALL4 1149 | 
+ALL4 1149 | L3 f115
 ALL4 1150 | 
-ALL4 1151 | 
-CYCLE 96 | neurons 85 | functions 69 | highest call level in the cycle 6 | the dictionary last changed at frame 1150 | right KGC 91.67%, GLD 83.33%, SPY 83.33%, Q 100.00%
-ALL4 1152 | 
+ALL4 1151 | L4 f116
+CYCLE 96 | neurons 106 | functions 90 | highest call level in the cycle 8 | the dictionary last changed at frame 1135 | right KGC 91.67%, GLD 91.67%, SPY 91.67%, Q 100.00%
+ALL4 1152 | L5 f117
 ALL4 1153 | 
 ALL4 1154 | 
-ALL4 1155 | 
-ALL4 1156 | 
+ALL4 1155 | L2 f147
+ALL4 1156 | L3 f148
 ALL4 1157 | 
-ALL4 1158 | 
+ALL4 1158 | L2 f119
 ALL4 1159 | 
 ALL4 1160 | 
-ALL4 1161 | 
+ALL4 1161 | L3 f115
 ALL4 1162 | 
-ALL4 1163 | 
-CYCLE 97 | neurons 86 | functions 70 | highest call level in the cycle 7 | the dictionary last changed at frame 1162 | right KGC 100.00%, GLD 83.33%, SPY 91.67%, Q 100.00%
-ALL4 1164 | 
+ALL4 1163 | L4 f116
+CYCLE 97 | neurons 98 | functions 82 | highest call level in the cycle 8 | the dictionary last changed at frame 1159 | right KGC 100.00%, GLD 83.33%, SPY 100.00%, Q 100.00%
+ALL4 1164 | L5 f117
 ALL4 1165 | 
 ALL4 1166 | 
-ALL4 1167 | 
-ALL4 1168 | 
+ALL4 1167 | L2 f147
+ALL4 1168 | L3 f148
 ALL4 1169 | 
-ALL4 1170 | 
+ALL4 1170 | L2 f119
 ALL4 1171 | 
 ALL4 1172 | 
-ALL4 1173 | 
+ALL4 1173 | L3 f115
 ALL4 1174 | 
-ALL4 1175 | 
-CYCLE 98 | neurons 87 | functions 71 | highest call level in the cycle 6 | the dictionary last changed at frame 1171 | right KGC 100.00%, GLD 91.67%, SPY 75.00%, Q 100.00%
-ALL4 1176 | 
+ALL4 1175 | L4 f116
+CYCLE 98 | neurons 98 | functions 82 | highest call level in the cycle 8 | the dictionary last changed at frame 1159 | right KGC 100.00%, GLD 91.67%, SPY 91.67%, Q 100.00%
+ALL4 1176 | L5 f117
 ALL4 1177 | 
 ALL4 1178 | 
-ALL4 1179 | 
-ALL4 1180 | 
+ALL4 1179 | L2 f147
+ALL4 1180 | L3 f148
 ALL4 1181 | 
-ALL4 1182 | 
+ALL4 1182 | L2 f119
 ALL4 1183 | 
 ALL4 1184 | 
-ALL4 1185 | 
+ALL4 1185 | L3 f115
 ALL4 1186 | 
-ALL4 1187 | 
-CYCLE 99 | neurons 87 | functions 71 | highest call level in the cycle 6 | the dictionary last changed at frame 1186 | right KGC 91.67%, GLD 75.00%, SPY 83.33%, Q 100.00%
-ALL4 1188 | 
+ALL4 1187 | L4 f116
+CYCLE 99 | neurons 99 | functions 83 | highest call level in the cycle 8 | the dictionary last changed at frame 1183 | right KGC 100.00%, GLD 91.67%, SPY 100.00%, Q 100.00%
+ALL4 1188 | L5 f117
 ALL4 1189 | 
 ALL4 1190 | 
-ALL4 1191 | 
-ALL4 1192 | 
+ALL4 1191 | L2 f147
+ALL4 1192 | L3 f148
 ALL4 1193 | 
-ALL4 1194 | 
+ALL4 1194 | L2 f119
 ALL4 1195 | 
 ALL4 1196 | 
-ALL4 1197 | 
+ALL4 1197 | L3 f115
 ALL4 1198 | 
-ALL4 1199 | 
-CYCLE 100 | neurons 87 | functions 71 | highest call level in the cycle 7 | the dictionary last changed at frame 1195 | right KGC 100.00%, GLD 83.33%, SPY 91.67%, Q 100.00%
-ALL4 1200 | 
-inference KGC: right 1113 of 1199 | every bar right from cycle 100
+ALL4 1199 | L4 f116
+CYCLE 100 | neurons 99 | functions 83 | highest call level in the cycle 8 | the dictionary last changed at frame 1183 | right KGC 91.67%, GLD 83.33%, SPY 100.00%, Q 100.00%
+ALL4 1200 | L5 f117
+inference KGC: right 1099 of 1199 | every bar right from cycle never
   KGC cycle  1: -WWWRWWRRRWW
   KGC cycle  2: RWWWWRWRRRRW
   KGC cycle  3: RRRWRWWRWRWR
   KGC cycle  4: RRRRRWWRRRWW
-  KGC cycle  5: RRRRWRRRWWRR
-  KGC cycle  6: RRRRRWRRRRWR
-  KGC cycle  7: RRRRRRRRRRWR
-  KGC cycle  8: WRRRRRRRRRWR
-  KGC cycle  9: RRRRRRWRRRWR
+  KGC cycle  5: RWRRRRRRRRWW
+  KGC cycle  6: RRRWRWRRRRWR
+  KGC cycle  7: RRRRRRRRRRRR
+  KGC cycle  8: WRRWRRRRRRWR
+  KGC cycle  9: WRRRRWRRRRWR
   KGC cycle 10: RRRRRRRRRRRR
-  KGC cycle 11: RRRRRRRRRRRR
-  KGC cycle 12: WRRRRRRRRRRR
-  KGC cycle 13: RRRRRRRRRRRR
-  KGC cycle 14: RRRRRRRRRRRR
-  KGC cycle 15: RRRRRRRRRRWR
-  KGC cycle 16: RWRRRRRRRRRR
-  KGC cycle 17: RRRRRRRWRRRR
-  KGC cycle 18: RRRRRRRRRRRR
-  KGC cycle 19: RRRRRRRRRRRR
-  KGC cycle 20: RRRRRRRWRRWR
-  KGC cycle 21: WRRRRRRRRRRR
+  KGC cycle 11: RRRRRRRWWRWR
+  KGC cycle 12: RRRRRRRWRWWR
+  KGC cycle 13: RRRRRRRRRRWR
+  KGC cycle 14: RRRRRRRRRRWR
+  KGC cycle 15: RRRRRWRRRRWR
+  KGC cycle 16: RRRRRWRRRRWR
+  KGC cycle 17: RRWWRWRRRRWR
+  KGC cycle 18: RRRWRWRWRRWR
+  KGC cycle 19: RRRWWRRWRRRR
+  KGC cycle 20: RRRRRRRWRRRR
+  KGC cycle 21: RRRRRRRRRRRR
   KGC cycle 22: RRRRRRRRRRRR
   KGC cycle 23: RRRRRRRRRRRR
-  KGC cycle 24: RRRRRWRRRRRR
+  KGC cycle 24: RRRRRRRRRRRR
   KGC cycle 25: RRRRRRRRRRRR
-  KGC cycle 26: RRRRRRRRRRRR
-  KGC cycle 27: WRRRRRRRRRWR
-  KGC cycle 28: RRRRRRRWRRWR
-  KGC cycle 29: RRRRRRRRRRRR
-  KGC cycle 30: RRRRRRRRRRRR
-  KGC cycle 31: RRRRRWRRRRRR
-  KGC cycle 32: RRRRRRRRRRRR
-  KGC cycle 33: RRRRRRRWRRRR
-  KGC cycle 34: RRRRRRRRRRRR
+  KGC cycle 26: RRRWRRRRRRRR
+  KGC cycle 27: RRRRRRRRRRWR
+  KGC cycle 28: RRRRRWRRRRRR
+  KGC cycle 29: RRRRRRRWRRRR
+  KGC cycle 30: RRRWRRRRRRRR
+  KGC cycle 31: RRRRRRRRRRRR
+  KGC cycle 32: RRWRRRRRRRRR
+  KGC cycle 33: RRRWRRRWRRRR
+  KGC cycle 34: RRRRRRRWRRRR
   KGC cycle 35: RRRRRRRRRRRR
-  KGC cycle 36: RRRRRRRRRRWR
-  KGC cycle 37: RRRRRRRWRRRR
-  KGC cycle 38: RRRRRRRRRRWR
-  KGC cycle 39: RRRRRRRRRRRR
-  KGC cycle 40: RRRRRWRRRRRR
+  KGC cycle 36: RRRWRWRRRRRR
+  KGC cycle 37: RRRRRRRWRRRW
+  KGC cycle 38: RRRRRRRRRRRR
+  KGC cycle 39: RRRWRRRWRRRR
+  KGC cycle 40: RRRRRRRRRRRR
   KGC cycle 41: RRRRRRRRRRRR
-  KGC cycle 42: RRRRRRRRRRRR
-  KGC cycle 43: RRRRRRRWRRWR
-  KGC cycle 44: RRRWRWWWRRRR
-  KGC cycle 45: RRRRRRRRRRRR
-  KGC cycle 46: RRRRRRRRRRRR
-  KGC cycle 47: RRRRRWRWRRRR
-  KGC cycle 48: RRRRRRRRRRRR
-  KGC cycle 49: RRRRRRRRRRRR
-  KGC cycle 50: WRRRRRRRRRRR
-  KGC cycle 51: RRRWRRRWRRRR
+  KGC cycle 42: RRRWRRRWRRRR
+  KGC cycle 43: RRRRRWRRRRRR
+  KGC cycle 44: RRRRRRRWRRRR
+  KGC cycle 45: RRRWRRRRRRRR
+  KGC cycle 46: RRRWRRRRRRWR
+  KGC cycle 47: RRWRRWRRRRRR
+  KGC cycle 48: RRWWRRRRRRRR
+  KGC cycle 49: RRWWRWRRRRRR
+  KGC cycle 50: RRRRRRRRRRRR
+  KGC cycle 51: RRRRRRRRRRRR
   KGC cycle 52: RRRRRRRRRRRR
-  KGC cycle 53: RRRRRRRRRRRR
-  KGC cycle 54: RRRRRRRRRRRR
-  KGC cycle 55: RRRRRWRWRRRR
-  KGC cycle 56: RRRRRRRRRRRR
+  KGC cycle 53: RRRRRWRRRRRR
+  KGC cycle 54: RRWRRRRRRRRR
+  KGC cycle 55: RRRRRRRRRRRR
+  KGC cycle 56: RRWRRWRRRRRR
   KGC cycle 57: RRRRRRRRRRRR
   KGC cycle 58: RRRRRRRRRRRR
-  KGC cycle 59: RRRRRRRWRRRR
+  KGC cycle 59: RRRRRRRRRRRR
   KGC cycle 60: RRRRRRRRRRRR
   KGC cycle 61: RRRRRRRRRRRR
-  KGC cycle 62: WRRRRRRRRRRR
-  KGC cycle 63: RRRRRWRWRRRR
+  KGC cycle 62: RRRRRRRRRRRR
+  KGC cycle 63: RRRRRRRRRRRR
   KGC cycle 64: RRRRRRRRRRRR
   KGC cycle 65: RRRRRRRRRRRR
   KGC cycle 66: RRRRRRRRRRRR
-  KGC cycle 67: RRRRRWRWRRRR
-  KGC cycle 68: RRRWRRRRRRRR
+  KGC cycle 67: RRRRRRRRRRRR
+  KGC cycle 68: RRRRRRRRRRRR
   KGC cycle 69: RRRRRRRRRRRR
   KGC cycle 70: RRRRRRRRRRRR
-  KGC cycle 71: RRRRRRRWRRRR
-  KGC cycle 72: RRRRRRRRRRRR
+  KGC cycle 71: RRRRRRRRRRRR
+  KGC cycle 72: RRRRRRRWRRRR
   KGC cycle 73: RRRRRRRRRRRR
   KGC cycle 74: RRRRRRRRRRRR
-  KGC cycle 75: RRRRRWRWRRWR
-  KGC cycle 76: RRRRRRRRRRRR
+  KGC cycle 75: RRRRRRRRRRRR
+  KGC cycle 76: RRRRRRRWRRRR
   KGC cycle 77: RRRRRRRRRRRR
   KGC cycle 78: RRRRRRRRRRRR
-  KGC cycle 79: RRRRRRRWRRRR
-  KGC cycle 80: RRRRRRRRRRRR
+  KGC cycle 79: RRRRRRRRRRRR
+  KGC cycle 80: RRRRRRRWRRRR
   KGC cycle 81: RRRRRRRRRRRR
-  KGC cycle 82: RRRRRRRWRRRR
-  KGC cycle 83: RRRRRWRWRRRR
+  KGC cycle 82: RRRRRRRRRRRR
+  KGC cycle 83: RRRRRRRRRRRR
   KGC cycle 84: RRRRRRRRRRRR
-  KGC cycle 85: RRRWRRRRRRWR
+  KGC cycle 85: RRRRRRRRRRRR
   KGC cycle 86: RRRRRRRRRRRR
-  KGC cycle 87: WRRRRRRRRRRR
-  KGC cycle 88: RRRRRRRRRRRR
-  KGC cycle 89: RRRRRRRRRRRR
+  KGC cycle 87: RRRRRRRRRRRR
+  KGC cycle 88: RRRWRRRWRRRR
+  KGC cycle 89: RRRRRRRWRRRR
   KGC cycle 90: RRRRRRRRRRRR
   KGC cycle 91: RRRRRRRRRRRR
-  KGC cycle 92: RRRRRRRWRRWR
-  KGC cycle 93: WRRRRRRRRRRR
+  KGC cycle 92: RRRRRRRWRRRR
+  KGC cycle 93: RRRRRRRRRRRR
   KGC cycle 94: RRRRRRRRRRRR
   KGC cycle 95: RRRRRRRRRRRR
-  KGC cycle 96: RRRRRRRWRRRR
+  KGC cycle 96: WRRRRRRRRRRR
   KGC cycle 97: RRRRRRRRRRRR
   KGC cycle 98: RRRRRRRRRRRR
-  KGC cycle 99: RRRRRRRWRRRR
-  KGC cycle 100: RRRRRRRRRRRR
-inference GLD: right 1004 of 1199 | every bar right from cycle never
+  KGC cycle 99: RRRRRRRRRRRR
+  KGC cycle 100: RRRRRRRWRRRR
+inference GLD: right 1014 of 1199 | every bar right from cycle never
   GLD cycle  1: -RRRRRWRRWWR
   GLD cycle  2: WWRWRRWRWWWR
   GLD cycle  3: RRRRRWWRRWRR
-  GLD cycle  4: RRRWWRWWRWRR
-  GLD cycle  5: RRRWWRWRRWRR
-  GLD cycle  6: RRRWRRRWRWRR
-  GLD cycle  7: RRRRWRWRRWRR
-  GLD cycle  8: RRRRRRRWRRRR
-  GLD cycle  9: RRRRRWRRWRRR
-  GLD cycle 10: RRRRWRWRWRRR
-  GLD cycle 11: RRRRWRRRRRRR
-  GLD cycle 12: RRRRRRWRRRRR
-  GLD cycle 13: RRRRRRRRRRRR
-  GLD cycle 14: RRRRWRWRRRRR
-  GLD cycle 15: RRRRWWWRRRRR
-  GLD cycle 16: RWRRRRWRRRRR
-  GLD cycle 17: RRRRWRRRRRRR
-  GLD cycle 18: RRRRRRWRRRRR
-  GLD cycle 19: RRRRRRWRRRRR
-  GLD cycle 20: RRRRWWWRRRRR
-  GLD cycle 21: RWRRRRRRRRRR
-  GLD cycle 22: RRRRWRWRRRRR
-  GLD cycle 23: RRRRWRWRRRRR
-  GLD cycle 24: RRRRRRWRRRRR
-  GLD cycle 25: RRRRWWRRRRRR
-  GLD cycle 26: RRRRWRWRRRRR
-  GLD cycle 27: RWRRRRWRRRRR
-  GLD cycle 28: RRRRRRWWRRRR
-  GLD cycle 29: RRRRWRWRRRRR
-  GLD cycle 30: RRRRRRWRRRRR
-  GLD cycle 31: RRRRWWWRRRRR
-  GLD cycle 32: RRRRRRRRRRRR
-  GLD cycle 33: RRRRRRWRRRRR
-  GLD cycle 34: RRRRWWWRRRRR
-  GLD cycle 35: RRRRWRWRRRRR
-  GLD cycle 36: RRRRRRRRRRRR
-  GLD cycle 37: RRRRRRWWRRRR
-  GLD cycle 38: RRRWRRWRRRRR
-  GLD cycle 39: RRRRWRWRRRRR
-  GLD cycle 40: RRRRRRRRRRRR
-  GLD cycle 41: RRRRRRWRRRRR
-  GLD cycle 42: RRRRRRWRRRRR
-  GLD cycle 43: RRRRWWWRRRRR
-  GLD cycle 44: RRRRWWWWRRRR
-  GLD cycle 45: RRRRRRWRRRRR
-  GLD cycle 46: RRRRWRWRRRRR
-  GLD cycle 47: RRRRWWWRRRRR
-  GLD cycle 48: RRRRRRWRRRRR
+  GLD cycle  4: RRRWWWWWRWRR
+  GLD cycle  5: RRRWWRWRWWRR
+  GLD cycle  6: RRRWWWWWRWRR
+  GLD cycle  7: RWRWRRWWRWRR
+  GLD cycle  8: RRRWRRWWWRRR
+  GLD cycle  9: RRRWRWWRRRRR
+  GLD cycle 10: RRRWRRRRRRRR
+  GLD cycle 11: RRRWRRRRRRRR
+  GLD cycle 12: RRRWRRRRRWRR
+  GLD cycle 13: RWRWRRRWRRRR
+  GLD cycle 14: RRRWRRWWWRRR
+  GLD cycle 15: RRRWRRWRWRRR
+  GLD cycle 16: RRRWRRRWRRRR
+  GLD cycle 17: RRRWWRRWRRRW
+  GLD cycle 18: RRRWWRRRWRRR
+  GLD cycle 19: RRRWRRRRWRRR
+  GLD cycle 20: RRRWRRRRWRRR
+  GLD cycle 21: RRRWRRRRWRRR
+  GLD cycle 22: RRRWRRRRWRRR
+  GLD cycle 23: RRRWRRRRWRRR
+  GLD cycle 24: RRRWRRRRRRRR
+  GLD cycle 25: RRRWRRRRRRRR
+  GLD cycle 26: RRRWRRRRRRRR
+  GLD cycle 27: RRRWRRRRRRRR
+  GLD cycle 28: WRRWRRRRRRRR
+  GLD cycle 29: RRRWRRRRRRRR
+  GLD cycle 30: WRRWRRRRRRRR
+  GLD cycle 31: RRRWRRRRRRRR
+  GLD cycle 32: RRRWRRRRRRRR
+  GLD cycle 33: RRRWRRRRRRRR
+  GLD cycle 34: RRRWRRRRRRRR
+  GLD cycle 35: RRRWRRRRRRRR
+  GLD cycle 36: WRRWRRRRRRRR
+  GLD cycle 37: RRRWRRRRRRRR
+  GLD cycle 38: WRRWRRRRRRRR
+  GLD cycle 39: RRRWRRRRRRRR
+  GLD cycle 40: WRRWRRRRRRRR
+  GLD cycle 41: RRRWRRRRRRRR
+  GLD cycle 42: WRRWRRRRRRRR
+  GLD cycle 43: RRRWRRRRRRRR
+  GLD cycle 44: RRRWRRRRRRRR
+  GLD cycle 45: RRRWWRWWRRRR
+  GLD cycle 46: RRRWRRRWRWRR
+  GLD cycle 47: RWRWWRWWRRRW
+  GLD cycle 48: RRRWRRWWRRRR
   GLD cycle 49: RRRRRRWWRRRR
-  GLD cycle 50: RRRRRRWRRRRR
-  GLD cycle 51: RRRRWWWRRRRR
-  GLD cycle 52: RRRRRRWRRRRR
-  GLD cycle 53: RRRWRRWRRRRR
-  GLD cycle 54: RRRRWWWRRRRR
-  GLD cycle 55: RRRRWWWRRRRR
+  GLD cycle 50: RWRRRRWWRRRR
+  GLD cycle 51: RRRRRRWWRRRR
+  GLD cycle 52: RRRRRRWWRRRR
+  GLD cycle 53: RRRRRRWWRRRR
+  GLD cycle 54: RRRRRRWRRRRR
+  GLD cycle 55: RRRRRRWWRRRR
   GLD cycle 56: RRRRRRWRRRRR
-  GLD cycle 57: RRRRRRWRRRRR
-  GLD cycle 58: RRRRWRWRRRRR
-  GLD cycle 59: RRRRWWWRRRRR
-  GLD cycle 60: RRRRRRWRRRRR
+  GLD cycle 57: RRRRRRWWRRRR
+  GLD cycle 58: RRRRRRWRRRRR
+  GLD cycle 59: RRRRRRWRRRRR
+  GLD cycle 60: RRRRRRWWRRRR
   GLD cycle 61: RRRRRRWRRRRR
   GLD cycle 62: RRRRRRWRRRRR
-  GLD cycle 63: RRRRWWWWRRRR
-  GLD cycle 64: RRRRWRWRRRRR
-  GLD cycle 65: RRRWRRWRRRRR
-  GLD cycle 66: RRRRRRWRRRRR
-  GLD cycle 67: RRRRWWWRRRRR
-  GLD cycle 68: RRRRRRWRRRRR
-  GLD cycle 69: RRRRWRWRRRRR
-  GLD cycle 70: RRRRWRWRRRRR
-  GLD cycle 71: RRRRWWWWRRRR
-  GLD cycle 72: RRRRRRWRRRRR
+  GLD cycle 63: RRRRRRWRRRRR
+  GLD cycle 64: RRRRRRWRRRRR
+  GLD cycle 65: RRRRRRWRRRRR
+  GLD cycle 66: RRRRRRWWRRRR
+  GLD cycle 67: RRRRRRWRRRRR
+  GLD cycle 68: RRRRRRWWRRRR
+  GLD cycle 69: RRRRRRWRRRRR
+  GLD cycle 70: RRRRRRWRRRRR
+  GLD cycle 71: RRRRRRWRRRRR
+  GLD cycle 72: RRRRRRWWRRRR
   GLD cycle 73: RRRRRRWRRRRR
   GLD cycle 74: RRRRRRWRRRRR
-  GLD cycle 75: RRRRWWWRRRRR
-  GLD cycle 76: RRRRWRWRRRRR
-  GLD cycle 77: RRRWRRWRRRRR
+  GLD cycle 75: RRRRRRWRRRRR
+  GLD cycle 76: RRRRRRWRRRRR
+  GLD cycle 77: RRRRRRWRRRRR
   GLD cycle 78: RRRRRRWRRRRR
-  GLD cycle 79: RRRRWWWRRRRR
+  GLD cycle 79: RRRRRRWRRRRR
   GLD cycle 80: RRRRRRWRRRRR
-  GLD cycle 81: RRRRWRWRRRRR
+  GLD cycle 81: RRRRRRWRRRRR
   GLD cycle 82: RRRRRRWRRRRR
-  GLD cycle 83: RRRRWWWWRRRR
-  GLD cycle 84: RRRRWRWRRRRR
-  GLD cycle 85: RRRRRRWRRRRR
-  GLD cycle 86: RRRRWRWRRRRR
+  GLD cycle 83: RRRRRRWRRRRR
+  GLD cycle 84: RRRRRRWRRRRR
+  GLD cycle 85: RRRRRRWWRRRR
+  GLD cycle 86: RRRRRRWRRRRR
   GLD cycle 87: RRRRRRWRRRRR
   GLD cycle 88: RRRRRRWRRRRR
-  GLD cycle 89: RRRWWRWRRRRR
+  GLD cycle 89: RRRRRRWRRRRR
   GLD cycle 90: RRRRRRWRRRRR
-  GLD cycle 91: RRRRWWWRRRRR
-  GLD cycle 92: RRRRRRWRRRRW
+  GLD cycle 91: RRRRRRWRRRRR
+  GLD cycle 92: RRRRRRWRRRRR
   GLD cycle 93: RRRRRRWRRRRR
-  GLD cycle 94: RRRRWRWRRRRR
+  GLD cycle 94: RRRRRRWRRRRR
   GLD cycle 95: RRRRRRWRRRRR
-  GLD cycle 96: RRRRRRWWRRRR
+  GLD cycle 96: RRRRRRWRRRRR
   GLD cycle 97: RRRRWRWRRRRR
   GLD cycle 98: RRRRRRWRRRRR
-  GLD cycle 99: RRRRRWWWRRRR
-  GLD cycle 100: RRRRWRWRRRRR
-inference SPY: right 1007 of 1199 | every bar right from cycle never
+  GLD cycle 99: RRRRRRWRRRRR
+  GLD cycle 100: RRRRRRWWRRRR
+inference SPY: right 1033 of 1199 | every bar right from cycle 99
   SPY cycle  1: -RWRWRWRWWWW
   SPY cycle  2: RWWWWWWRRWWW
   SPY cycle  3: RWWRRWWRRWWR
   SPY cycle  4: RRRRWRWRWWWR
-  SPY cycle  5: RRRRWWRRWWWR
-  SPY cycle  6: RRRRWWRRWRRR
-  SPY cycle  7: RRRRRRRRRRRR
-  SPY cycle  8: RRRRRRRRRRRW
-  SPY cycle  9: RRRRRRRRWRRR
+  SPY cycle  5: RRRRRWRRRWWR
+  SPY cycle  6: RRWWRRWRWWWR
+  SPY cycle  7: RRWRRRWWRRRR
+  SPY cycle  8: RRWRRRRRWRRR
+  SPY cycle  9: RWWRRWWRWRRR
   SPY cycle 10: RRRRRRRRWRRW
-  SPY cycle 11: RRRRRRRRWRRR
-  SPY cycle 12: RRRRRWRRWRRR
-  SPY cycle 13: RRRRRRRRWRRW
-  SPY cycle 14: RRRRRRWRWRRR
-  SPY cycle 15: RRRRRWRRWRRR
-  SPY cycle 16: RWRRRRRRWRRR
-  SPY cycle 17: RRRWRRRRWRRR
-  SPY cycle 18: RRRRRRRRWRRR
-  SPY cycle 19: RRRRRRRRWRRR
-  SPY cycle 20: RRRRRWRRWRRW
-  SPY cycle 21: RWRRRRRRWRRR
-  SPY cycle 22: RRRRRWRRWRRR
-  SPY cycle 23: RRRRRWRRWRRR
-  SPY cycle 24: RRRRRRRRWRRR
-  SPY cycle 25: RRRRRRWRWRRR
-  SPY cycle 26: RRRRRWRRWRRR
-  SPY cycle 27: RWRRRRRRWRRR
-  SPY cycle 28: RRRRRRRRWRRR
-  SPY cycle 29: RRRRRWRRWRRR
-  SPY cycle 30: RRRRRRRRWRRR
-  SPY cycle 31: RRRRRWRRWRRR
-  SPY cycle 32: RRRRRRRRWRRR
-  SPY cycle 33: RRRRRRWRWRRR
-  SPY cycle 34: RRRRRWRRWRRR
-  SPY cycle 35: RRRRRWRRWRRR
-  SPY cycle 36: RRRRRRRRWRRR
-  SPY cycle 37: RRRRRRRRWRRR
-  SPY cycle 38: RRRRRRRWWRRR
-  SPY cycle 39: RRRRRRRRWRRR
-  SPY cycle 40: RRRRRRRRWRRR
-  SPY cycle 41: RRRRRWWRWRRR
-  SPY cycle 42: RRRWRRRRWRRW
-  SPY cycle 43: RRRRRWRRWRRR
-  SPY cycle 44: RWRWRWWRWRRR
-  SPY cycle 45: RRRRRRRRWRRR
-  SPY cycle 46: RRRRRRRRWRRR
-  SPY cycle 47: RRRRRWRRWRRR
-  SPY cycle 48: RRRRRRRRWRRR
-  SPY cycle 49: RRRRRRRRWRRR
-  SPY cycle 50: RRRRRRRRWRRR
-  SPY cycle 51: RRRRRRRRWRRW
-  SPY cycle 52: RRRRRWRRWRRR
-  SPY cycle 53: RRRRRRWRWRRR
-  SPY cycle 54: RRRRRRRRWRRR
-  SPY cycle 55: RRRRRWRRWRRR
-  SPY cycle 56: RRRRRRRRWRRR
-  SPY cycle 57: RRRRRRRRWRRR
-  SPY cycle 58: RRRRRRRRWRRR
-  SPY cycle 59: RRRRRWWRWRRR
-  SPY cycle 60: RRRRRRRRWRRR
-  SPY cycle 61: RRRRRRRRWRRR
-  SPY cycle 62: RRRRRWRRWRRR
-  SPY cycle 63: RRRRRWRRWRRR
-  SPY cycle 64: RRRRRRRRWRRR
-  SPY cycle 65: RRRRRRRRWRRR
-  SPY cycle 66: RRRRRRRRWRRR
-  SPY cycle 67: RRRWRWWRWRRR
-  SPY cycle 68: RRRRRRRRWRRR
-  SPY cycle 69: RRRRRRRRWRRR
-  SPY cycle 70: RRRRRWRRWRRR
-  SPY cycle 71: RRRRRWRRWRRR
-  SPY cycle 72: RRRRRRRRWRRR
-  SPY cycle 73: RRRRRRRRWRRR
-  SPY cycle 74: RRRRRRRRWRRR
-  SPY cycle 75: RRRRRWWRWRRR
-  SPY cycle 76: RRRRRRRRWRRR
-  SPY cycle 77: RRRRRRRRWRRR
-  SPY cycle 78: RRRRRWRRWRRR
-  SPY cycle 79: RRRRRWRRWRRR
-  SPY cycle 80: RRRRRRRRWRRR
-  SPY cycle 81: RRRRRRRWWRRR
-  SPY cycle 82: RRRRRRRRWRRR
-  SPY cycle 83: RRRRRWWRWRRR
-  SPY cycle 84: RRRRRRRRWRRR
-  SPY cycle 85: RRRRRRRRWRRW
-  SPY cycle 86: RRRRRWRRWRRR
-  SPY cycle 87: RRRRRRRRWRRR
-  SPY cycle 88: RRRWRRRRWRRR
-  SPY cycle 89: RRRRRRRRWRRR
-  SPY cycle 90: RRRRRRWRWRRR
-  SPY cycle 91: RRRRRWRRWRRR
-  SPY cycle 92: RRRRRWWRWRRR
-  SPY cycle 93: RRRRRRRRWRRW
-  SPY cycle 94: RRRRRRRRWRRW
-  SPY cycle 95: RRRRRRRRWRRR
-  SPY cycle 96: RRRRRRWRWRRR
-  SPY cycle 97: RRRRRRRRWRRR
-  SPY cycle 98: RRRRRWRWWRRR
-  SPY cycle 99: RRRRRRWRWRRR
-  SPY cycle 100: RRRRRRRRWRRR
-inference Q: right 1163 of 1199 | every bar right from cycle 93
+  SPY cycle 11: RRRRRWRRWRRR
+  SPY cycle 12: RRRRRRRRWWWW
+  SPY cycle 13: RRRWRRRWWRRR
+  SPY cycle 14: RRRRRRRWRRRR
+  SPY cycle 15: RRRRRRWRRRRR
+  SPY cycle 16: RRRWWWWRWRRW
+  SPY cycle 17: RRRWRRRWRRRR
+  SPY cycle 18: RRRWRRRRRRRR
+  SPY cycle 19: RRRWRRRRRRRR
+  SPY cycle 20: RRRRRRRRRRRR
+  SPY cycle 21: RRWRRRRRRRRR
+  SPY cycle 22: RRRRRRRRRRRR
+  SPY cycle 23: RRRRRRRRRRRR
+  SPY cycle 24: RRRRRRRRRRRR
+  SPY cycle 25: RRRRRRRRRRRR
+  SPY cycle 26: RRWWRRRRWRRR
+  SPY cycle 27: RRRRRRRRRRRW
+  SPY cycle 28: WRRRRRRRWRRR
+  SPY cycle 29: RRRRRRRRRRRW
+  SPY cycle 30: WRRRRRRRRRRR
+  SPY cycle 31: RRRRRRRRWRRR
+  SPY cycle 32: RRRWRRRRWRRR
+  SPY cycle 33: RRWWRRRRRRRR
+  SPY cycle 34: RRRRRRRRRRRR
+  SPY cycle 35: RRRRRRRRWRRW
+  SPY cycle 36: WRRRRRRRRRRR
+  SPY cycle 37: RRRRRRRRRRRR
+  SPY cycle 38: RRRRRRRRWRRR
+  SPY cycle 39: RRRWRRWRRRRR
+  SPY cycle 40: WRRRRRRRWRRR
+  SPY cycle 41: RRWRRRRRRRRR
+  SPY cycle 42: RRRRRRRRWRRR
+  SPY cycle 43: RRRRRRRRWRRR
+  SPY cycle 44: RRRWRRRRWRRR
+  SPY cycle 45: RRRWRRRRWRRR
+  SPY cycle 46: RRWWRRRWWWRW
+  SPY cycle 47: RRWWRRWWWRRR
+  SPY cycle 48: RRRRRRWWRRRR
+  SPY cycle 49: RRRWWRWWRRRR
+  SPY cycle 50: RRRRWRWRRRRR
+  SPY cycle 51: RWRRRRWRRRRR
+  SPY cycle 52: RRRRRRWRRRRR
+  SPY cycle 53: RRRRWRWRRRRR
+  SPY cycle 54: RRRRRRWRRRRR
+  SPY cycle 55: RRRRWRWRRRRR
+  SPY cycle 56: RRRRRRWRRRRR
+  SPY cycle 57: RRRRRRWRRRRR
+  SPY cycle 58: RRRRWRWRRRRR
+  SPY cycle 59: RRRRRRWRRRRR
+  SPY cycle 60: RRRRWRWRRRRR
+  SPY cycle 61: RRRRRRWRRRRR
+  SPY cycle 62: RRRRRRWRRRRR
+  SPY cycle 63: RRRRWRWWRRRR
+  SPY cycle 64: RRRRRRWRRRRR
+  SPY cycle 65: RRRRRRWRRRRR
+  SPY cycle 66: RRRRWRWRRRRR
+  SPY cycle 67: RRRRRRWRRRRR
+  SPY cycle 68: RRRRRRWRRRRR
+  SPY cycle 69: RRRRRRWRRRRR
+  SPY cycle 70: RRRRWRWRRRRR
+  SPY cycle 71: RRRRRRWRRRRR
+  SPY cycle 72: RRRRRRWRRRRR
+  SPY cycle 73: RRRRRRRRRRRR
+  SPY cycle 74: RRRRWRWRRRRR
+  SPY cycle 75: RRRRRRRRRRRR
+  SPY cycle 76: RRRRRRWRRRRR
+  SPY cycle 77: RRRRRRRRRRRR
+  SPY cycle 78: RRRRRRRRRRRR
+  SPY cycle 79: RRRRWRRWRRRR
+  SPY cycle 80: RRRRWRRRRRRR
+  SPY cycle 81: RRRRRRRRRRRR
+  SPY cycle 82: RRRRRRRRRRRR
+  SPY cycle 83: RRRRRRRRRRRR
+  SPY cycle 84: RRRRWRRRRRRR
+  SPY cycle 85: RRRRRRRRRRRR
+  SPY cycle 86: RRRRRRRRRRRR
+  SPY cycle 87: RRRRRRRRRRRR
+  SPY cycle 88: RRRRWRRRRRRR
+  SPY cycle 89: RRRRWRWRRRRR
+  SPY cycle 90: RRRWWRRRRRRR
+  SPY cycle 91: RRRRRRRRRRRR
+  SPY cycle 92: RRRRRRWRRRRR
+  SPY cycle 93: RRRRWRRWRRRR
+  SPY cycle 94: RRRRRRWRRRRR
+  SPY cycle 95: RRRRRRRRRRRR
+  SPY cycle 96: RRRRRRWRRRRR
+  SPY cycle 97: RRRRRRRRRRRR
+  SPY cycle 98: RRRRWRRRRRRR
+  SPY cycle 99: RRRRRRRRRRRR
+  SPY cycle 100: RRRRRRRRRRRR
+inference Q: right 1146 of 1199 | every bar right from cycle 49
   Q cycle  1: -RWWWRRRWRRR
   Q cycle  2: RRWWRRRRRRWW
   Q cycle  3: RRWWRWWRWWRR
-  Q cycle  4: RWWWRWRRRRRW
-  Q cycle  5: RRWRRRRRRRWW
-  Q cycle  6: RRRRRRRRWWWW
-  Q cycle  7: RRRRRRRRWRWR
-  Q cycle  8: RRRRRRRRRRRW
-  Q cycle  9: RRRRRRRRRRRR
-  Q cycle 10: RRRRRRRRRRRR
+  Q cycle  4: RWWWRWRRWRRW
+  Q cycle  5: RWWRRWRRRRRW
+  Q cycle  6: RRWRRRWWWRRW
+  Q cycle  7: RRWRRRRRRRRW
+  Q cycle  8: RRWRRRRRWRWW
+  Q cycle  9: RWRRRRRRRRRR
+  Q cycle 10: RWRRRRRRWRRR
   Q cycle 11: RRRRRRRRRRRR
   Q cycle 12: RRRRRRRRRRRR
-  Q cycle 13: RRRRRRRRRRRW
-  Q cycle 14: RRRRRRRRRRRR
+  Q cycle 13: RRRRRRRRRRRR
+  Q cycle 14: RRRRRRRRRRWR
   Q cycle 15: RRRRRRRRRRRR
-  Q cycle 16: RRRRRRRRRRRR
-  Q cycle 17: RRRRRRRRRRRR
-  Q cycle 18: RRRRRRRRRRRR
+  Q cycle 16: RRRRRRRRRRWR
+  Q cycle 17: RRRRRRRRWRRR
+  Q cycle 18: RRRWRRRRRRRR
   Q cycle 19: RRRRRRRRRRRR
-  Q cycle 20: RRRRRRRRRRRR
-  Q cycle 21: WRRRRRRRRRRR
+  Q cycle 20: RRRRWRRRRRRR
+  Q cycle 21: RRRRRRRRRRRR
   Q cycle 22: RRRRRRRRRRRR
   Q cycle 23: RRRRRRRRRRRR
   Q cycle 24: RRRRRRRRRRRR
   Q cycle 25: RRRRRRRRRRRR
-  Q cycle 26: RRRRRRRRRRRR
+  Q cycle 26: RWRRRRRRRRRR
   Q cycle 27: RRRRRRRRRRRR
-  Q cycle 28: RRRRRRRRRRWR
-  Q cycle 29: RWRRRRRRRRRR
+  Q cycle 28: RRRRRRRRRRRR
+  Q cycle 29: RRRRRRRRRRRR
   Q cycle 30: RRRRRRRRRRRR
   Q cycle 31: RRRRRRRRRRRR
   Q cycle 32: RRRRRRRRRRRR
-  Q cycle 33: RRRRRRRRRRRR
+  Q cycle 33: RRRRRRRRRWRR
   Q cycle 34: RRRRRRRRRRRR
   Q cycle 35: RRRRRRRRRRRR
   Q cycle 36: RRRRRRRRRRRR
   Q cycle 37: RRRRRRRRRRRR
-  Q cycle 38: RRRRRRRRRRRR
+  Q cycle 38: RWRRRRRRRRRR
   Q cycle 39: RRRRRRRRRRRR
   Q cycle 40: RRRRRRRRRRRR
   Q cycle 41: RRRRRRRRRRRR
   Q cycle 42: RRRRRRRRRRRR
   Q cycle 43: RRRRRRRRRRRR
-  Q cycle 44: RRRRRWWRRRRR
+  Q cycle 44: RRRRRRRRRRRR
   Q cycle 45: RRRRRRRRRRRR
-  Q cycle 46: RRRRRRRRRRRR
-  Q cycle 47: RRRRRRRRRRRR
-  Q cycle 48: RRRRRRRRRRRR
+  Q cycle 46: RRRRRRRRRWRW
+  Q cycle 47: RWWRRRWRRRWR
+  Q cycle 48: RWRRRRRRRRRR
   Q cycle 49: RRRRRRRRRRRR
   Q cycle 50: RRRRRRRRRRRR
   Q cycle 51: RRRRRRRRRRRR
@@ -1698,7 +1698,7 @@ inference Q: right 1163 of 1199 | every bar right from cycle 93
   Q cycle 89: RRRRRRRRRRRR
   Q cycle 90: RRRRRRRRRRRR
   Q cycle 91: RRRRRRRRRRRR
-  Q cycle 92: RRRRRRRRRRWR
+  Q cycle 92: RRRRRRRRRRRR
   Q cycle 93: RRRRRRRRRRRR
   Q cycle 94: RRRRRRRRRRRR
   Q cycle 95: RRRRRRRRRRRR
@@ -1707,99 +1707,110 @@ inference Q: right 1163 of 1199 | every bar right from cycle 93
   Q cycle 98: RRRRRRRRRRRR
   Q cycle 99: RRRRRRRRRRRR
   Q cycle 100: RRRRRRRRRRRR
-recognition: 71 functions | the dictionary last changed at frame 1195
-NEVERCALLED 0 of 71
-  combination calls per frame, per cycle: 1:000000000000 2:000000000000 3:000000100011 4:001010000011 5:000000000011 6:000000000011 7:000000000011 8:000000000011 9:000000000011 10:000000000011 11:000000000011 12:000000000011 13:000000000011 14:000000000011 15:000000000011 16:000000000011 17:000000000011 18:000000000011 19:000000000011 20:000000000011 21:000000000011 22:000000000011 23:000000000011 24:000000000011 25:000000000011 26:000000000011 27:000000000011 28:000000000011 29:000000000011 30:000000000011 31:000000000011 32:000000000011 33:000000000011 34:000000000011 35:000000000011 36:000000000011 37:000000000011 38:000000000011 39:000000000011 40:000000000011 41:000000000011 42:000000000011 43:000000000011 44:000000000011 45:000000000011 46:000000000011 47:000000000011 48:000000000011 49:000000000011 50:000000000011 51:000000000011 52:000000000011 53:000000000011 54:000000000011 55:000000000011 56:000000000011 57:000000000011 58:000000000011 59:000000000011 60:000000000011 61:000000000011 62:000000000011 63:000000000011 64:000000000011 65:000000000011 66:000000000011 67:000000000011 68:000000000011 69:000000000011 70:000000000011 71:000000000011 72:000000000011 73:000000000011 74:000000000011 75:000000000011 76:000000000011 77:000000000011 78:000000000011 79:000000000011 80:000000000011 81:000000000011 82:000000000011 83:000000000011 84:000000000011 85:000000000011 86:000000000011 87:000000000011 88:000000000011 89:000000000011 90:000000000011 91:000000000011 92:000000000011 93:000000000011 94:000000000011 95:000000000011 96:000000000011 97:000000000011 98:000000000011 99:000000000011 100:000000000011
-  dictionary: level 1 | GLD only | 1 | with a call in the last cycle 1
-  dictionary: level 1 | KGC only | 1 | with a call in the last cycle 1
-  dictionary: level 1 | Q only | 2 | with a call in the last cycle 2
+recognition: 83 functions | the dictionary last changed at frame 1183
+NEVERCALLED 0 of 83
+  combination calls per frame, per cycle: 1:000000000000 2:000000000000 3:000000100011 4:001010000111 5:000100000101 6:000110100101 7:100110100111 8:100110101111 9:000101101111 10:001110100111 11:001110101111 12:001110100101 13:001110100101 14:001110100101 15:001111101111 16:001111101111 17:101110101111 18:101110101111 19:101110111111 20:101110111111 21:101110101111 22:101110101111 23:101110101111 24:101110101111 25:101110101111 26:101110101111 27:101110101111 28:101110101111 29:101110101111 30:101110101111 31:101110101111 32:101110101111 33:101110101111 34:101110101111 35:101110101111 36:101110101111 37:101110101111 38:101110101111 39:101110101111 40:101110101111 41:101110101111 42:101110101111 43:101110101111 44:101110101110 45:101110101111 46:101110100111 47:100111101111 48:100111101111 49:101111101111 50:101111101111 51:101111101111 52:101111101111 53:101111101111 54:101111101111 55:101111101111 56:101111101111 57:101111101111 58:101111101111 59:101111101111 60:101111101111 61:101111101111 62:101111101111 63:101111101111 64:101111101111 65:101111101111 66:101111101111 67:101111101111 68:101111101111 69:101111101111 70:101111101111 71:101111101111 72:101111101111 73:101111101111 74:101111101111 75:101111101111 76:101111101111 77:101111101111 78:101111101111 79:101111101111 80:101111101111 81:101111101111 82:101111101111 83:101111101111 84:101111101111 85:101111101111 86:101111101111 87:101111101111 88:101211101111 89:101211101111 90:101111101111 91:101111101111 92:101111101111 93:101111101111 94:101111101111 95:101111101111 96:101111101111 97:101111101111 98:101111101111 99:101111101111 100:101111101111
   dictionary: level 1 | SPY only | 1 | with a call in the last cycle 1
-  dictionary: level 1 | across the channels in time | 2 | with a call in the last cycle 2
-  dictionary: level 1 | association between bars | 1 | with a call in the last cycle 1
-  dictionary: level 2 | across the channels in time | 10 | with a call in the last cycle 4
-  dictionary: level 2 | over the combination calls | 2 | with a call in the last cycle 1
-  dictionary: level 3 | across the channels in time | 7 | with a call in the last cycle 3
-  dictionary: level 3 | association between bars | 1 | with a call in the last cycle 1
-  dictionary: level 4 | across the channels in time | 5 | with a call in the last cycle 3
-  dictionary: level 4 | over the combination calls | 3 | with a call in the last cycle 1
-  dictionary: level 5 | across the channels in time | 8 | with a call in the last cycle 2
-  dictionary: level 6 | across the channels in time | 7 | with a call in the last cycle 1
-  dictionary: level 7 | across the channels in time | 6 | with a call in the last cycle 1
-  dictionary: level 8 | across the channels in time | 4 | with a call in the last cycle 0
-  dictionary: level 9 | across the channels in time | 9 | with a call in the last cycle 0
-  dictionary: level 10 | across the channels in time | 1 | with a call in the last cycle 0
+  dictionary: level 1 | across the channels in time | 2 | with a call in the last cycle 1
+  dictionary: level 1 | association between bars | 7 | with a call in the last cycle 7
+  dictionary: level 2 | across the channels in time | 9 | with a call in the last cycle 1
+  dictionary: level 2 | over the combination calls | 14 | with a call in the last cycle 6
+  dictionary: level 3 | across the channels in time | 8 | with a call in the last cycle 2
+  dictionary: level 3 | association between bars | 2 | with a call in the last cycle 1
+  dictionary: level 3 | over the combination calls | 5 | with a call in the last cycle 0
+  dictionary: level 4 | across the channels in time | 4 | with a call in the last cycle 0
+  dictionary: level 4 | over the combination calls | 2 | with a call in the last cycle 2
+  dictionary: level 5 | across the channels in time | 3 | with a call in the last cycle 0
+  dictionary: level 5 | over the combination calls | 1 | with a call in the last cycle 1
+  dictionary: level 6 | across the channels in time | 1 | with a call in the last cycle 0
+  dictionary: level 6 | over the combination calls | 5 | with a call in the last cycle 1
+  dictionary: level 7 | across the channels in time | 9 | with a call in the last cycle 1
+  dictionary: level 7 | over the combination calls | 1 | with a call in the last cycle 0
+  dictionary: level 8 | across the channels in time | 9 | with a call in the last cycle 1
+  function f16 | level 1 | nodes KGC↓, SPY↓, GLD↓ | relations KGC↓ → SPY↓ at t0; SPY↓ → GLD↓ at t1 | a call in the last cycle
   function f18 | level 1 | nodes Q↑, Q↓, SPY↓ | relations Q↑ → Q↓ at t1; Q↓ → SPY↓ at t1 | a call in the last cycle
-  function f19 | level 1 | nodes SPY↑, GLD↓ | relations SPY↑ → GLD↓ at t1; GLD↓ → SPY↑ at t1 | a cycle | a call in the last cycle
-  function f20 | level 1 | nodes KGC↓, KGC↑ | relations KGC↓ → KGC↑ at t1; KGC↑ → KGC↓ at t1 | a cycle | a call in the last cycle
   function f25 | level 1 | nodes SPY↑, GLD↑, Q↓ | relations SPY↑ → GLD↑ at t1; GLD↑ → Q↓ at t0; Q↓ → SPY↑ at t-1 | a cycle | a call in the last cycle
-  function f28 | level 1 | nodes Q↓, Q↑ | relations Q↓ → Q↑ at t1 | a call in the last cycle
-  function f30 | level 1 | nodes SPY↑, SPY↓ | relations SPY↑ → SPY↓ at t1 | a call in the last cycle
-  function f38 | level 1 | nodes GLD↑, GLD↓ | relations GLD↑ → GLD↓ at t1 | a call in the last cycle
-  function f40 | level 1 | nodes Q↓ | relations Q↓ → Q↓ at t1 | a cycle | a call in the last cycle
-  function f21 | level 2 | nodes Q↓, call(f18), GLD↑ | relations Q↓ → call(f18) at t-1; call(f18) → GLD↑ at t0
+  function f28 | level 1 | nodes GLD↓, Q↓, Q↑ | relations GLD↓ → Q↓ at t-1; Q↓ → Q↑ at t1
+  function f29 | level 1 | nodes GLD↓, Q↑, KGC↓ | relations GLD↓ → Q↑ at t0; Q↑ → KGC↓ at t0 | a call in the last cycle
+  function f31 | level 1 | nodes KGC↓, GLD↓ | relations KGC↓ → GLD↓ at t0 | a call in the last cycle
+  function f44 | level 1 | nodes GLD↑, Q↑ | relations GLD↑ → Q↑ at t0 | a call in the last cycle
+  function f47 | level 1 | nodes SPY↓ | relations SPY↓ → SPY↓ at t1 | a cycle | a call in the last cycle
+  function f49 | level 1 | nodes KGC↑, GLD↓ | relations KGC↑ → GLD↓ at t0 | a call in the last cycle
+  function f113 | level 1 | nodes KGC↑, SPY↑, Q↓ | relations KGC↑ → SPY↑ at t0; SPY↑ → Q↓ at t0 | a call in the last cycle
+  function f17 | level 2 | nodes KGC↑, call(f16) | relations KGC↑ → call(f16) at t0 | a call in the last cycle
+  function f21 | level 2 | nodes call(f18), GLD↑, Q↓ | relations call(f18) → GLD↑ at t0; GLD↑ → Q↓ at t1; Q↓ → call(f18) at t-1 | a cycle | a call in the last cycle
   function f22 | level 2 | nodes call(f18), SPY↓ | relations call(f18) → SPY↓ at t1
-  function f23 | level 2 | nodes GLD↓, call(f19), SPY↓ | relations GLD↓ → call(f19) at t-1; call(f19) → SPY↓ at t1
-  function f24 | level 2 | nodes call(f18), call(f19) | relations call(f18) → call(f19) at t1
-  function f26 | level 2 | nodes call(f20), GLD↓ | relations call(f20) → GLD↓ at t0 | a call in the last cycle
-  function f32 | level 2 | nodes call(f30), call(f19), call(f20) | relations call(f30) → call(f19) at t1; call(f19) → call(f20) at t1; call(f20) → call(f30) at t-1 | a cycle
-  function f33 | level 2 | nodes call(f25), KGC↑ | relations call(f25) → KGC↑ at t1 | a call in the last cycle
-  function f34 | level 2 | nodes call(f30), call(f20), SPY↓ | relations call(f30) → call(f20) at t0; call(f20) → SPY↓ at t1 | a call in the last cycle
-  function f35 | level 2 | nodes GLD↓, call(f28) | relations GLD↓ → call(f28) at t0 | a call in the last cycle
-  function f46 | level 2 | nodes call(f38), call(f40), call(f20) | relations call(f38) → call(f40) at t0; call(f40) → call(f20) at t-1 | a call in the last cycle
-  function f47 | level 2 | nodes call(f25), Q↑ | relations call(f25) → Q↑ at t0
-  function f73 | level 2 | nodes call(f18), call(f28) | relations call(f18) → call(f28) at t0
-  function f27 | level 3 | nodes SPY↓, call(f26), GLD↑ | relations SPY↓ → call(f26) at t-1; call(f26) → GLD↑ at t0
-  function f29 | level 3 | nodes GLD↓, Q↑, call(f26) | relations GLD↓ → Q↑ at t0; Q↑ → call(f26) at t-1; call(f26) → GLD↓ at t1 | a cycle | a call in the last cycle
-  function f36 | level 3 | nodes call(f18), call(f19), call(f34) | relations call(f18) → call(f19) at t1; call(f19) → call(f34) at t-1 | a call in the last cycle
-  function f42 | level 3 | nodes call(f35), SPY↓, call(f18) | relations call(f35) → SPY↓ at t1; SPY↓ → call(f18) at t1 | a call in the last cycle
-  function f44 | level 3 | nodes Q↑, call(f33), call(f33), Q↑ | relations Q↑ → call(f33) at t1; call(f33) → call(f33) at t0; call(f33) → Q↑ at t-1
-  function f51 | level 3 | nodes KGC↓, call(f33), Q↑ | relations KGC↓ → call(f33) at t0; call(f33) → Q↑ at t-1 | a call in the last cycle
-  function f75 | level 3 | nodes call(f21), GLD↓ | relations call(f21) → GLD↓ at t1
-  function f88 | level 3 | nodes KGC↓, call(f33) | relations KGC↓ → call(f33) at t1
-  function f37 | level 4 | nodes call(f36), SPY↓, call(f18), call(f36) | relations call(f36) → SPY↓ at t0; SPY↓ → call(f18) at t0; call(f18) → call(f36) at t-1
-  function f39 | level 4 | nodes SPY↑, call(f29) | relations SPY↑ → call(f29) at t1 | a call in the last cycle
-  function f41 | level 4 | nodes call(f36), call(f38) | relations call(f36) → call(f38) at t0 | a call in the last cycle
-  function f43 | level 4 | nodes call(f42), call(f30), GLD↓ | relations call(f42) → call(f30) at t1; call(f30) → GLD↓ at t1 | a call in the last cycle
-  function f45 | level 4 | nodes SPY↑, call(f29) | relations SPY↑ → call(f29) at t1
-  function f48 | level 4 | nodes call(f36), call(f38) | relations call(f36) → call(f38) at t0
-  function f60 | level 4 | nodes call(f33), call(f51) | relations call(f33) → call(f51) at t-1 | a call in the last cycle
-  function f74 | level 4 | nodes call(f29), Q↓ | relations call(f29) → Q↓ at t1
-  function f50 | level 5 | nodes Q↑, call(f46), call(f43), Q↑ | relations Q↑ → call(f46) at t-1; call(f46) → call(f43) at t0; call(f43) → Q↑ at t0
-  function f52 | level 5 | nodes call(f46), call(f43) | relations call(f46) → call(f43) at t0 | a call in the last cycle
-  function f53 | level 5 | nodes call(f51), call(f33), call(f41) | relations call(f51) → call(f33) at t0; call(f33) → call(f41) at t1
-  function f56 | level 5 | nodes call(f45), call(f46), call(f43) | relations call(f45) → call(f46) at t1; call(f46) → call(f43) at t-1
-  function f59 | level 5 | nodes call(f45), call(f46) | relations call(f45) → call(f46) at t1
-  function f66 | level 5 | nodes call(f51), call(f43) | relations call(f51) → call(f43) at t0
-  function f67 | level 5 | nodes call(f33), call(f41) | relations call(f33) → call(f41) at t0
-  function f76 | level 5 | nodes call(f60), call(f41) | relations call(f60) → call(f41) at t1 | a call in the last cycle
-  function f55 | level 6 | nodes call(f51), call(f41), call(f56) | relations call(f51) → call(f41) at t1; call(f41) → call(f56) at t1
-  function f58 | level 6 | nodes call(f51), call(f41), call(f59) | relations call(f51) → call(f41) at t0; call(f41) → call(f59) at t1
-  function f61 | level 6 | nodes call(f59), call(f41), call(f43), call(f59) | relations call(f59) → call(f41) at t-1; call(f41) → call(f43) at t0; call(f43) → call(f59) at t1
-  function f62 | level 6 | nodes call(f59), call(f51), call(f41), call(f59) | relations call(f59) → call(f51) at t1; call(f51) → call(f41) at t1; call(f41) → call(f59) at t-1
-  function f63 | level 6 | nodes call(f59), call(f43), call(f51) | relations call(f59) → call(f43) at t1; call(f43) → call(f51) at t1
-  function f89 | level 6 | nodes call(f39), call(f76), call(f52) | relations call(f39) → call(f76) at t0; call(f76) → call(f52) at t-1; call(f52) → call(f39) at t-1 | a cycle | a call in the last cycle
-  function f91 | level 6 | nodes call(f52), call(f76), call(f39) | relations call(f52) → call(f76) at t-1; call(f76) → call(f39) at t1; call(f39) → call(f52) at t-1 | a cycle
-  function f57 | level 7 | nodes call(f41), call(f43), call(f58) | relations call(f41) → call(f43) at t0; call(f43) → call(f58) at t0
-  function f64 | level 7 | nodes call(f63), call(f33), call(f41) | relations call(f63) → call(f33) at t1; call(f33) → call(f41) at t0; call(f41) → call(f63) at t-1 | a cycle
-  function f70 | level 7 | nodes call(f67), call(f63) | relations call(f67) → call(f63) at t0
-  function f71 | level 7 | nodes call(f67), call(f63) | relations call(f67) → call(f63) at t1
-  function f77 | level 7 | nodes call(f76), call(f63) | relations call(f76) → call(f63) at t0
-  function f90 | level 7 | nodes call(f89), call(f52) | relations call(f89) → call(f52) at t0 | a call in the last cycle
-  function f65 | level 8 | nodes call(f43), call(f59), call(f64) | relations call(f43) → call(f59) at t1; call(f59) → call(f64) at t0
-  function f72 | level 8 | nodes call(f70), call(f67), call(f63) | relations call(f70) → call(f67) at t0; call(f67) → call(f63) at t-1
-  function f86 | level 8 | nodes call(f70), call(f67) | relations call(f70) → call(f67) at t1
-  function f87 | level 8 | nodes call(f77), call(f67) | relations call(f77) → call(f67) at t0
-  function f68 | level 9 | nodes call(f65), call(f51), call(f41) | relations call(f65) → call(f51) at t1; call(f51) → call(f41) at t1
-  function f78 | level 9 | nodes call(f63), call(f76), call(f65) | relations call(f63) → call(f76) at t0; call(f76) → call(f65) at t0
-  function f79 | level 9 | nodes call(f65), call(f76), call(f63) | relations call(f65) → call(f76) at t1; call(f76) → call(f63) at t1
-  function f80 | level 9 | nodes call(f65), call(f76), call(f63) | relations call(f65) → call(f76) at t1; call(f76) → call(f63) at t1
-  function f81 | level 9 | nodes call(f65), call(f76), call(f63) | relations call(f65) → call(f76) at t0; call(f76) → call(f63) at t1
-  function f82 | level 9 | nodes call(f65), call(f76), call(f63) | relations call(f65) → call(f76) at t1; call(f76) → call(f63) at t0
-  function f83 | level 9 | nodes call(f65), call(f76), call(f63) | relations call(f65) → call(f76) at t1; call(f76) → call(f63) at t-1
-  function f84 | level 9 | nodes call(f65), call(f76), call(f63) | relations call(f65) → call(f76) at t1; call(f76) → call(f63) at t-1
-  function f85 | level 9 | nodes call(f65), call(f76), call(f63) | relations call(f65) → call(f76) at t1; call(f76) → call(f63) at t1
-  function f69 | level 10 | nodes call(f68), call(f63) | relations call(f68) → call(f63) at t0
+  function f32 | level 2 | nodes call(f28), GLD↓ | relations call(f28) → GLD↓ at t1
+  function f33 | level 2 | nodes call(f25), KGC↑ | relations call(f25) → KGC↑ at t1; KGC↑ → call(f25) at t1 | a cycle
+  function f34 | level 2 | nodes SPY↑, call(f18) | relations SPY↑ → call(f18) at t1
+  function f36 | level 2 | nodes SPY↓, call(f18) | relations SPY↓ → call(f18) at t0
+  function f39 | level 2 | nodes call(f28), SPY↓ | relations call(f28) → SPY↓ at t-1
+  function f40 | level 2 | nodes KGC↓, call(f29) | relations KGC↓ → call(f29) at t0
+  function f41 | level 2 | nodes GLD↓, call(f28) | relations GLD↓ → call(f28) at t1
+  function f42 | level 2 | nodes Q↓, call(f28) | relations Q↓ → call(f28) at t1
+  function f45 | level 2 | nodes call(f29), KGC↑ | relations call(f29) → KGC↑ at t1 | a call in the last cycle
+  function f53 | level 2 | nodes GLD↓, call(f28) | relations GLD↓ → call(f28) at t0
+  function f60 | level 2 | nodes call(f18), call(f47), call(f31) | relations call(f18) → call(f47) at t0; call(f47) → call(f31) at t1
+  function f72 | level 2 | nodes call(f31), call(f28) | relations call(f31) → call(f28) at t0
+  function f74 | level 2 | nodes call(f29), Q↓ | relations call(f29) → Q↓ at t1
+  function f75 | level 2 | nodes call(f49), SPY↓ | relations call(f49) → SPY↓ at t0 | a call in the last cycle
+  function f76 | level 2 | nodes KGC↓, call(f49) | relations KGC↓ → call(f49) at t1 | a call in the last cycle
+  function f78 | level 2 | nodes call(f29), KGC↑ | relations call(f29) → KGC↑ at t1
+  function f79 | level 2 | nodes call(f25), call(f25) | relations call(f25) → call(f25) at t0
+  function f119 | level 2 | nodes call(f29), GLD↓, call(f113) | relations call(f29) → GLD↓ at t1; GLD↓ → call(f113) at t0 | a call in the last cycle
+  function f123 | level 2 | nodes call(f16), KGC↑ | relations call(f16) → KGC↑ at t1
+  function f147 | level 2 | nodes call(f31), call(f47), Q↓ | relations call(f31) → call(f47) at t-1; call(f47) → Q↓ at t0 | a call in the last cycle
+  function f35 | level 3 | nodes call(f17), KGC↓ | relations call(f17) → KGC↓ at t1
+  function f38 | level 3 | nodes call(f33), call(f16), Q↓, call(f39) | relations call(f33) → call(f16) at t1; call(f16) → Q↓ at t1; Q↓ → call(f39) at t0
+  function f57 | level 3 | nodes call(f42), KGC↓ | relations call(f42) → KGC↓ at t1
+  function f61 | level 3 | nodes call(f60), KGC↑ | relations call(f60) → KGC↑ at t1
+  function f62 | level 3 | nodes call(f28), call(f45) | relations call(f28) → call(f45) at t1
+  function f67 | level 3 | nodes Q↓, call(f41), GLD↑ | relations Q↓ → call(f41) at t-1; call(f41) → GLD↑ at t1
+  function f81 | level 3 | nodes call(f47), call(f31), call(f42) | relations call(f47) → call(f31) at t1; call(f31) → call(f42) at t0
+  function f82 | level 3 | nodes call(f75), call(f28), KGC↓ | relations call(f75) → call(f28) at t0; call(f28) → KGC↓ at t1
+  function f83 | level 3 | nodes call(f42), call(f31), KGC↑ | relations call(f42) → call(f31) at t-1; call(f31) → KGC↑ at t1
+  function f86 | level 3 | nodes call(f75), KGC↓, GLD↑ | relations call(f75) → KGC↓ at t-1; KGC↓ → GLD↑ at t0; GLD↑ → call(f75) at t1 | a cycle
+  function f114 | level 3 | nodes call(f44), call(f42), KGC↑ | relations call(f44) → call(f42) at t1; call(f42) → KGC↑ at t0
+  function f115 | level 3 | nodes call(f76), call(f21), SPY↑ | relations call(f76) → call(f21) at t1; call(f21) → SPY↑ at t0; SPY↑ → call(f76) at t1 | a cycle | a call in the last cycle
+  function f124 | level 3 | nodes call(f113), call(f119) | relations call(f113) → call(f119) at t0
+  function f126 | level 3 | nodes call(f119), call(f75) | relations call(f119) → call(f75) at t1 | a call in the last cycle
+  function f148 | level 3 | nodes call(f49), SPY↑, Q↑, call(f147) | relations call(f49) → SPY↑ at t0; SPY↑ → Q↑ at t0; Q↑ → call(f147) at t-1 | a call in the last cycle
+  function f64 | level 4 | nodes call(f61), call(f41), GLD↑ | relations call(f61) → call(f41) at t1; call(f41) → GLD↑ at t1
+  function f68 | level 4 | nodes call(f67), call(f45) | relations call(f67) → call(f45) at t-1
+  function f84 | level 4 | nodes call(f41), call(f57) | relations call(f41) → call(f57) at t1
+  function f116 | level 4 | nodes call(f115), call(f25), SPY↑, call(f45) | relations call(f115) → call(f25) at t1; call(f25) → SPY↑ at t0; SPY↑ → call(f45) at t-1 | a call in the last cycle
+  function f120 | level 4 | nodes call(f83), call(f47), SPY↑ | relations call(f83) → call(f47) at t0; call(f47) → SPY↑ at t1
+  function f149 | level 4 | nodes SPY↓, call(f126), call(f148) | relations SPY↓ → call(f126) at t1; call(f126) → call(f148) at t-1; call(f148) → SPY↓ at t1 | a cycle | a call in the last cycle
+  function f93 | level 5 | nodes call(f84), call(f57) | relations call(f84) → call(f57) at t1
+  function f112 | level 5 | nodes call(f45), call(f68) | relations call(f45) → call(f68) at t0
+  function f117 | level 5 | nodes call(f116), call(f113), GLD↑ | relations call(f116) → call(f113) at t1; call(f113) → GLD↑ at t0; GLD↑ → call(f116) at t-1 | a cycle | a call in the last cycle
+  function f133 | level 5 | nodes call(f17), call(f120) | relations call(f17) → call(f120) at t0
+  function f122 | level 6 | nodes call(f75), call(f117), call(f44) | relations call(f75) → call(f117) at t1; call(f117) → call(f44) at t1
+  function f127 | level 6 | nodes call(f17), call(f117), call(f44) | relations call(f17) → call(f117) at t-1; call(f117) → call(f44) at t1
+  function f130 | level 6 | nodes call(f117), call(f44), call(f17) | relations call(f117) → call(f44) at t1; call(f44) → call(f17) at t0
+  function f132 | level 6 | nodes call(f133), call(f117), call(f44) | relations call(f133) → call(f117) at t-1; call(f117) → call(f44) at t1
+  function f134 | level 6 | nodes call(f133), SPY↓, call(f126) | relations call(f133) → SPY↓ at t1; SPY↓ → call(f126) at t0; call(f126) → call(f133) at t-1 | a cycle
+  function f137 | level 6 | nodes call(f117), call(f44) | relations call(f117) → call(f44) at t1 | a call in the last cycle
+  function f128 | level 7 | nodes call(f130), call(f126), SPY↓ | relations call(f130) → call(f126) at t-1; call(f126) → SPY↓ at t0
+  function f131 | level 7 | nodes call(f132), call(f126), SPY↓ | relations call(f132) → call(f126) at t0; call(f126) → SPY↓ at t0
+  function f135 | level 7 | nodes call(f134), call(f117), call(f44), call(f134) | relations call(f134) → call(f117) at t1; call(f117) → call(f44) at t1; call(f44) → call(f134) at t0
+  function f138 | level 7 | nodes call(f137), call(f134), call(f137) | relations call(f137) → call(f134) at t-1; call(f134) → call(f137) at t0
+  function f139 | level 7 | nodes call(f137), call(f134), call(f137) | relations call(f137) → call(f134) at t1; call(f134) → call(f137) at t0
+  function f140 | level 7 | nodes call(f137), call(f134), call(f137) | relations call(f137) → call(f134) at t-1; call(f134) → call(f137) at t0
+  function f141 | level 7 | nodes call(f137), call(f134), call(f137) | relations call(f137) → call(f134) at t1; call(f134) → call(f137) at t1
+  function f142 | level 7 | nodes call(f137), call(f134), call(f137) | relations call(f137) → call(f134) at t1; call(f134) → call(f137) at t1
+  function f143 | level 7 | nodes call(f137), call(f134) | relations call(f137) → call(f134) at t1
+  function f150 | level 7 | nodes call(f137), call(f17), Q↓ | relations call(f137) → call(f17) at t1; call(f17) → Q↓ at t0; Q↓ → call(f137) at t-1 | a cycle | a call in the last cycle
+  function f136 | level 8 | nodes call(f134), call(f135) | relations call(f134) → call(f135) at t0
+  function f144 | level 8 | nodes call(f143), call(f137), call(f134) | relations call(f143) → call(f137) at t0; call(f137) → call(f134) at t1
+  function f145 | level 8 | nodes call(f143), call(f137), call(f134) | relations call(f143) → call(f137) at t1; call(f137) → call(f134) at t1
+  function f146 | level 8 | nodes call(f143), call(f137) | relations call(f143) → call(f137) at t1
+  function f151 | level 8 | nodes call(f150), call(f149), call(f150) | relations call(f150) → call(f149) at t0; call(f149) → call(f150) at t0
+  function f152 | level 8 | nodes call(f150), call(f149), call(f150) | relations call(f150) → call(f149) at t-1; call(f149) → call(f150) at t0
+  function f153 | level 8 | nodes call(f150), call(f149), call(f150) | relations call(f150) → call(f149) at t1; call(f149) → call(f150) at t1
+  function f154 | level 8 | nodes call(f150), call(f149), call(f150) | relations call(f150) → call(f149) at t1; call(f149) → call(f150) at t1
+  function f155 | level 8 | nodes call(f150), call(f149) | relations call(f150) → call(f149) at t1 | a call in the last cycle
   calls on the apex at the last frame: 2 | reaching frames 1195-1200: 2
-  apex: call of f90 | level 7 | frames {1189, 1190, 1191, 1192, 1193, 1194, 1195, 1196, 1197, 1198} | channels 4
-  apex: call of f60 | level 4 | frames {1198, 1199, 1200} | channels 4
+  apex: call of f155 | level 8 | frames {1190, 1191, 1192, 1193, 1194, 1195} | channels 4
+  apex: call of f117 | level 5 | frames {1195, 1196, 1197, 1198, 1199, 1200} | channels 4
 

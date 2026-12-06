@@ -95,6 +95,12 @@ pub struct FuncDef {
     pub rels: VecDeque<FuncRelation>,
     pub phases: VecDeque<PhaseId>,
     pub is_cycle: bool,
+    /// True iff `is_cycle` closed back onto the SAME Call via `row.absorbed` (a closed spatial shape,
+    /// as opposed to an advancing cycle closing onto a distinct activation). Stored explicitly rather
+    /// than inferred from `lap_offset().is_zero()`, because hierarchical closed shapes over multi-pixel
+    /// Calls carry only `{-1, 0, +1}^d` touch-point offsets whose sum omits internal Call spans.
+    #[serde(default)]
+    pub is_closed_shape: bool,
 }
 
 impl FuncDef {
@@ -110,7 +116,7 @@ impl FuncDef {
         if let Some(p1) = p1 {
             phases.push_back(p1);
         }
-        FuncDef { rels, phases, is_cycle: is_self_cycle }
+        FuncDef { rels, phases, is_cycle: is_self_cycle, is_closed_shape: false }
     }
 
     #[inline]
@@ -163,14 +169,14 @@ impl FuncDef {
         acc
     }
 
-    /// True iff this is an advancing cycle (`is_cycle` with nonzero composed lap offset).
+    /// True iff this is an advancing cycle (`is_cycle` and not a closed spatial shape).
     pub fn is_advancing_cycle(&self) -> bool {
-        self.is_cycle && !self.lap_offset().is_zero()
+        self.is_cycle && !self.is_closed_shape
     }
 
-    /// True iff this is a closed spatial shape (`is_cycle` with zero composed lap offset).
+    /// True iff this is a closed spatial shape (`is_cycle` closed via `row.absorbed`).
     pub fn is_closed_shape(&self) -> bool {
-        self.is_cycle && self.lap_offset().is_zero()
+        self.is_cycle && self.is_closed_shape
     }
 
     /// True iff any relation in this definition has a nonzero time offset.
@@ -185,6 +191,7 @@ impl FuncDef {
         let k = self.rels.len();
         if k == 1 {
             self.is_cycle = false;
+            self.is_closed_shape = false;
             self.phases.clear();
             return self.rels.pop_back().unwrap();
         }
@@ -192,6 +199,7 @@ impl FuncDef {
         self.rels.rotate_left(rot);
         self.phases.rotate_left(rot);
         self.is_cycle = false;
+        self.is_closed_shape = false;
         self.rels.pop_back().unwrap()
     }
 
