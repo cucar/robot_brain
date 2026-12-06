@@ -1,8 +1,9 @@
-right 31/35 | neurons 260 alive of 262 | patterns 4 | heights [256, 0, 2, 2]
-DICTF f1 | f1 origin #101 [#101→#104[-1] #104→#116[-1]] -> #257
-DICTF f3 | f3 origin #116 [#116→#32[-1] #32→#101[-1]] -> #259
-DICTF f4 | f4 origin #259 [#259→#257[-1]diff[0, -1]] -> #260
-DICTF f5 | f5 origin #257 [#257→#259[-1]diff[0, -1]] -> #261
-#104 Event dim0 b104 H=9 conns=2
-    #104 -> #101 @[1] s=2 est=+0.00
-    #104 -> #257<#101..#104x0> @[1] s=2 est=+0.00
+right 31/35 | neurons 260 alive of 260 | patterns 4 | heights [258, 1, 1]
+DICTF f256 | #256(thread): #116@p0(l0)→#104@p1(l0)[+1] ; #104@p1(l0)→#257@p2(l0)[+1]
+DICTF f257 | #257(thread): #101@p0(l0)→#32@p1(l0)[+1]
+DICTF f258 | #258(thread): #104@p0(l0)→#101@p1(l0)[+1]
+DICTF f259 | #259(cycle): #32@p0(l0)→#116@p1(l0)[+1] ; #116@p1(l0)→#258@p2(l0)[+1] ; #258@p2(l0)→#32@p0(l0)[+1]
+#104 Event dim0 b104 H=9 conns=3
+    #104@p0 -> #101@p0 @[1] s=2 est=+0.00
+    #104@p0 -> #258@p1 @[1] s=3 est=+0.00
+    #104@p0 -> #259@p2 @[1] s=2 est=+0.00

@@ -1,28 +1,24 @@
-/// Thalamus — the relay between the brain and its neurons.
+/// Thalamus — relay between `Brain` and its partitioned `Neuron`s (`Region[R] -> Column[C] -> Neuron`).
 ///
 /// Owns:
-///   - Region[R] tree (each Region owns Column[C], each Column owns Neurons)
-///   - the registry: each neuron's kind, dimension, bucket, channel, axes, and whether it is alive
-///   - the dictionary (D36, D56) and the board (D9), the brain's maps of functions and open activations
-///   - the neuron id allocator
-///
-/// The brain never reaches one neuron.
-/// It hands the thalamus a list of tasks; the thalamus routes each to its region (id mod R) and column (id mod C),
-/// runs the regions and their columns in parallel, and hands the results back in the order the tasks came.
+/// - `Region[R]` tree (all `Neuron`s, each interneuron owning its `FuncDef`s, `listeners`, `used_by`,
+///   `history`, `hist_index`, `inner_index`, and `connections`)
+/// - `Registry`: fixed `NeuronFacts` (`kind`, `dim`, `bucket`, `channel`, `axes`, `alive`)
+/// - `Board`: ephemeral active activations and first-class `Edge`s spanning `S` frames.
 
-use std::collections::VecDeque;
 use std::ops::Index;
 
 use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
 
-use crate::board::FrameRec;
-use crate::dictionary::Dictionary;
-use crate::neuron::*;
+use crate::board::Board;
+use crate::dictionary::FuncDef;
+use crate::neuron::{ActivateItem, Conn, ConnectionWrite, Neuron};
 use crate::region::Region;
 use crate::types::*;
 
-/// A neuron's fixed facts, set when it is allotted; only `alive` changes, at decommissioning (R38).
-#[derive(Clone, Debug)]
+/// Fixed neuron metadata (`alive` flips to `false` on `R38` decommissioning).
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct NeuronFacts {
     pub kind: Kind,
     pub dim: Option<DimensionId>,
@@ -32,44 +28,45 @@ pub struct NeuronFacts {
     pub alive: bool,
 }
 
-/// The registry: every neuron's facts, by id.
-#[derive(Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Registry {
-    facts: Vec<NeuronFacts>,
+    pub facts: Vec<NeuronFacts>,
 }
 
 impl Registry {
-    pub fn len(&self) -> usize { self.facts.len() }
-    pub fn get(&self, id: NeuronId) -> Option<&NeuronFacts> { self.facts.get(id as usize) }
-    pub fn is_alive(&self, id: NeuronId) -> bool { self.get(id).map_or(false, |f| f.alive) }
-    pub fn mark_dead(&mut self, id: NeuronId) { self.facts[id as usize].alive = false; }
-    pub fn iter(&self) -> impl Iterator<Item = (NeuronId, &NeuronFacts)> + '_ { self.facts.iter().enumerate().map(|(i, f)| (i as NeuronId, f)) }
+    pub fn len(&self) -> usize {
+        self.facts.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.facts.is_empty()
+    }
+    pub fn get(&self, id: NeuronId) -> Option<&NeuronFacts> {
+        self.facts.get(id as usize)
+    }
+    pub fn is_alive(&self, id: NeuronId) -> bool {
+        self.get(id).map_or(false, |f| f.alive)
+    }
+    pub fn mark_dead(&mut self, id: NeuronId) {
+        if let Some(f) = self.facts.get_mut(id as usize) {
+            f.alive = false;
+        }
+    }
+    pub fn iter(&self) -> impl Iterator<Item = (NeuronId, &NeuronFacts)> + '_ {
+        self.facts.iter().enumerate().map(|(i, f)| (i as NeuronId, f))
+    }
 }
 
 impl Index<NeuronId> for Registry {
     type Output = NeuronFacts;
-    fn index(&self, id: NeuronId) -> &NeuronFacts { self.get(id).expect("no such neuron") }
-}
-
-/// One neuron's part of the connect call (§7.1): what followed its rows, then its connection writes.
-///
-/// `named` lists the interneurons that what followed and the writes name a pose of, for the neuron to note (R38).
-#[derive(Default)]
-pub struct ConnectTask {
-    pub followed: Vec<(ActRef, Vec<Nb>)>,
-    pub writes: Vec<ConnectionWrite>,
-    pub named: Vec<NeuronId>,
+    fn index(&self, id: NeuronId) -> &NeuronFacts {
+        self.get(id).expect("no such neuron")
+    }
 }
 
 pub struct Thalamus {
     regions: Vec<Region>,
     pub registry: Registry,
-    /// The dictionary (D36, D56): every function and its interneuron.
-    pub dict: Dictionary,
-    /// The board (D9): the frames still open, with their activations.
-    pub frames: VecDeque<FrameRec>,
-    /// Neurons allotted since the last batch; each batch creates them in their columns before it runs.
-    allotted: Vec<(NeuronId, usize)>,
+    pub board: Board,
 }
 
 impl Thalamus {
@@ -77,125 +74,201 @@ impl Thalamus {
         Thalamus {
             regions: (0..regions.max(1)).map(|_| Region::new(columns)).collect(),
             registry: Registry::default(),
-            dict: Dictionary::default(),
-            frames: VecDeque::new(),
-            allotted: Vec::new(),
+            board: Board::new(),
         }
     }
 
-    /// Map a neuron id to its owning region.
+    #[inline]
     pub fn route_neuron(&self, neuron_id: NeuronId) -> usize {
         (neuron_id as usize) % self.regions.len()
     }
 
-    // ── Allocation ──────────────────────────────────────────────────────────
-
-    /// Allot the next neuron id with its facts; the neuron is created in its column by the next batch.
+    /// Allocate a brand-new neuron immediately in its owning column and register its facts.
     pub fn allot_neuron(&mut self, facts: NeuronFacts, h: usize) -> NeuronId {
         let id = self.registry.facts.len() as NeuronId;
         self.registry.facts.push(facts);
-        self.allotted.push((id, h));
+        let r = self.route_neuron(id);
+        self.regions[r].insert_neuron(Neuron::new(id, h));
         id
     }
 
-    /// Create the allotted neurons in their columns, in one batch.
-    fn create_allotted(&mut self) {
-        if self.allotted.is_empty() { return; }
-        let specs = std::mem::take(&mut self.allotted);
-        let mut per_region: Vec<Vec<(NeuronId, usize)>> = (0..self.regions.len()).map(|_| Vec::new()).collect();
-        for spec in specs { let r = self.route_neuron(spec.0); per_region[r].push(spec); }
-        self.regions.par_iter_mut().zip(per_region.into_par_iter()).for_each(|(region, specs)| region.create_neurons(specs));
+    /// Direct read access to a neuron through Thalamus.
+    #[inline]
+    pub fn neuron(&self, id: NeuronId) -> Option<&Neuron> {
+        let r = self.route_neuron(id);
+        self.regions[r].get(id)
     }
 
-    // ── Dispatch ────────────────────────────────────────────────────────────
+    /// Direct mutable access to a neuron through Thalamus.
+    #[inline]
+    pub fn neuron_mut(&mut self, id: NeuronId) -> Option<&mut Neuron> {
+        let r = self.route_neuron(id);
+        self.regions[r].get_mut(id)
+    }
 
-    /// Run one task per entry on the neuron it names, the regions and columns in parallel, the results in task
-    /// order.
-    fn dispatch<T: Send, R: Send>(&mut self, tasks: Vec<(NeuronId, T)>, op: impl Fn(&mut Neuron, T) -> R + Sync) -> Vec<R> {
-        self.create_allotted();
+    /// Register all `listeners` and `used_by` entries for interneuron `inter_id`'s current `defs`.
+    pub fn register_interneuron_indexes(&mut self, inter_id: NeuronId) {
+        let (listener_edges, used_refs) = {
+            let Some(n) = self.neuron(inter_id) else {
+                return;
+            };
+            let mut l_edges: Vec<(NeuronId, NeuronId, Offset)> = Vec::new();
+            let mut u_map = rustc_hash::FxHashMap::<NeuronId, u32>::default();
+            for def in &n.defs {
+                for r in &def.rels {
+                    let a = r.top_a().neuron;
+                    let b = r.top_b().neuron;
+                    l_edges.push((a, b, r.offset.clone()));
+                    l_edges.push((b, a, r.offset.negated()));
+                }
+                for (ref_n, depth) in def.referenced_neurons() {
+                    u_map
+                        .entry(ref_n)
+                        .and_modify(|d| {
+                            if depth < *d {
+                                *d = depth;
+                            }
+                        })
+                        .or_insert(depth);
+                }
+            }
+            (l_edges, u_map.into_iter().collect::<Vec<_>>())
+        };
+        for (src, dst, off) in listener_edges {
+            if let Some(n) = self.neuron_mut(src) {
+                n.add_listener(dst, off, inter_id);
+            }
+        }
+        for (ref_n, depth) in used_refs {
+            if let Some(n) = self.neuron_mut(ref_n) {
+                n.add_used_by(inter_id, depth);
+            }
+        }
+    }
+
+    /// Remove all `listeners` and `used_by` entries pointing to `inter_id` across all living neurons.
+    /// Typically followed by `register_interneuron_indexes(inter_id)` when `inter_id.defs` mutated.
+    pub fn unregister_interneuron_indexes(&mut self, inter_id: NeuronId) {
+        self.dispatch_living(|n| {
+            n.remove_listener_inter(inter_id);
+            n.remove_used_by(inter_id);
+        });
+    }
+
+    /// Synchronize `listeners` and `used_by` after mutating `inter_id.defs`.
+    pub fn sync_interneuron_indexes(&mut self, inter_id: NeuronId, old_refs: &[NeuronId]) {
+        for &old_n in old_refs {
+            if let Some(n) = self.neuron_mut(old_n) {
+                n.remove_listener_inter(inter_id);
+                n.remove_used_by(inter_id);
+            }
+        }
+        self.register_interneuron_indexes(inter_id);
+    }
+
+    /// List all living interneurons (in ascending `NeuronId` order) that hold at least 1 `FuncDef`.
+    pub fn living_interneurons(&self) -> Vec<NeuronId> {
+        self.registry
+            .iter()
+            .filter(|(id, f)| {
+                f.alive && f.kind == Kind::Inter && self.neuron(*id).map_or(false, |n| !n.defs.is_empty())
+            })
+            .map(|(id, _)| id)
+            .collect()
+    }
+
+    /// Count total `FuncDef`s across all living interneurons.
+    pub fn count_functions(&self) -> usize {
+        self.registry
+            .iter()
+            .filter(|(_, f)| f.alive && f.kind == Kind::Inter)
+            .map(|(id, _)| self.neuron(id).map_or(0, |n| n.defs.len()))
+            .sum()
+    }
+
+    /// Clone a neuron's `FuncDef`s for read-only inspection.
+    pub fn defs_of(&self, id: NeuronId) -> &[FuncDef] {
+        self.neuron(id).map_or(&[], |n| n.defs.as_slice())
+    }
+
+    // ── Parallel Rayon batch dispatch ───────────────────────────────────────
+
+    pub fn dispatch<T: Send, R: Send>(
+        &mut self,
+        tasks: Vec<(NeuronId, T)>,
+        op: impl Fn(&mut Neuron, T) -> R + Sync,
+    ) -> Vec<R> {
         let count = tasks.len();
-        let mut per_region: Vec<Vec<(usize, NeuronId, T)>> = (0..self.regions.len()).map(|_| Vec::new()).collect();
-        for (at, (id, task)) in tasks.into_iter().enumerate() { let r = self.route_neuron(id); per_region[r].push((at, id, task)); }
-        let nested: Vec<Vec<(usize, R)>> = self.regions.par_iter_mut()
+        if count == 0 {
+            return Vec::new();
+        }
+        let mut per_region: Vec<Vec<(usize, NeuronId, T)>> =
+            (0..self.regions.len()).map(|_| Vec::new()).collect();
+        for (at, (id, task)) in tasks.into_iter().enumerate() {
+            let r = self.route_neuron(id);
+            per_region[r].push((at, id, task));
+        }
+        let nested: Vec<Vec<(usize, R)>> = self
+            .regions
+            .par_iter_mut()
             .zip(per_region.into_par_iter())
             .map(|(region, tasks)| if tasks.is_empty() { Vec::new() } else { region.run(tasks, &op) })
             .collect();
         let mut slots: Vec<Option<R>> = (0..count).map(|_| None).collect();
-        for (at, r) in nested.into_iter().flatten() { slots[at] = Some(r); }
+        for (at, r) in nested.into_iter().flatten() {
+            slots[at] = Some(r);
+        }
         slots.into_iter().map(|r| r.expect("every task returns")).collect()
     }
 
-    /// Run an operation on every living neuron, the regions and columns in parallel.
-    fn dispatch_living<R: Send>(&mut self, op: impl Fn(&mut Neuron) -> R + Sync) -> Vec<R> {
-        self.create_allotted();
-        let nested: Vec<Vec<R>> = self.regions.par_iter_mut().map(|region| region.run_living(&op)).collect();
+    pub fn dispatch_living<R: Send>(&mut self, op: impl Fn(&mut Neuron) -> R + Sync) -> Vec<R> {
+        let nested: Vec<Vec<R>> = self.regions.par_iter_mut().map(|r| r.run_living(&op)).collect();
         nested.into_iter().flatten().collect()
     }
 
-    // ── Batch calls ─────────────────────────────────────────────────────────
+    // ── Batch operations ────────────────────────────────────────────────────
 
-    /// Activate a level (R20): each neuron admits its rows and returns their relations; with learning off, it
-    /// returns what it would and writes nothing.
-    pub fn activate_neurons(&mut self, tasks: Vec<(NeuronId, ActivateTask)>, learning: bool) -> Vec<Vec<ActReturn>> {
-        if learning { self.dispatch(tasks, |n, t| n.activate(t)) } else { self.dispatch(tasks, |n, t| n.peek(t)) }
+    pub fn activate_batch(
+        &mut self,
+        tasks: Vec<(NeuronId, Vec<ActivateItem>)>,
+        learning: bool,
+    ) -> Vec<Vec<(ActId, RowSeq)>> {
+        self.dispatch(tasks, |n, items| n.activate_batch(items, learning))
     }
 
-    /// Lift relations to rows (D10, D55): each row takes its call; per lift, whether the row was there.
-    pub fn write_lifts(&mut self, lifts: Vec<(NeuronId, LiftTask)>) -> Vec<bool> {
-        self.dispatch(lifts, |n, l| n.take_lift(&l))
+    pub fn connect_neurons(&mut self, tasks: Vec<(NeuronId, Vec<ConnectionWrite>)>) {
+        self.dispatch(tasks, |n, writes| n.write_connections(&writes));
     }
 
-    /// Connect (§7.1): each row takes what followed it, then each neuron writes its connections in order.
-    pub fn connect_neurons(&mut self, tasks: Vec<(NeuronId, ConnectTask)>) {
-        self.dispatch(tasks, |n, t| {
-            n.note_interneurons(&t.named);
-            for (me, nbs) in &t.followed { n.add_followed(*me, nbs); }
-            n.write_connections(&t.writes);
-        });
+    pub fn read_connections(
+        &mut self,
+        reads: Vec<(NeuronId, PhaseId)>,
+    ) -> Vec<Vec<(NeuronId, PhaseId, Offset, f64, f64)>> {
+        self.dispatch(reads, |n, phase| n.read_connections(phase))
     }
 
-    /// Infer (§7.2): per activation, the connections of its pose.
-    pub fn read_connections(&mut self, reads: Vec<(NeuronId, Sym)>) -> Vec<Vec<(Sym, Offset, f64, f64)>> {
-        self.dispatch(reads, |n, own| n.read_connections(own))
-    }
-
-    /// Decommission (R38): clear the decommissioned neurons, then forget their poses in every living neuron.
-    pub fn decommission_neurons(&mut self, ids: Vec<NeuronId>, dead: Vec<Sym>) {
-        if ids.is_empty() { return; }
-        self.dispatch(ids.iter().map(|id| (*id, ())).collect(), |n, _| n.clear());
-        self.dispatch_living(|n| n.forget(&ids, &dead));
-    }
-
-    /// Answer counts over the neurons' rows (D47, R50): per query, its answer, in the order the queries came.
-    pub fn count_relations(&mut self, queries: Vec<(NeuronId, CountQuery)>, frame: FrameNumber) -> Vec<(u32, u32)> {
-        self.dispatch(queries, |n, q| n.count(&q, frame))
-    }
-
-    /// Read what each named neuron holds, for inspection: its row count and its connections, in key order.
-    pub fn inspect_neurons(&mut self, ids: Vec<NeuronId>) -> Vec<(usize, Vec<((Sym, Sym, Offset), Conn)>)> {
+    pub fn inspect_neurons(
+        &mut self,
+        ids: Vec<NeuronId>,
+    ) -> Vec<(usize, Vec<((PhaseId, NeuronId, PhaseId, Offset), Conn)>)> {
         self.dispatch(ids.into_iter().map(|id| (id, ())).collect(), |n, _| n.inspect())
     }
 
-    /// Read everything each named neuron holds, for a backup.
-    pub fn export_neurons(&mut self, ids: Vec<NeuronId>) -> Vec<(usize, FrameNumber, Vec<Row>, Vec<((Sym, Sym, Offset), Conn)>)> {
-        self.dispatch(ids.into_iter().map(|id| (id, ())).collect(), |n, _| n.export())
-    }
-
-    /// Restore neurons from a backup into a thalamus that holds none: each one's facts in the registry, then each one
-    /// created in its column and handed its rows and connections, in one batch.
-    pub fn import_neurons(&mut self, neurons: Vec<(NeuronFacts, usize, FrameNumber, Vec<Row>, Vec<((Sym, Sym, Offset), Conn)>, Vec<NeuronId>)>) {
-        assert!(self.registry.len() == 0, "a backup loads only into a thalamus that holds no neuron");
-        let mut tasks = Vec::with_capacity(neurons.len());
-        for (facts, h, now, rows, conns, named) in neurons {
-            let alive = facts.alive;
-            let id = self.allot_neuron(facts, h);
-            tasks.push((id, (now, alive, rows, conns, named)));
-        }
-        self.dispatch(tasks, |n, (now, alive, rows, conns, named)| n.import(now, alive, rows, conns, named));
-    }
-
-    /// Count the connections of every living neuron.
     pub fn count_connections(&mut self) -> usize {
         self.dispatch_living(|n| n.connections.len()).into_iter().sum()
+    }
+
+    pub fn export_all_neurons(&self) -> Vec<Neuron> {
+        (0..self.registry.len() as NeuronId)
+            .filter_map(|id| self.neuron(id).cloned())
+            .collect()
+    }
+
+    pub fn import_all_neurons(&mut self, facts: Vec<NeuronFacts>, neurons: Vec<Neuron>) {
+        self.registry.facts = facts;
+        for n in neurons {
+            let r = self.route_neuron(n.id);
+            self.regions[r].insert_neuron(n);
+        }
     }
 }

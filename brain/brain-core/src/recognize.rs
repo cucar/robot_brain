@@ -1,1112 +1,1596 @@
-/// Recognition (§6.1): finding (R53), fitting (D31, D54), what the neurons answer at the count step (D47, R50),
-/// and grouping: relations joining, leaving and starting functions by their worth (D57, R50, R54, R18).
+/// Unified Recognition (Pass 1) & Learning (Pass 2) — docs/algorithm.md §6.
+///
+/// Zero artificial level buckets, zero Space-before-Time split, zero `cover_by_join`, zero leaf-stealing:
+/// - **Pass 1 (Recognize to fixed point):** batch activate -> Find (`listeners` + Self-Stripping) ->
+///   Origin-Free Fit (strict D54) -> Greedy Elect (1-to-1 covering, in-place lifting, internal absorption).
+///   Zero `FuncDef` mutations during Pass 1.
+/// - **Pass 2 (Learn strictly on what remains; never re-enters Pass 1):**
+///   - **Step 2a (`Update`):** on Pass 1's activated interneurons UNION `used_by` of activated neurons:
+///     1. Thread `Leave` (`inside + beside` worth, either end of open thread or any relation of a loop, R18).
+///     2. Symmetric `D13` `Cut-Split` (dead interior `< 2` OR `bare edges + misses > 2`, R54).
+///     3. Symmetric `D13` `Inline-Merge` (`0` standalone calls under sole top-level parent, R54).
+///     4. Thread `Join` (both open ends via Self-Stripping + absorbed cycle-closing passing both guards, R50).
+///   - **Step 2b (`Create` waves):** one-at-a-time allocation + immediate Fit & Elect, followed by batch
+///     activation of the wave's new Calls, repeating only for new higher functions (e.g., 4 rows -> block).
+
+use std::collections::VecDeque;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::dictionary::*;
-use crate::brain::*;
-use crate::neuron::*;
+use crate::brain::Brain;
+use crate::dictionary::{match_oriented, FuncDef, FuncRelation};
+use crate::election::{elect_fits, find_and_fit, ElectedCall};
+use crate::neuron::{rewrite_rel_stack_inline, ActivateItem, HistoryRow};
+use crate::thalamus::NeuronFacts;
 use crate::types::*;
 
-/// One fit of a function on the board (D15, D54): the node it entered at and the activation there, the
-/// activations its fixed nodes came true on and the calls it landed on as a node, each with its node, the board
-/// relations its true relations stand in for, the relations that did not come true, and the laps it read.
-#[derive(Clone, Debug)]
-pub(crate) struct Fit {
-    pub func: FuncId,
-    pub entry: (usize, ActRef),
-    pub landed: Vec<(ActRef, usize)>,
-    pub calls: Vec<(ActRef, usize)>,
-    pub edges: Vec<(ActRef, ActRef)>,
-    pub failed: Vec<usize>,
-    pub laps: u32,
-    /// the calls it read a node through, its own lapped call among them
-    pub thru: Vec<ActRef>,
-}
-
-impl Fit {
-    /// Every activation it lands on, as a node or as a call.
-    pub fn acts(&self) -> impl Iterator<Item = (ActRef, usize)> + '_ { self.landed.iter().chain(self.calls.iter()).copied() }
-}
-
-/// A relation offered to a function (R50): the node of the function it would attach at, the neuron at its far end,
-/// the offset and the differences from that node to the far end, and whether the node's activation is the one that
-/// returned the board relation.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Offer {
-    pub func: FuncId,
-    pub node: Sym,
-    pub far: NeuronId,
-    pub off: Offset,
-    pub diff: Offset,
-    pub by_near: bool,
-}
-
-/// A relation a neuron returned at this level (R21): the activation that returned it, the other end, the
-/// offset from the one to the other, its strength, and its one form.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Fresh {
-    pub near: ActRef,
-    pub far: ActRef,
-    pub strength: u32,
-    pub rel: Rel,
-}
-
-fn add(a: &Pos, b: &Offset) -> Pos { a.plus(b) }
-fn neg(o: &Offset) -> Offset { o.negated() }
-
-pub(crate) fn edge(a: ActRef, b: ActRef) -> (ActRef, ActRef) { if a <= b { (a, b) } else { (b, a) } }
-
-/// Whether two offsets lie along one line (D15: the direction a cycle advances in).
-fn parallel(a: &Offset, b: &Offset) -> bool {
-    if a.is_zero() || b.is_zero() { return false; }
-    let count = a.len().max(b.len());
-    (0..count).all(|d| (0..count).all(|e| a[d] as i64 * b[e] as i64 == a[e] as i64 * b[d] as i64))
+/// Stashed Call metadata waiting for its round's batch activation.
+#[derive(Default)]
+struct PendingCallData {
+    inner: Vec<(RelId, f32)>,
+    absorbed: Vec<EdgeSnapshot>,
 }
 
 impl Brain {
-    // ───────────────────────────── fitting (D31, D54) ─────────────────────────────
-
-    /// Whether a fit may land on an activation (D28, D10): it is on the apex, or only calls this election has
-    /// taken have landed on it, each covering relations of its own.
-    pub(crate) fn is_landable(&self, w: &Act) -> bool {
-        if w.gone || !self.stands(w, self.frame_no) { return false; }
-        // a fit does not read a covered activation (D24)
-        w.covered_at.is_none()
-    }
-
-    /// A step (D54, D5): the far node lands on its own neuron standing bare at that position, or on
-    /// it named there by a call standing on the apex beside the activation, at any depth; a relation already
-    /// covered is not read (D28). Returns what the node stands on (the activation, or the call where the call is
-    /// one of the fit's own function, which then takes the lap), whether it is that lap, the activation the
-    /// relation was read to, and whether it was read through another function's call. Bare before through, the
-    /// older first (R24).
-    pub(crate) fn step_through(&self, func: FuncId, from: ActRef, delta: Offset, want: Sym, want_diff: Offset, used: &FxHashSet<ActRef>) -> Option<(ActRef, bool, ActRef, Option<ActRef>)> {
-        let a = self.find_act(from)?;
+    /// Entry point for compressing the current frame (Pass 1 + Pass 2).
+    pub(crate) fn recognize_frame(&mut self) {
         let fno = self.frame_no;
-        let target = add(&a.pos, &delta);
-        // bare: what stands there on the apex, as the board relations have it
-        let mut others: Vec<ActRef> = a.rels.iter().filter(|br| br.off == delta).map(|br| br.other).collect();
-        if let Some(fr) = self.thalamus.frames.iter().find(|f| f.no == target[0] as i64) {
-            let back = neg(&delta);
-            for (i, w) in fr.acts.iter().enumerate() {
-                if w.pos != target { continue; }
-                if w.rels.iter().any(|br| br.other == from && br.off == back) { others.push(ActRef { frame: fr.no, index: i as u32 }); }
-            }
-        }
-        others.sort();
-        others.dedup();
-        for o in &others {
-            if used.contains(o) || self.covered_rel.contains(&edge(from, *o)) { continue; }
-            let Some(w) = self.find_act(*o) else { continue };
-            // the relation lands where the phases of its two ends differ by its numbers (D53)
-            if w.sym != self.thalamus.dict.find_neuron_of(want) || a.numbers.minus(&w.numbers) != want_diff || !self.is_landable(w) { continue; }
-            // where the call of the lap before stands on that activation, its phase starting there, it takes the lap
-            // (D53); nothing is read through a call (D5)
-            let mut lap: Option<ActRef> = None;
-            for &c in &w.coverers {
-                if used.contains(&c) { continue; }
-                let Some(ca) = self.find_act(c) else { continue };
-                if ca.gone || ca.covered_at.is_some() || !self.stands(ca, fno) || ca.pos != w.pos { continue; }
-                if ca.fired_by.as_ref().map_or(true, |fb| fb.func != func) || ca.phase.map(|p| p.from) != Some(want) { continue; }
-                if lap.map_or(true, |l| c > l) { lap = Some(c); }
-            }
-            return Some(match lap { Some(c) => (c, true, *o, None), None => (*o, false, *o, None) });
-        }
-        None
-    }
+        let mut pending: FxHashMap<ActId, PendingCallData> = FxHashMap::default();
+        let mut frame_activated_neurons: FxHashSet<NeuronId> = FxHashSet::default();
+        let mut pass1_activated_inters: FxHashSet<NeuronId> = FxHashSet::default();
 
-    /// Fit a function entered at node `root` on an activation (D31, D54): read out from there relation by
-    /// relation, round the cycle lap after lap while the relation that closes it lands, and the relations that
-    /// hang off the cycle from their node on the last lap.
-    pub(crate) fn fit(&self, f: &Func, root: usize, entry: ActRef) -> Fit {
-        let lay = f.lay_out_from(root);
-        let n = f.nodes.len();
-        let mut at: Vec<Option<ActRef>> = vec![None; n];
-        let mut via_call = vec![false; n];
-        at[root] = Some(entry);
-        let mut used: FxHashSet<ActRef> = FxHashSet::default();
-        used.insert(entry);
-        // it starts on the node's own pose, or on a call whose phase starts at the node, which it lands
-        // on whole and reads the function's relations from (D54, D31)
-        let on_call = self.find_act(entry).map_or(false, |a| a.sym != self.thalamus.dict.find_neuron_of(f.nodes[root]));
-        let mut landed = if on_call { vec![] } else { vec![(entry, root)] };
-        let mut calls = if on_call { vec![(entry, root)] } else { vec![] };
-        let mut edges = Vec::new();
-        let mut came = vec![false; f.rels.len()];
-        // the nodes past a call the fit landed on: the lap stops at the call, and nothing past it fails (D54, D10)
-        let mut beyond = vec![false; n];
-        let mut inside = vec![false; f.rels.len()];
-        let mut laps = 0u32;
-        // the cycle: its path once round, from the node the closing relation reaches back to where it starts
-        let cycle_path: Vec<(usize, usize, usize, Offset)> = match lay.closing { Some((_, ua, ub, _)) => Func::find_tree_path(&lay, ub, ua), None => vec![] };
-        let mut on_cycle: Vec<bool> = vec![false; n];
-        if let Some((_, ua, ub, _)) = lay.closing { on_cycle[ua] = true; on_cycle[ub] = true; for s in &cycle_path { on_cycle[s.1] = true; on_cycle[s.2] = true; } }
-        let path_rels: Vec<usize> = cycle_path.iter().map(|s| s.0).collect();
-        let thru_calls: std::cell::RefCell<Vec<ActRef>> = std::cell::RefCell::new(Vec::new());
-        // a function in time is fit as it unfolds (D54, D31): entered at a node, the nodes later than it are still to
-        // come, and the fit leaves them out with anything reached only through them, charging nothing for them
-        let later: Vec<bool> = lay.position.iter().map(|p| lay.closing.is_none() && p[0] > 0).collect();
-        // the step: what the node stands on, whether a call, and the activation the relation was read to
-        // the diff of a relation read from node `u` at offset `off`: as the function holds it, or turned round
-        let diff_of = |ri: usize, u: usize, off: &Offset| -> Offset {
-            let r = &f.rels[ri];
-            let forward = if r.a == r.b { r.off == *off } else { f.nodes[u] == r.a };
-            if forward { r.diff } else { neg(&r.diff) }
-        };
-        let go = |this: &Brain, au: ActRef, off: Offset, want: Sym, want_diff: Offset, used: &FxHashSet<ActRef>| -> Option<(ActRef, bool, ActRef)> {
-            let (w, lap, to, via) = this.step_through(f.id, au, off, want, want_diff, used)?;
-            if let Some(c) = via { thru_calls.borrow_mut().push(c); }
-            Some((w, lap, to))
-        };
-        let try_step = |this: &Brain, ri: usize, u: usize, v: usize, off: Offset, at: &mut Vec<Option<ActRef>>, via_call: &mut Vec<bool>, used: &mut FxHashSet<ActRef>, landed: &mut Vec<(ActRef, usize)>, calls: &mut Vec<(ActRef, usize)>, edges: &mut Vec<(ActRef, ActRef)>, came: &mut Vec<bool>, beyond: &mut Vec<bool>, inside: &mut Vec<bool>| -> Option<bool> {
-            if beyond[u] || (at[u].is_some() && via_call[u]) { inside[ri] = true; if at[v].is_none() { beyond[v] = true; } return None; }
-            if later[v] { inside[ri] = true; if at[v].is_none() { beyond[v] = true; } return None; }
-            let au = at[u]?;
-            let (w, call, to) = go(this, au, off, f.nodes[v], diff_of(ri, u, &off), used)?;
-            came[ri] = true;
-            edges.push((au, to));
-            used.insert(w);
-            used.insert(to);
-            at[v] = Some(w);
-            via_call[v] = call;
-            if call { calls.push((w, v)); } else { landed.push((w, v)); }
-            Some(call)
-        };
-        // the tree, the relations hanging off the cycle left for after it has run
-        let mut deferred = Vec::new();
-        for &(ri, u, v, off) in &lay.tree {
-            if lay.closing.is_some() && on_cycle[u] && !path_rels.contains(&ri) { deferred.push((ri, u, v, off)); continue; }
-            if at[u].is_none() && !beyond[u] { deferred.push((ri, u, v, off)); continue; }
-            try_step(self, ri, u, v, off, &mut at, &mut via_call, &mut used, &mut landed, &mut calls, &mut edges, &mut came, &mut beyond, &mut inside);
-        }
-        // round the cycle, lap after lap, while the closing relation lands (D54)
-        if let Some((ri, ua, ub, off)) = lay.closing {
-            loop {
-                assert!(laps <= MAX_LAPS, "a fit read more than {} laps", MAX_LAPS);
-                let Some(au) = at[ua] else { break };
-                if via_call[ua] { break; }
-                let Some((w, call, to)) = go(self, au, off, f.nodes[ub], diff_of(ri, ua, &off), &used) else { break };
-                came[ri] = true;
-                edges.push((au, to));
-                used.insert(w);
-                used.insert(to);
-                at[ub] = Some(w);
-                if call { calls.push((w, ub)); via_call[ub] = true; break; }
-                laps += 1;
-                landed.push((w, ub));
-                via_call[ub] = false;
-                // the lap before, from the node it reached
-                let mut whole = true;
-                for &(pri, pu, pv, poff) in &cycle_path {
-                    if try_step(self, pri, pu, pv, poff, &mut at, &mut via_call, &mut used, &mut landed, &mut calls, &mut edges, &mut came, &mut beyond, &mut inside).is_none() { whole = false; break; }
+        // Spawn canonical direction-only base edges for the new frame's base activations
+        let prior_notifies = self.thalamus.board.spawn_base_edges(fno, &self.policy);
+        let mut extra_probe_edges: Vec<EdgeId> = Vec::new();
+        for (eid, prior_act) in prior_notifies {
+            extra_probe_edges.push(eid);
+            // Live causal update (Edge Case 2): older activation's row appends the newly arrived edge
+            if let Some(act) = self.thalamus.board.act(prior_act) {
+                let nid = act.neuron;
+                let kind = act.kind;
+                let seq_opt = act.row_seq;
+                frame_activated_neurons.insert(nid);
+                if kind == Kind::Inter {
+                    pass1_activated_inters.insert(nid);
                 }
-                if !whole { break; }
-            }
-        }
-        // what hangs off the cycle, from its node on the last lap
-        let mut progress = true;
-        while progress && !deferred.is_empty() {
-            progress = false;
-            let mut rest = Vec::new();
-            for (ri, u, v, off) in deferred {
-                if at[u].is_some() || beyond[u] {
-                    try_step(self, ri, u, v, off, &mut at, &mut via_call, &mut used, &mut landed, &mut calls, &mut edges, &mut came, &mut beyond, &mut inside);
-                    progress = true;
-                } else { rest.push((ri, u, v, off)); }
-            }
-            deferred = rest;
-        }
-        // the relation that closes a cycle is never a failure: the fit ends where it stops landing (D54)
-        let closing_ri = lay.closing.map(|c| c.0);
-        // the fit of a cycle ends at the first of its relations that does not land, none a failure
-        let cyc_ri: Vec<usize> = { match lay.closing { Some((ri, _, _, _)) => { let mut v = path_rels.clone(); v.push(ri); v } None => vec![] } };
-        let failed: Vec<usize> = (0..f.rels.len()).filter(|ri| !came[*ri] && !inside[*ri] && Some(*ri) != closing_ri && !cyc_ri.contains(ri)).collect();
-        let mut thru = thru_calls.into_inner();
-        thru.sort();
-        thru.dedup();
-        Fit { func: f.id, entry: (root, entry), landed, calls, edges, failed, laps, thru }
-    }
-
-    /// Every fit of a function this frame (R53, D54): one per node and activation of the present frame on the
-    /// apex that the node admits, its own pose or a call whose phase starts at it; the same landing
-    /// reached from two entries is one fit.
-    pub(crate) fn find_fits(&self, id: FuncId) -> Vec<Fit> {
-        let Some(f) = self.thalamus.dict.get(id) else { return vec![] };
-        let fno = self.frame_no;
-        let mut out: Vec<Fit> = Vec::new();
-        let mut keys: FxHashSet<Vec<ActRef>> = FxHashSet::default();
-        let Some(fr) = self.thalamus.frames.iter().find(|fr| fr.no == fno) else { return out };
-        for (root, node) in f.nodes.iter().enumerate() {
-            // a function is entered at any node that fires in the present frame (D54, D31, R53): in time the nodes later
-            // than that node are still to come and the fit leaves them out; a cycle's fit ends where it stops landing
-            for (i, a) in fr.acts.iter().enumerate() {
-                // the node admits its own pose, or a call whose phase starts at it (D54)
-                let admits = a.sym == self.thalamus.dict.find_neuron_of(*node);
-                if !admits || !a.on_apex() || a.gone { continue; }
-                let fit = self.fit(f, root, ActRef { frame: fno, index: i as u32 });
-                if fit.edges.is_empty() { continue; }
-                let mut key: Vec<ActRef> = fit.acts().map(|x| x.0).collect();
-                key.sort();
-                if !keys.insert(key) { continue; }
-                out.push(fit);
-            }
-        }
-        out
-    }
-
-    /// Finding (R53): the functions that hold a relation returned at this level, as it is.
-    pub(crate) fn find(&self, fresh: &[Fresh]) -> Vec<FuncId> {
-        let mut v: Vec<FuncId> = fresh.iter().filter_map(|e| self.thalamus.dict.find_holder(&e.rel)).collect();
-        // a relation to a call is read as the nodes its function names, each at its own offset (R53, D5)
-        
-        v.sort_unstable();
-        v.dedup();
-        v
-    }
-
-    // ───────────────────────────── what the neurons answer (D47, R50) ─────────────────────────────
-
-    /// Every node a call in its phase expands to, at any depth, each at its offset from the call's position and with
-    /// the interneurons of the calls that put it there, the call's own first (R28, R50): its function read from the
-    /// node its phase starts at, its cycle round as many laps as the phase says, and each call among its nodes
-    /// expanded in turn; none for a base neuron.
-    pub(crate) fn read_expansion(&self, s: Sym) -> std::rc::Rc<Vec<(Sym, Offset, Vec<NeuronId>)>> {
-        if let Some(v) = self.expansions.borrow().get(&s) { return v.clone(); }
-        let mut out = Vec::new();
-        let mut deps = Vec::new();
-        // a function's node says its laps, and so does each call below it (D53)
-        self.walk_expansion(s, Pos::zero(), false, &mut Vec::new(), &mut deps, &mut |m, q, path| { out.push((m, q, path.to_vec())); true });
-        out.sort_unstable();
-        out.dedup();
-        deps.sort_unstable();
-        deps.dedup();
-        let v = std::rc::Rc::new(out);
-        self.expansions.borrow_mut().insert(s, v.clone());
-        self.expansion_deps.borrow_mut().insert(s, deps);
-        v
-    }
-
-    /// Drop every expansion kept that was read through a function, which has changed, and with them the
-    /// strengths worked out this grouping.
-    pub(crate) fn forget_expansions(&self, fid: FuncId) {
-        let gone: Vec<Sym> = self.expansion_deps.borrow().iter().filter(|(_, d)| d.contains(&fid)).map(|(s, _)| *s).collect();
-        let (mut e, mut d) = (self.expansions.borrow_mut(), self.expansion_deps.borrow_mut());
-        for s in gone { e.remove(&s); d.remove(&s); }
-    }
-
-    /// Drop every expansion kept.
-    pub(crate) fn forget_all_expansions(&self) {
-        self.expansions.borrow_mut().clear();
-        self.expansion_deps.borrow_mut().clear();
-    }
-
-    /// Ask one count of a pose's rows (D47, R50). The answer comes from this grouping's cache; one not yet answered
-    /// is recorded for the next batch to the neurons and read as zero until then.
-    fn ask(&self, q: CountQuery) -> (u32, u32) {
-        assert!(self.counting, "counts are asked only while grouping");
-        // a row holds neurons: each node of a function is asked as its neuron
-        let n = |s: Sym| self.thalamus.dict.find_neuron_of(s);
-        let q = match q {
-            CountQuery::Ends { own, far, off, diff } => CountQuery::Ends { own: n(own), far: n(far), off, diff },
-            CountQuery::Holding { own, far, off, diff } => CountQuery::Holding { own: n(own), far: n(far), off, diff },
-            CountQuery::Rows { own } => CountQuery::Rows { own: n(own) },
-            CountQuery::Answer { own, far, off, diff, cond } => {
-                let mut cond: Vec<(Sym, Offset, Offset)> = cond.into_iter().map(|(f, o, d)| (n(f), o, d)).collect();
-                cond.sort();
-                CountQuery::Answer { own: n(own), far: n(far), off, diff, cond }
-            }
-            CountQuery::Alone { own, far, off, diff, offs } => CountQuery::Alone { own: n(own), far: n(far), off, diff, offs },
-        };
-        let n = self.thalamus.dict.find_neuron_of(q.read_pose());
-        if (n as usize) >= self.thalamus.registry.len() { return (0, 0); }
-        if let Some(a) = self.counts.borrow().get(&q) { return *a; }
-        let mut missed = self.missed.borrow_mut();
-        if !missed.iter().any(|(_, x)| *x == q) { missed.push((n, q)); }
-        (0, 0)
-    }
-
-    /// Read a decision of grouping until every count it asks is answered (R50): the counts it asked that were not yet
-    /// answered go to the neurons in one batch, and it is read again. No row changes while grouping, so each answer is
-    /// the one a single reading would have had.
-    pub(crate) fn settle<T>(&mut self, read: impl Fn(&Self) -> T) -> T {
-        loop {
-            let v = read(self);
-            let missed = std::mem::take(&mut *self.missed.borrow_mut());
-            if missed.is_empty() { return v; }
-            let queries: Vec<CountQuery> = missed.iter().map(|(_, q)| q.clone()).collect();
-            let answers = self.thalamus.count_relations(missed, self.frame_no);
-            let mut counts = self.counts.borrow_mut();
-            for (q, a) in queries.into_iter().zip(answers) { counts.insert(q, a); }
-        }
-    }
-
-    /// The pose a relation is read from where it has no node to be counted at (D47, R50): an end whose
-    /// rows hold it; where both do, the one with more activations behind it. None where no rows hold it.
-    fn find_holding_end(&self, r: &Rel) -> Option<(Sym, Sym, Offset, Offset)> {
-        r.ends().into_iter()
-            .filter(|c| self.ask(CountQuery::Holding { own: c.0, far: c.1, off: c.2, diff: c.3 }).0 > 0)
-            .map(|c| (c, self.ask(CountQuery::Rows { own: c.0 }).0))
-            .max_by_key(|x| x.1).map(|x| x.0)
-    }
-
-    /// `with` and `without` for one relation of a set (R50), over the rows of the node it is counted at: `with`, every
-    /// row that holds it; `without`, every row where the set's other relations at that node held and something else
-    /// stands where it expected its neuron. Where nothing stands there, the row counts neither way; where the node holds
-    /// none of the set's other relations, nothing is `without`.
-    pub(crate) fn count_with_without(&self, rels: &[Rel], r: &Rel, at: Option<Sym>) -> (u32, u32) {
-        // at the node it attached at (R50), where it has one; else at an end whose rows hold it
-        let end = at.and_then(|n| r.ends().into_iter().find(|c| c.0 == n)).or_else(|| self.find_holding_end(r));
-        let Some((n, far, off, diff)) = end else { return (0, 0) };
-        let mut cond: Vec<(Sym, Offset, Offset)> = Vec::new();
-        for s in rels {
-            if s == r { continue; }
-            for (m, f2, o2, d2) in s.ends() { if m == n { cond.push((f2, o2, d2)); } }
-        }
-        cond.sort();
-        self.ask(CountQuery::Answer { own: n, far, off, diff, cond })
-    }
-
-    /// A relation's worth in a set read for `own` (D57): `with − without − 1`; with its nearness,
-    /// `with / (with + without)`, and its `with`.
-    pub(crate) fn measure_worth_in(&self, rels: &[Rel], r: &Rel, at: Option<Sym>, closing: Option<Rel>) -> (f64, f64, u32) {
-        let (w, wo) = self.count_with_without(rels, r, at);
-        let near = if w + wo == 0 { 0.0 } else { w as f64 / (w + wo) as f64 };
-        // nothing counts against the relation that closes a cycle
-        let x = if closing == Some(*r) { w as f64 - 1.0 } else { w as f64 - wo as f64 - 1.0 };
-        (x, near, w)
-    }
-
-    /// The relation that closes the cycle of a set of relations listed from `origin` (D15), where it has one.
-    fn find_closing(origin: Sym, rels: &[Rel]) -> Option<Rel> {
-        let f = Func::from_rels(origin, rels);
-        f.lay_out().closing.map(|c| rels[c.0])
-    }
-
-    /// A relation's contribution to the function it is in, read at the node it attached at, over that node's rows
-    /// (R54, R50): the function's worth with it less without it, a function of one relation left without it read
-    /// alone at that node over the same rows. Where the relation attached at no node, or the function holds a cycle,
-    /// its contribution read at no node.
-    pub(crate) fn measure_contribution_at_node(&self, f: &Func, r: &Rel) -> f64 {
-        let at_r = f.rels.iter().zip(&f.at).find(|(x, _)| *x == r).and_then(|(_, a)| *a);
-        let Some(at) = at_r.filter(|_| f.rels.len() > 1 && Self::list_cycle_rels(f.read_root(), &f.rels).is_empty()) else { return self.measure_contribution(f, r) };
-        let (wo, wat): (Vec<Rel>, Vec<Option<Sym>>) = f.rels.iter().zip(&f.at).filter(|(x, _)| *x != r).map(|(x, a)| (*x, *a)).unzip();
-        let origin = if wo.iter().any(|x| x.a == f.read_root() || x.b == f.read_root()) { f.read_root() } else { wo[0].a };
-        let without = if wo.len() == 1 { self.count_alone(&wo[0], at, &f.rels).map(|x| x - 1.0).unwrap_or_else(|| self.measure_worth(origin, &wo, &wat)) } else { self.measure_worth(origin, &wo, &wat) };
-        self.measure_worth(f.read_root(), &f.rels, &f.at) - without
-    }
-
-    /// A relation's contribution to its function (D57, R54): the function's worth with it less without it, the entry
-    /// the same on both sides; as its function's only relation, that function's worth, its strength less two.
-    pub(crate) fn measure_contribution(&self, f: &Func, r: &Rel) -> f64 {
-        let (without, wat): (Vec<Rel>, Vec<Option<Sym>>) = f.rels.iter().zip(&f.at).filter(|(x, _)| *x != r).map(|(x, a)| (*x, *a)).unzip();
-        if without.is_empty() { return self.count_strength(r) - 2.0; }
-        let origin = if without.iter().any(|x| x.a == f.read_root() || x.b == f.read_root()) { f.read_root() } else { without[0].a };
-        self.measure_worth(f.read_root(), &f.rels, &f.at) - self.measure_worth(origin, &without, &wat)
-    }
-
-    // ───────────────────────────── grouping (R50, R54, R18) ─────────────────────────────
-
-    /// The phase in numbers of the activation standing as a node (D53): the activation itself where it is that node, and
-    /// where it is a call read as the node its phase starts at, the activation it covered there.
-    pub(crate) fn read_numbers_as(&self, a: &Act, node: Sym) -> Pos {
-        let node = self.thalamus.dict.find_neuron_of(node);
-        if a.sym == node { return a.numbers; }
-        a.covers.iter().filter_map(|c| self.find_act(*c)).find(|c| c.sym == node && c.pos == a.pos).map_or(a.numbers, |c| c.numbers)
-    }
-
-    /// The relations a board relation would be to a function at an activation it shares with the function's fit or
-    /// call (R50): from the node there to the other end; a call read as each node of the function its expansion puts
-    /// where the shared activation sees, at that node's offset (R50, R28), and as itself where it puts none.
-    fn list_candidates(&self, f: &Func, shared: ActRef, as_node: Sym, origin_pos: &Pos, other: ActRef) -> Vec<(Rel, Sym, Offset, Offset)> {
-        let (Some(sa), Some(oa)) = (self.find_act(shared), self.find_act(other)) else { return vec![] };
-        let off = offset_between(sa, oa);
-        // the numbers of the node there, less the other end's (D53)
-        let diff = self.read_numbers_as(sa, as_node).minus(&oa.numbers);
-        let mut reads: Vec<(Sym, Offset)> = Vec::new();
-        reads.push((oa.sym, off));
-        reads.into_iter().filter_map(|(read, q)| self.make_candidate(f, as_node, origin_pos, oa.pos, read, q, diff).map(|rel| (rel, read, q, diff))).collect()
-    }
-
-    /// The node of a function that the far end of a relation from one of its nodes is (D15): the node of that neuron
-    /// whose phase, read through the differences the function's relations hold, is the far end's phase. An activation
-    /// of a neuron in another phase is another node.
-    /// Inside the frame the node must also stand where the far end stands, as the function's relations lay it out.
-    pub(crate) fn find_same_node(&self, f: &Func, at: Sym, far: NeuronId, off: &Offset, diff: &Offset) -> Option<Sym> {
-        let i = f.find_node(at)?;
-        let numbers = f.lay_out_numbers(i);
-        let lay = f.lay_out();
-        // two activations of one neuron in one phase at two positions of a frame are two activations, so two nodes
-        let stands_there = |j: usize| off[0] != 0 || lay.position[j].minus(&lay.position[i]) == *off;
-        f.nodes.iter().enumerate().find(|(j, s)| self.thalamus.dict.find_neuron_of(**s) == far && numbers[*j].map_or(false, |x| x.plus(diff).is_zero()) && stands_there(*j)).map(|(_, s)| *s)
-    }
-
-    /// The number a new node of a neuron takes in a function (D15): the lowest no node of that neuron in it has, the
-    /// neuron itself being number 0.
-    pub(crate) fn find_free_node_number(&self, f: &Func, n: NeuronId) -> u32 {
-        let dict = &self.thalamus.dict;
-        (0u32..).find(|k| !f.nodes.iter().any(|s| dict.find_neuron_of(*s) == n && dict.read_node_number(*s).unwrap_or(0) == *k)).unwrap()
-    }
-
-    /// A relation from a node of a function to a neuron, as the function would hold it (D15, R50): between that node
-    /// and the node the far end is, or a new node of its neuron. Returns it with the node it attaches at and whether
-    /// the far end is a node the function has. None where the new node's symbol is not allotted.
-    pub(crate) fn read_offer(&self, f: &Func, rel: &Rel, o: &Offer) -> Option<(Rel, Sym, bool)> {
-        f.find_node(o.node)?;
-        let same = self.find_same_node(f, o.node, o.far, &o.off, &o.diff);
-        let far = match same {
-            Some(s) => s,
-            None => {
-                let k = self.find_free_node_number(f, o.far);
-                self.thalamus.dict.find_node_sym(o.far, k)?
-            }
-        };
-        // the same way round as the board has the relation
-        let kept = rel.off == o.off && rel.diff == o.diff;
-        let local = if kept { Rel { a: o.node, b: far, off: o.off, diff: o.diff } } else { Rel { a: far, b: o.node, off: neg(&o.off), diff: neg(&o.diff) } };
-        // where both ends are nodes of the function, it attaches at the end whose activation returned it (R50)
-        let attach = if same.is_some() && !o.by_near { far } else { o.node };
-        Some((local, attach, same.is_some()))
-    }
-
-    /// One relation from node `as_node` to `read` at `off` as a candidate of a function (R50), the far end standing
-    /// at `far_pos`. None where it is no candidate.
-    fn make_candidate(&self, f: &Func, as_node: Sym, origin_pos: &Pos, far_pos: Pos, read: Sym, off: Offset, diff: Offset) -> Option<Rel> {
-        let rel = canon(self.thalamus.dict.find_neuron_of(as_node), read, off, diff);
-        if self.thalamus.dict.find_holder(&rel) == Some(f.id) { return None; }
-        // a relation of a pose to itself is a candidate of no function: it is a cycle alone (R50, D15)
-        if rel.a == rel.b && diff.is_zero() { return None; }
-        if self.find_same_node(f, as_node, read, &off, &diff).is_some() {
-            // it would close the cycle, where the function has none
-            if f.has_cycle() { return None; }
-        } else {
-            // a new node may not be the origin: later in time, or at a lesser position in the origin's frame
-            if later(&far_pos, origin_pos) { return None; }
-            // nothing leads on from a node of the cycle in the direction it advances in (D15)
-            if let Some(lap) = f.find_lap() {
-                let node = f.find_node(as_node)?;
-                if f.list_cycle_nodes().contains(&node) && parallel(&off, &lap) { return None; }
-            }
-        }
-        Some(rel)
-    }
-
-    /// Grouping at one level (R50, R54, R18): each candidate goes where its gain is highest, each relation of a
-    /// function that fit here leaves where it is worth more alone or nothing anywhere, and each recurring relation
-    /// no function holds starts one. Returns the functions that changed.
-    /// The relations standing on the board (R50, D9): every relation the neurons returned, this frame or at one
-    /// before, whose two activations still stand on the apex, each edge once, at the strength its stronger end
-    /// returned.
-    pub(crate) fn list_board_rels(&self) -> Vec<Fresh> {
-        let fno = self.frame_no;
-        let mut out: FxHashMap<(ActRef, ActRef), Fresh> = FxHashMap::default();
-        for fr in self.thalamus.frames.iter() {
-            for (i, a) in fr.acts.iter().enumerate() {
-                if a.gone || !self.stands(a, fno) { continue; }
-                let near = ActRef { frame: fr.no, index: i as u32 };
-                for br in &a.rels {
-                    let Some(b) = self.find_act(br.other) else { continue };
-                    if b.gone || !self.stands(b, fno) { continue; }
-                    // a relation a call covers is off the board
-                    if self.covered_rel.contains(&edge(near, br.other)) || self.lifted.contains(&edge(near, br.other)) { continue; }
-                    if br.strength < 2 { continue; }
-                    let k = edge(near, br.other);
-                    if out.get(&k).map_or(false, |x| x.strength >= br.strength) { continue; }
-                    out.insert(k, Fresh { near, far: br.other, strength: br.strength, rel: canon(a.sym, b.sym, br.off, a.numbers.minus(&b.numbers)) });
-                }
-            }
-        }
-        let mut v: Vec<Fresh> = out.into_values().collect();
-        v.sort_by(|a, b| (a.near, a.far).cmp(&(b.near, b.far)));
-        v
-    }
-
-    pub(crate) fn group(&mut self, fits: &[Fit], fresh: &[Fresh], board: &[Fresh], fired: &FxHashSet<Sym>) -> Vec<FuncId> {
-        // no row changes while grouping, so each count is read once and kept for the grouping
-        assert!(self.lifts_due.is_empty(), "lifts are handed over before grouping reads the rows");
-        self.counting = true;
-        let out = self.group_inner(fits, fresh, board, fired);
-        self.counting = false;
-        self.counts.borrow_mut().clear();
-        out
-    }
-
-    fn group_inner(&mut self, fits: &[Fit], fresh: &[Fresh], board: &[Fresh], fired: &FxHashSet<Sym>) -> Vec<FuncId> {
-        
-        self.forget_all_expansions();
-        self.start_queue.clear();
-        let mut changed: Vec<FuncId> = Vec::new();
-        let fno = self.frame_no;
-        // the activations each function touches here: what its fits landed on, each as its node, with the position
-        // its origin stands at; and its calls on the board, as the node their phase starts at
-        let mut touch: FxHashMap<FuncId, Vec<(ActRef, Sym, Pos)>> = FxHashMap::default();
-        // the board edges each function's fits already land on: one edge is never two of its relations
-        let mut taken: FxHashMap<FuncId, FxHashSet<(ActRef, ActRef)>> = FxHashMap::default();
-        // the fits this frame's election took touch the board as the fits of this grouping do
-        let mut all_fits: Vec<Fit> = fits.to_vec();
-        {
-            let mut mine: Vec<(ActRef, Fit)> = self.call_fit.iter().map(|(r, f)| (*r, f.clone())).collect();
-            mine.sort_by_key(|x| x.0);
-            all_fits.extend(mine.into_iter().map(|x| x.1));
-        }
-        for fit in all_fits.iter() {
-            let Some(f) = self.thalamus.dict.get(fit.func) else { continue };
-            taken.entry(f.id).or_default().extend(fit.edges.iter().map(|&(a, b)| edge(a, b)));
-            let lay = f.lay_out();
-            let Some(entry) = self.find_act(fit.entry.1) else { continue };
-            let opos = entry.pos.minus(&lay.position[fit.entry.0]);
-            for (l, node) in fit.acts() { touch.entry(f.id).or_default().push((l, f.nodes[node], opos)); }
-        }
-        for e in board {
-            for end in [e.near, e.far] {
-                let Some(a) = self.find_act(end) else { continue };
-                if a.kind != Kind::Inter || !a.on_apex() || !self.stands(a, fno) { continue; }
-                let Some(fb) = &a.fired_by else { continue };
-                let Some(f) = self.thalamus.dict.get(fb.func) else { continue };
-                let Some(n) = a.phase.map(|p| p.from) else { continue };
-                let Some(node) = f.find_node(n) else { continue };
-                let start = f.nodes[node];
-                let lay = f.lay_out();
-                let opos = a.pos.minus(&lay.position[node]);
-                touch.entry(f.id).or_default().push((end, start, opos));
-            }
-        }
-        let mut at_act: FxHashMap<ActRef, Vec<(FuncId, Sym, Pos)>> = FxHashMap::default();
-        let mut fids: Vec<FuncId> = touch.keys().copied().collect();
-        fids.sort_unstable();
-        for fid in fids { for &(act, as_node, opos) in &touch[&fid] { at_act.entry(act).or_default().push((fid, as_node, opos)); } }
-        // besides what the first election left on the board, each fit is offered the relations covered by
-        // the calls it names or reads a node through
-        let offered: Vec<(Fresh, Option<FuncId>)> = board.iter().map(|e| (*e, None)).collect();
-        // a relation under a call that also landed on an activation the fit landed on, at that activation;
-        // where the fit landed on a call as a node, the relations under it are no candidates (R50)
-        let mut offered19: Vec<(Fresh, FuncId, ActRef, Sym, Pos)> = Vec::new();
-        {
-            let mut seen: FxHashSet<(FuncId, (ActRef, ActRef), ActRef)> = FxHashSet::default();
-            for fit in all_fits.iter() {
-                let Some(f) = self.thalamus.dict.get(fit.func) else { continue };
-                let lay = f.lay_out();
-                let Some(entry) = self.find_act(fit.entry.1) else { continue };
-                let opos = entry.pos.minus(&lay.position[fit.entry.0]);
-                let mut offers: Vec<(ActRef, ActRef, Sym)> = Vec::new();
-                // a call that also landed on an activation the fit landed on: its relations that share that
-                // activation (R50)
-                for &(l, node) in &fit.landed {
-                    let Some(la) = self.find_act(l) else { continue };
-                    for &c in &la.coverers {
-                        if self.find_act(c).and_then(|ca| ca.fired_by.as_ref()).map_or(true, |fb| fb.func == fit.func) { continue; }
-                        offers.push((c, l, f.nodes[node]));
-                    }
-                }
-                for (c, shared, as_node) in offers {
-                    let Some(es) = self.call_edges.get(&c) else { continue };
-                    for &(p, q) in es {
-                        if p != shared && q != shared { continue; }
-                        if !seen.insert((fit.func, (p, q), shared)) { continue; }
-                        let (Some(pa), Some(qa)) = (self.find_act(p), self.find_act(q)) else { continue };
-                        let off = offset_between(pa, qa);
-                        offered19.push((Fresh { near: p, far: q, strength: 2, rel: canon(pa.sym, qa.sym, off, pa.numbers.minus(&qa.numbers)) }, fit.func, shared, as_node, opos));
-                    }
-                }
-                // a relation that left the board when a call of this function covered its end: at the activation the
-                // fit landed on there, as that node, the other end as itself (R50)
-                for &(l, node) in &fit.landed {
-                    let Some(la) = self.find_act(l) else { continue };
-                    if la.covered_at.is_none() { continue; }
-                    if !la.coverers.iter().filter_map(|c| self.find_act(*c)).any(|ca| ca.fired_by.as_ref().map_or(false, |fb| fb.func == fit.func)) { continue; }
-                    let mut others: Vec<ActRef> = la.rels.iter().map(|br| br.other).collect();
-                    if let Some(hs) = self.rel_holders.get(&l) { others.extend(hs.iter().copied()); }
-                    others.sort();
-                    others.dedup();
-                    for o in others {
-                        let e = edge(l, o);
-                        if !self.lifted.contains(&e) || self.refused.contains(&e) { continue; }
-                        let Some(oa) = self.find_act(o) else { continue };
-                        if oa.gone || !self.stands(oa, fno) { continue; }
-                        // the other end stood on the board when this election began: no call of this election, and
-                        // covered, if at all, by one
-                        if self.call_fit.contains_key(&o) { continue; }
-                        if oa.covered_at.is_some() && !oa.coverers.iter().any(|c| self.call_fit.contains_key(c)) { continue; }
-                        if !seen.insert((fit.func, e, l)) { continue; }
-                        let off = offset_between(la, oa);
-                        offered19.push((Fresh { near: l, far: o, strength: 2, rel: canon(la.sym, oa.sym, off, la.numbers.minus(&oa.numbers)) }, fit.func, l, f.nodes[node], opos));
-                    }
-                }
-            }
-        }
-        
-        // the candidates (R50), read once every strength they ask is answered
-        let cands: FxHashMap<Rel, Vec<Offer>> = self.settle(|m| {
-            let mut cands: FxHashMap<Rel, Vec<Offer>> = FxHashMap::default();
-            for (e, only) in offered.iter() {
-                let e = *e;
-                if m.half.map_or(false, |k| (e.rel.off[0] == 0) != k) { continue; }
-                // two calls that landed on one activation relate like any two neighbors (D26, R50); a relation between
-                // an activation and one it stands over is no relation
-                if m.stands_over(e.near, e.far) { continue; }
-                for (act, other) in [(e.near, e.far), (e.far, e.near)] {
-                    let Some(list) = at_act.get(&act) else { continue };
-                    for &(fid, as_node, opos) in list {
-                        if only.map_or(false, |o| o != fid) { continue; }
-                        let Some(f) = m.thalamus.dict.get(fid) else { continue };
-                        if taken.get(&fid).map_or(false, |t| t.contains(&edge(act, other))) { continue; }
-                        for (rel, far, off, diff) in m.list_candidates(f, act, as_node, &opos, other) {
-                            if m.half.map_or(false, |k| (rel.off[0] == 0) != k) { continue; }
-                            // a candidate has strength 2 or more, read through calls (R50, D47)
-                            if m.count_strength(&rel) < 2.0 { continue; }
-                            let v = cands.entry(rel).or_default();
-                            if !v.iter().any(|x| x.func == fid) { v.push(Offer { func: fid, node: as_node, far, off, diff, by_near: act == e.near }); }
+                if self.learning {
+                    if let (Some(seq), Some(snap)) = (
+                        seq_opt,
+                        self.thalamus.board.edge(eid).and_then(|e| e.snapshot_from(prior_act)),
+                    ) {
+                        if let Some(n) = self.thalamus.neuron_mut(nid) {
+                            n.append_live_edge(seq, snap);
                         }
                     }
                 }
             }
-            for &(e, fid, shared, as_node, opos) in &offered19 {
-                if m.half.map_or(false, |k| (e.rel.off[0] == 0) != k) { continue; }
-                if m.stands_over(e.near, e.far) { continue; }
-                let other = if e.near == shared { e.far } else { e.near };
-                let Some(f) = m.thalamus.dict.get(fid) else { continue };
-                if taken.get(&fid).map_or(false, |t| t.contains(&edge(shared, other))) { continue; }
-                for (rel, far, off, diff) in m.list_candidates(f, shared, as_node, &opos, other) {
-                    if m.half.map_or(false, |k| (rel.off[0] == 0) != k) { continue; }
-                    if m.count_strength(&rel) < 2.0 { continue; }
-                    let v = cands.entry(rel).or_default();
-                    if !v.iter().any(|x| x.func == fid) { v.push(Offer { func: fid, node: as_node, far, off, diff, by_near: e.near == shared }); }
-                }
-            }
-            cands
-        });
-        // one that closes a cycle before one that adds a node (R50)
-        let closes = |m: &Brain, _rel: &Rel, fs: &[Offer]| fs.iter().any(|o| m.thalamus.dict.get(o.func).map_or(false, |f| m.find_same_node(f, o.node, o.far, &o.off, &o.diff).is_some()));
-        let mut keys: Vec<(bool, Rel)> = cands.iter().map(|(r, fs)| (!closes(self, r, fs), *r)).collect();
-        keys.sort();
-        let mut joined: FxHashSet<Rel> = FxHashSet::default();
-        for (_, rel) in keys {
-            // a new node of a neuron the function already has a node of takes a symbol of its own (D15)
-            for o in cands[&rel].clone() {
-                let k = match self.thalamus.dict.get(o.func) {
-                    Some(f) if self.find_same_node(f, o.node, o.far, &o.off, &o.diff).is_none() => self.find_free_node_number(f, o.far),
-                    _ => 0,
-                };
-                if k > 0 { self.thalamus.dict.make_node(o.far, k); }
-            }
-            // the best function for it and its contribution where it stands, read once every count they ask is answered
-            let weighed = self.settle(|m| {
-                let fs = cands[&rel].clone();
-                // its contribution where it stands: to its function, or alone, its strength less one; standing alone or
-                // in a function of one relation, a tie joins, since it leaves fewer functions (R54)
-                let holder = m.thalamus.dict.find_holder(&rel).and_then(|g| m.thalamus.dict.get(g));
-                let lone = holder.map_or(true, |g| g.rels.len() == 1);
-                let mut best: Option<(f64, f64, u64, FuncId, Sym, Rel)> = None;
-                for o in fs {
-                    let fid = o.func;
-                    let Some(f) = m.thalamus.dict.get(fid) else { continue };
-                    if m.thalamus.dict.find_holder(&rel) == Some(fid) { continue; }
-                    // the relation as this function would hold it, between its own nodes
-                    let Some((local, attach, closing)) = m.read_offer(f, &rel, &o) else { continue };
-                    if f.holds(&local) { continue; }
-                    // a relation that crosses channels joins no function that is inside one channel: it stays on the board
-                    if let Some(c) = m.find_channel_of_func(f) { if m.find_channel_of_rel(&rel) != Some(c) { continue; } }
-                    // a function holds one kind, inside the frame or in time (D15, R50)
-                    if f.rels.iter().any(|r| (r.off[0] == 0) != (rel.off[0] == 0)) { continue; }
-                    // read against the function as it now stands: it touches a node, and closes no second cycle
-                    let (ka, kb) = (true, closing);
-                    if ka && kb && f.has_cycle() { continue; }
-                    // a cycle is a function of its own (D15, R50): a relation of a pose to itself joins no function, while one
-                    // neuron in two phases is two nodes and a relation between them is a candidate like any other; no
-                    // relation joins a cycle; a relation closes a cycle only where every relation is then on the cycle
-                    if local.a == local.b { continue; }
-                    if f.has_cycle() { continue; }
-                    // a candidate that closes the cycle (R50): across frames any return closes it; inside the frame only
-                    // the way back itself, from the node it attaches at to the other end, as the function's relations lay
-                    // those nodes out, in every component, so it reaches the very activation the fit has there
-                    if ka && kb && rel.off[0] == 0 {
-                        let (u, v, seen) = if attach == local.b { (local.b, local.a, neg(&local.off)) } else { (local.a, local.b, local.off) };
-                        let lay = f.lay_out();
-                        let (iu, iv) = (f.find_node(u).unwrap(), f.find_node(v).unwrap());
-                        let back = lay.position[iv].minus(&lay.position[iu]);
-                        if seen != back { continue; }
-                    }
-                    if ka && kb {
-                        let mut deg: FxHashMap<Sym, u32> = FxHashMap::default();
-                        for r in f.rels.iter().chain(std::iter::once(&local)) { *deg.entry(r.a).or_default() += 1; *deg.entry(r.b).or_default() += 1; }
-                        if deg.values().any(|d| *d != 2) { continue; }
-                    }
-                    let w = {
-                        let mut with = f.rels.clone();
-                        with.push(local);
-                        if Self::list_cycle_rels(f.read_root(), &with).is_empty() {
-                            // a candidate joins on its with and its without alone, read at the node it attaches at:
-                            // one relation saved at each occasion it held with the function, a failure at each it
-                            // did not, and its one relation in the dictionary (R50, D57)
-                            m.measure_worth_in(&with, &local, Some(attach), None).0
-                        } else {
-                            // a candidate that closes a cycle: the function's worth with it less without it, each
-                            // relation of the cycle counted at every occurrence (D57, D54)
-                            let before = Func::find_meeting(&f.rels, &f.at, attach);
-                            let mut at = before.clone();
-                            at.push(Some(attach));
-                            let wb = m.measure_worth(f.read_root(), &f.rels, &before);
-                            let wa = m.measure_worth(f.read_root(), &with, &at);
-                            wa - wb
-                        }
-                    };
-                    let mut rels = f.rels.clone();
-                    rels.push(local);
-                    let near = m.measure_worth_in(&rels, &local, Some(attach), None).1;
-                    let better = match best { None => true, Some((bw, bn, bj, _, _, _)) => w > bw || (w == bw && (near > bn || (near == bn && f.joined < bj))) };
-                    if better { best = Some((w, near, f.joined, fid, attach, local)); }
-                }
-                let Some((w, _, _, fid, attach, local)) = best else { return None };
-                // the relation as the function that holds it has it, between that function's nodes
-                let held: Option<Rel> = holder.and_then(|g| g.rels.iter().find(|x| m.thalamus.dict.read_global(x) == rel).copied());
-                // a relation not at an end of the function it is in does not leave it, to join or otherwise
-                if let (Some(g), Some(h)) = (holder, held) { if !Self::is_at_an_end(g, &h) { return None; } }
-                // alone, read at the node it would attach at, over the rows of the function it is compared with (R50)
-                let here20 = if lone {
-                    m.thalamus.dict.get(fid).and_then(|f| {
-                        let mut with = f.rels.clone();
-                        with.push(local);
-                        // the candidate that closes a cycle is read alone at no node
-                        if !Self::list_cycle_rels(f.read_root(), &with).is_empty() { return None; }
-                        m.count_alone(&local, attach, &with).map(|x| x - 2.0)
-                    })
-                } else { None };
-                let own = match holder {
-                    _ if here20.is_some() => here20.unwrap(),
-                    _ if lone => m.count_strength(&rel) - 2.0,
-                    // its contribution where it stands, read as leaving reads it, at the node it attached at (R54, R50)
-                    Some(g) => m.measure_contribution_at_node(g, &held.unwrap_or(rel)),
-                    None => m.count_strength(&rel) - 2.0,
-                };
-                // a function's last relation is weighed against everything that leaves with it: the function and its
-                // subtree, every function that leaves the dictionary with its interneuron, and so on up (D57, R54, R38)
-                let sub: Vec<(FuncId, f64)> = match holder { Some(g) if lone => m.list_subtree(g), _ => Vec::new() };
-                let here = own + sub.iter().map(|x| x.1).sum::<f64>();
-                // a candidate no function holds joins where its gain is above zero, and nothing else is asked of it: it is
-                // not weighed against a function of its own, which it does not have (R50, R54)
-                let here = if holder.is_none() { 0.0 } else { here };
-                // a relation a function holds (R54): what everything costs with it where it is against what everything
-                // costs with it moved, both functions in both costs; the relations in the dictionary are the same
-                // either way, so the costs differ by what is saved
-                let both: Option<(f64, f64)> = match (holder, held) {
-                    // inside the frame a relation counts in a function only where that function's call lands (D57), and
-                    // both costs are counted in calls. Every activation of an interneuron is a call of its function, so
-                    // the interneuron's history counts them. Where it is, that is the calls its function has taken.
-                    // Moved, it is the calls the other function has taken, and no more of them than where that
-                    // function's relations at the node held with it, less where they held without it
-                    // a function of one relation lands wherever its relation stands, so its relation's own history
-                    // counts its calls, and it is weighed as in time
-                    (Some(g), Some(_)) if !lone && rel.off[0] == 0 && !g.has_cycle() => {
-                        let count_calls = |x: &Func| x.inter.map_or(0, |n| m.ask(CountQuery::Rows { own: n as Sym }).0) as f64;
-                        let there = m.thalamus.dict.get(fid).map_or(0.0, |f| count_calls(f));
-                        Some((count_calls(g), there.min(w + 1.0)))
-                    }
-                    (Some(g), Some(h)) if !g.has_cycle() => m.thalamus.dict.get(fid).map(|f| {
-                        // what a function saves: its relations' with less their without
-                        let saved = |x: &Func| m.measure_worth(x.read_root(), &x.rels, &x.at) + x.rels.len() as f64;
-                        let there = saved(f);
-                        // the function it is in, with it and left without it, its other relations counted as they were;
-                        // its last relation takes the function with it, its entry and its subtree (R38)
-                        let (here, left, kept) = if lone {
-                            (own + 2.0, 0.0, sub.iter().map(|x| x.1).sum::<f64>() - 1.0)
-                        } else {
-                            let at_h = g.rels.iter().zip(&g.at).find(|(x, _)| **x == h).and_then(|(_, a)| *a);
-                            let (wi, wo) = m.count_with_without(&g.rels, &h, at_h);
-                            let here = saved(g);
-                            (here, here - (wi as f64 - wo as f64), 0.0)
-                        };
-                        // in time an activation is covered once two relations of it are, so both functions' calls land,
-                        // and a cost has what both save (D24)
-                        (there + here + kept, there + w + 1.0 + left)
-                    }),
-                    _ => None,
-                };
-                Some((w, fid, attach, here, local, both))
-            });
-            let Some((w, fid, attach, here, local, both)) = weighed else { continue };
-            let pays = match both { Some((stays, moved)) => moved > stays, None => w > here };
-            if !pays { continue; }
-            let from = self.thalamus.dict.find_holder(&rel);
-            if let Some(g) = from { self.leave(g, &rel, &mut changed); }
-            if self.thalamus.dict.get(fid).is_none() { continue; }
-            self.thalamus.dict.join(fid, local, attach);
-            self.forget_expansions(fid);
-            joined.insert(rel);
-            if !changed.contains(&fid) { changed.push(fid); }
         }
-        // leaving (R54, R18): one relation at a time, the one whose leaving raises the dictionary's worth most, the
-        // function priced again between; over every function that fit here, changed, or that a symbol firing at
-        // this level stands in (R18, R50)
-        let standing: Vec<FuncId> = self.thalamus.dict.funcs.values().filter(|f| f.nodes.iter().any(|n| fired.contains(n))).map(|f| f.id).collect();
-        let mut moved: Vec<FuncId> = fits.iter().map(|f| f.func).chain(changed.iter().copied()).chain(standing).collect();
-        moved.sort_unstable();
-        moved.dedup();
-        if let Some(k) = self.half { moved.retain(|id| self.thalamus.dict.get(*id).map_or(false, |f| f.rels.iter().all(|r| r.off[0] == 0) == k)); }
-        for fid in moved {
-            loop {
-                // the relation that leaves, read once every count it asks is answered
-                let priced = self.settle(|m| {
-                    let Some(f) = m.thalamus.dict.get(fid) else { return None };
-                    let rels = f.rels.clone();
-                    let mut worst: Option<(f64, Rel, bool)> = None;
-                    // whether the relation chosen to leave leaves because it does not pay there (R54)
-                    let mut worst_unpaid = false;
-                    for r in &rels {
-                        // a relation not at an end is not priced for leaving
-                        if !Self::is_at_an_end(f, r) { continue; }
-                        // for nothing once the neurons return it below 2 over every row that holds it (R18, D47)
-                        let h = m.count_strength(r);
-                        if h < 2.0 || (rels.len() == 1 && h < 3.0) {
-                            if worst.map_or(true, |w| f64::INFINITY > w.0) { worst = Some((f64::INFINITY, *r, true)); }
-                            continue;
-                        }
-                        if rels.len() > 1 {
-                            let at_r = f.rels.iter().zip(&f.at).find(|(x, _)| *x == r).and_then(|(_, a)| *a);
-                            if Self::list_cycle_rels(f.read_root(), &f.rels).is_empty() {
-                                // a relation in a function of more than one relation leaves it where it does not pay there: its
-                                // own worth, with less without less one at the node it is attached at, is not above zero; it is
-                                // not weighed against a function of its own, and the one worth least leaves first (R50, R54)
-                                let (wi, wo) = m.count_with_without(&f.rels, r, at_r);
-                                let worth = wi as f64 - wo as f64 - 1.0;
-                                if !(worth > 0.0) {
-                                    let gain = -worth;
-                                    if worst.map_or(true, |w| gain > w.0) { worst = Some((gain, *r, false)); worst_unpaid = true; }
-                                }
-                            } else {
-                                // a relation of a cycle has no without: it leaves for a function of its own where its worth alone
-                                // is higher than its contribution to the cycle (R50, R54)
-                                let (inside, alone) = (m.measure_contribution(f, r), m.count_strength(r) - 2.0);
-                                if alone > inside {
-                                    let gain = alone - inside;
-                                    if worst.map_or(true, |w| gain > w.0) { worst = Some((gain, *r, false)); worst_unpaid = false; }
-                                }
-                            }
-                        }
+
+        // ── Pass 1: Recognize to fixed point (zero definition mutations) ────
+        let mut waves = 0usize;
+        let mut extended_acts: Vec<ActId> = Vec::new();
+        for wave in 0..MAX_WAVES {
+            if self.thalamus.board.unactivated.is_empty() && extended_acts.is_empty() {
+                break;
+            }
+            waves = wave + 1;
+            let newly_act = self.activate_unactivated_batch(&mut pending);
+            for &aid in &newly_act {
+                if let Some(a) = self.thalamus.board.act(aid) {
+                    frame_activated_neurons.insert(a.neuron);
+                    if a.kind == Kind::Inter {
+                        pass1_activated_inters.insert(a.neuron);
                     }
-                    Some((worst, worst_unpaid, rels.len()))
-                });
-                let Some((worst, worst_unpaid, count)) = priced else { break };
-                let Some((_, r, nothing)) = worst else { break };
-                let one = count == 1;
-                let unpaid = !nothing && worst_unpaid;
-                // a relation that leaves because it does not pay there is held by no function (R54)
-                self.leave(fid, &r, &mut changed);
-                if !nothing && !one && !unpaid {
-                    let g = self.thalamus.dict.start(r);
-                    changed.push(g);
                 }
+            }
+
+            // Collect active edges touching `newly_act` and any in-place extended Calls (+ prior-frame edges on wave 0)
+            let mut probe_set: FxHashSet<EdgeId> = FxHashSet::default();
+            if wave == 0 {
+                probe_set.extend(extra_probe_edges.iter().copied());
+            }
+            for &aid in newly_act.iter().chain(extended_acts.iter()) {
+                if let Some(eids) = self.thalamus.board.edges_by_act.get(&aid) {
+                    probe_set.extend(eids.iter().copied());
+                }
+            }
+            extended_acts.clear();
+            let probe_edges: Vec<EdgeId> = probe_set.into_iter().collect();
+            if probe_edges.is_empty() {
+                break;
+            }
+
+            let fits = find_and_fit(&self.thalamus, &probe_edges, None);
+            if fits.is_empty() {
+                break;
+            }
+            let elected = elect_fits(&mut self.thalamus, fits, fno, self.same_channel_tiebreak);
+            if elected.is_empty() {
+                break;
+            }
+            for e in &elected {
+                if e.is_extension {
+                    pass1_activated_inters.insert(e.neuron);
+                    frame_activated_neurons.insert(e.neuron);
+                    extended_acts.push(e.call_id);
+                }
+            }
+            let lifted_inters = self.apply_elected_calls(elected, &mut pending);
+            for nid in lifted_inters {
+                pass1_activated_inters.insert(nid);
+                frame_activated_neurons.insert(nid);
             }
         }
-        // a recurring relation no function holds may start one (R50)
-        let strengths: Vec<f64> = self.settle(|m| fresh.iter().map(|e| m.count_strength(&e.rel)).collect());
-        for (e, strength) in fresh.iter().zip(strengths) {
-            // a relation held 3 times or more may start a function, counted as itself; what stops it is that no
-            // instance of it stands, never that a call has landed on one of its ends (R50, R18)
-            if joined.contains(&e.rel) || self.thalamus.dict.find_holder(&e.rel).is_some() || strength < 3.0 { continue; }
-            // a lap of a call starts nothing (R50, D53); two calls that landed on one activation relate like any two
-            // neighbors and start a function as any relation does (D26, R50); one between an activation and one it
-            // stands over starts nothing
-            let refused = { self.stands_over(e.near, e.far) };
-            if self.is_lap_rel(e) || refused {
+
+        // ── Pass 2: Learn strictly on what remains (never re-enters Pass 1) ─
+        if self.learning {
+            self.update_pass_2a(&frame_activated_neurons, &pass1_activated_inters);
+            let create_waves = self.create_pass_2b(&mut pending);
+            waves += create_waves;
+        }
+
+        // Ensure any remaining unactivated Calls (if any) are activated
+        if !self.thalamus.board.unactivated.is_empty() {
+            self.activate_unactivated_batch(&mut pending);
+        }
+
+        self.last_stats.levels = waves;
+    }
+
+    /// Batch-activate all activations currently queued in `board.unactivated` (R1, R20).
+    fn activate_unactivated_batch(
+        &mut self,
+        pending: &mut FxHashMap<ActId, PendingCallData>,
+    ) -> Vec<ActId> {
+        let batch = std::mem::take(&mut self.thalamus.board.unactivated);
+        if batch.is_empty() {
+            return Vec::new();
+        }
+        // Group ActivateItems by NeuronId
+        let mut by_neuron: FxHashMap<NeuronId, Vec<ActivateItem>> = FxHashMap::default();
+        let mut order: Vec<NeuronId> = Vec::new();
+        for &aid in &batch {
+            let Some(act) = self.thalamus.board.act(aid) else {
                 continue;
+            };
+            let nid = act.neuron;
+            let phase = act.phase_id;
+            let mut edges = Vec::new();
+            if let Some(eids) = self.thalamus.board.edges_by_act.get(&aid) {
+                for &eid in eids {
+                    if let Some(snap) = self.thalamus.board.edge(eid).and_then(|e| e.snapshot_from(aid)) {
+                        edges.push(snap);
+                    }
+                }
             }
-            
-            // functions start one at a time (R50): what may start one is queued, and starts after this half's second
-            // election from a relation that still stands
-            if self.half.is_some() { if !self.start_queue.contains(&e.rel) { self.start_queue.push(e.rel); } continue; }
-            let id = self.thalamus.dict.start(e.rel);
-            self.stats_added += 1;
-            changed.push(id);
+            let pdata = pending.remove(&aid).unwrap_or_default();
+            if !by_neuron.contains_key(&nid) {
+                order.push(nid);
+            }
+            by_neuron.entry(nid).or_default().push(ActivateItem {
+                act: aid,
+                phase,
+                edges,
+                absorbed: pdata.absorbed,
+                inner: pdata.inner,
+            });
         }
-        changed.sort_unstable();
-        changed.dedup();
-        changed
+        let tasks: Vec<(NeuronId, Vec<ActivateItem>)> = order
+            .into_iter()
+            .map(|nid| (nid, by_neuron.remove(&nid).unwrap()))
+            .collect();
+        let results = self.thalamus.activate_batch(tasks, self.learning);
+        for res in results {
+            for (aid, seq) in res {
+                if let Some(act) = self.thalamus.board.act_mut(aid) {
+                    act.row_seq = Some(seq);
+                }
+            }
+        }
+        for &aid in &batch {
+            if let Some(act) = self.thalamus.board.act_mut(aid) {
+                act.activated = true;
+            }
+        }
+        batch
     }
 
-    /// Whether one activation stands over the other (D5): one is under the other's call.
-    pub(crate) fn stands_over(&self, a: ActRef, b: ActRef) -> bool {
-        let (Some(x), Some(y)) = (self.find_act(a), self.find_act(b)) else { return false };
-        self.list_under(x).contains(&b) || self.list_under(y).contains(&a)
+    /// Apply elected Calls: update `covered_by` on covered children's live rows, synchronize
+    /// lifted edges on already-activated peers' live rows, record live extensions in place, and
+    /// stash `(inner, absorbed)` for brand-new Calls awaiting batch activation.
+    /// Returns any peer interneurons whose live rows received lifted-edge updates.
+    fn apply_elected_calls(
+        &mut self,
+        elected: Vec<ElectedCall>,
+        pending: &mut FxHashMap<ActId, PendingCallData>,
+    ) -> Vec<NeuronId> {
+        let mut touched_peer_inters = Vec::new();
+        for e in elected {
+            if self.learning {
+                for (child_n, child_seq) in e.covered_children {
+                    if let Some(n) = self.thalamus.neuron_mut(child_n) {
+                        n.set_covered_by(child_seq, e.neuron);
+                    }
+                }
+                for (eid, peer_act) in e.lifted_peers {
+                    let Some(snap) = self
+                        .thalamus
+                        .board
+                        .edge(eid)
+                        .and_then(|edge| edge.snapshot_from(peer_act))
+                    else {
+                        continue;
+                    };
+                    let Some((pn, pkind, pseq)) = self
+                        .thalamus
+                        .board
+                        .act(peer_act)
+                        .and_then(|a| Some((a.neuron, a.kind, a.row_seq?)))
+                    else {
+                        continue;
+                    };
+                    if let Some(n) = self.thalamus.neuron_mut(pn) {
+                        n.append_live_edge(pseq, snap);
+                    }
+                    if pkind == Kind::Inter {
+                        touched_peer_inters.push(pn);
+                    }
+                }
+            }
+            // Update `max_reach_t` and `span_s` from the call's reach
+            if let Some(call) = self.thalamus.board.act(e.call_id) {
+                let rt = call.reach_t;
+                let entry = self.reach_of.entry(e.neuron).or_insert(1);
+                if rt > *entry {
+                    *entry = rt;
+                }
+                if rt > self.span_s {
+                    self.span_s = rt;
+                }
+            }
+            if e.is_extension {
+                if self.learning {
+                    let row_seq = self.thalamus.board.act(e.call_id).and_then(|a| a.row_seq);
+                    if let Some(seq) = row_seq {
+                        if let Some(n) = self.thalamus.neuron_mut(e.neuron) {
+                            n.record_live_extension(seq, &e.inner, &e.absorbed);
+                        }
+                    }
+                }
+            } else {
+                pending.insert(e.call_id, PendingCallData { inner: e.inner, absorbed: e.absorbed });
+            }
+        }
+        touched_peer_inters
     }
 
-    /// Whether a relation to a call is that call's own function going round its cycle (R50, D53): the
-    /// other end is a node of the call's function, and the function holds the relation from it to the node the call
-    /// stands at, at that offset.
-    pub(crate) fn is_lap_rel(&self, e: &Fresh) -> bool {
-        for (o, c) in [(e.near, e.far), (e.far, e.near)] {
-            let (Some(oa), Some(ca)) = (self.find_act(o), self.find_act(c)) else { continue };
-            if ca.covers.is_empty() { continue; }
-            let Some(fb) = &ca.fired_by else { continue };
-            let Some(f) = self.find_function(fb.func) else { continue };
-            if !f.has_cycle() { continue; }
-            let Some(p) = ca.phase else { continue };
-            let Some(at) = f.find_node(p.from) else { continue };
-            if self.thalamus.dict.find_node_by_neuron(f, oa.sym).is_none() { continue; }
-            let lap = canon(oa.sym, self.thalamus.dict.find_neuron_of(f.nodes[at]), offset_between(oa, ca), oa.numbers.minus(&self.read_numbers_as(ca, f.nodes[at])));
-            if self.thalamus.dict.find_holder(&lap) == Some(f.id) { return true; }
+    // ────────────────────────── Raw strength helpers ─────────────────────────
+
+    /// Raw strength of `rel` (max of its two top endpoints' `H` histories, respecting `covered_by`).
+    pub(crate) fn relation_raw_strength(&self, rel: &FuncRelation, for_func: Option<NeuronId>) -> f32 {
+        let a = rel.top_a().neuron;
+        let b = rel.top_b().neuron;
+        let sa = self
+            .thalamus
+            .neuron(a)
+            .map_or(0.0, |n| n.raw_strength_for(rel, for_func));
+        let rev = rel.reversed();
+        let sb = self
+            .thalamus
+            .neuron(b)
+            .map_or(0.0, |n| n.raw_strength_for(&rev, for_func));
+        sa.max(sb)
+    }
+
+    /// True iff neuron `start` reaches `target` down through `defs` (prevents circular definitions).
+    fn reaches_down_def(&self, start: NeuronId, target: NeuronId) -> bool {
+        if start == target {
+            return true;
+        }
+        let mut seen = FxHashSet::default();
+        let mut stack = vec![start];
+        seen.insert(start);
+        while let Some(cur) = stack.pop() {
+            let Some(n) = self.thalamus.neuron(cur) else {
+                continue;
+            };
+            for def in &n.defs {
+                for (child, _) in def.referenced_neurons() {
+                    if child == target {
+                        return true;
+                    }
+                    if seen.insert(child) {
+                        stack.push(child);
+                    }
+                }
+            }
         }
         false
     }
 
-    /// Group A: a relation's strength, the larger of its two ends' counts (R21, R50): at each end the rows that
-    /// hold it there, bare or through a call (as the count reads it), and an occurrence whose later end fired this
-    /// frame counted at the earlier end too, whose row takes it only at the connect step.
-    pub(crate) fn count_strength(&self, r: &Rel) -> f64 { let (a, b) = self.count_ends(r); a.max(b) as f64 }
+    // ────────────────────────── Pass 2 Step 2a: Update ───────────────────────
 
-    /// A relation's count at each of its two ends (R21, R50): at each end the rows of its pose that hold the relation,
-    /// off the relation index; an occurrence whose later end fired this frame is counted at the earlier end as well,
-    /// whose row takes it only at the connect step.
-    pub(crate) fn count_ends(&self, r: &Rel) -> (u32, u32) {
-        let neg = r.off.negated();
-        let (ca, na) = self.ask(CountQuery::Ends { own: r.a, far: r.b, off: r.off, diff: r.diff });
-        let (cb, nb) = self.ask(CountQuery::Ends { own: r.b, far: r.a, off: neg, diff: r.diff.negated() });
-        (ca + nb, cb + na)
-    }
-
-    /// The functions that leave the dictionary with a function's interneuron, and so on up (R38): where the
-    /// function is its interneuron's only one, every function that names that interneuron, and those that name the
-    /// interneurons left with no function by that; each with its worth, its relations' worth less its entry (D57).
-    pub(crate) fn list_subtree(&self, g: &Func) -> Vec<(FuncId, f64)> {
-        let mut gone: FxHashSet<FuncId> = FxHashSet::default();
-        gone.insert(g.id);
-        let mut queue: Vec<NeuronId> = Vec::new();
-        if let Some(n) = g.inter { if self.thalamus.dict.list_of_inter(n).iter().all(|x| gone.contains(x)) { queue.push(n); } }
-        let mut seen_n: FxHashSet<NeuronId> = FxHashSet::default();
-        let mut out = Vec::new();
-        while let Some(n) = queue.pop() {
-            if !seen_n.insert(n) { continue; }
-            for id in self.thalamus.dict.list_naming(n) {
-                if !gone.insert(id) { continue; }
-                let Some(f) = self.thalamus.dict.get(id) else { continue };
-                out.push((id, self.measure_worth(f.read_root(), &f.rels, &f.at) - 1.0));
-                if let Some(m) = f.inter { if self.thalamus.dict.list_of_inter(m).iter().all(|x| gone.contains(x)) { queue.push(m); } }
+    fn update_pass_2a(
+        &mut self,
+        frame_activated_neurons: &FxHashSet<NeuronId>,
+        pass1_activated_inters: &FxHashSet<NeuronId>,
+    ) {
+        // Candidate set for Leave & Cut-Split: Pass 1 activated interneurons UNION `used_by` of all
+        // neurons that activated this frame (catches non-firing zombie functions!).
+        let mut check_set: FxHashSet<NeuronId> = pass1_activated_inters.clone();
+        for &nid in frame_activated_neurons {
+            if let Some(n) = self.thalamus.neuron(nid) {
+                for &(parent, _) in &n.used_by {
+                    check_set.insert(parent);
+                }
             }
         }
-        out
+        let mut candidates: Vec<NeuronId> = check_set.into_iter().collect();
+        candidates.sort_unstable();
+
+        // 1. Thread Leave (R18)
+        for &inter in &candidates {
+            self.try_leave_interneuron(inter);
+        }
+
+        // 2. Symmetric D13 Cut-Split (R54)
+        for &inter in &candidates {
+            self.try_cut_split_interneuron(inter);
+        }
+
+        // 3. Symmetric D13 Inline-Merge (R54)
+        for &inter in &candidates {
+            self.try_inline_merge_child(inter);
+        }
+
+        // 4. Thread Join (R50 — only Pass 1 activated interneurons with open threads; no cover_by_join!)
+        let mut join_cands: Vec<NeuronId> = pass1_activated_inters.iter().copied().collect();
+        join_cands.sort_unstable();
+        for inter in join_cands {
+            self.try_join_interneuron(inter);
+        }
     }
 
-    /// The relations that go round a function's cycle, a relation of a neuron to itself included.
-    pub(crate) fn list_cycle_rels(origin: Sym, rels: &[Rel]) -> Vec<Rel> {
-        let f = Func::from_rels(origin, rels);
-        let lay = f.lay_out();
-        let Some((ri, ua, ub, _)) = lay.closing else { return vec![] };
-        let mut v: Vec<Rel> = Func::find_tree_path(&lay, ub, ua).iter().map(|s| rels[s.0]).collect();
-        v.push(rels[ri]);
-        v.sort();
-        v.dedup();
-        v
-    }
+    /// **R18 — Prune (`Leave`)** on interneuron `inter`:
+    /// - Open thread (`K >= 2`): either end (`front` / `back`) leaves if `inside + beside` worth `<= 0`
+    ///   OR raw strength `< 2`.
+    /// - Loop (`K >= 2`): ANY relation leaves (lowest worth first), rotating cleanly without renumbering.
+    /// - Sole relation (`K == 1`): leaves if raw strength `< 3` -> empties `FuncDef` -> queues R38.
+    fn try_leave_interneuron(&mut self, inter: NeuronId) {
+        if !self.thalamus.registry.is_alive(inter) {
+            return;
+        }
+        let def_count = self.thalamus.defs_of(inter).len();
+        if def_count == 0 {
+            return;
+        }
+        let old_refs: Vec<NeuronId> = self
+            .thalamus
+            .neuron(inter)
+            .map(|n| {
+                n.defs
+                    .iter()
+                    .flat_map(|d| d.referenced_neurons().into_iter().map(|(id, _)| id))
+                    .collect()
+            })
+            .unwrap_or_default();
 
-    /// A function's worth less its entry (D57): a relation of a cycle is its strength less one, at no node; any other
-    /// relation its worth at the node it shares with the function. `origin` is the node
-    /// the relations are read from: the function's origin, or any node of a cycle, which reads the same from each.
-    pub(crate) fn measure_worth(&self, origin: Sym, rels: &[Rel], at: &[Option<Sym>]) -> f64 {
-        if rels.is_empty() { return 0.0; }
-        if rels.len() == 1 { return self.count_strength(&rels[0]) - 1.0; }
-        
-        let cyc = Self::list_cycle_rels(origin, rels);
-        let closing = { Self::find_closing(origin, rels) };
-        // a function that is a cycle holds the cycle and nothing else (D15): each relation of it is counted at every
-        // occurrence, its strength less one, with no without (D57, D54)
-        rels.iter().zip(at).map(|(r, a)| if cyc.contains(r) { self.count_strength(r) - 1.0 } else { self.measure_worth_in(rels, r, *a, closing).0 }).sum()
-    }
-
-
-    /// A relation alone, read at node `at` over the rows a set is read over there: the rows of that node
-    /// on which every relation of the set at it has held or failed, counting those that hold this one. None where
-    /// the node is no end of it.
-    pub(crate) fn count_alone(&self, r: &Rel, at: Sym, set: &[Rel]) -> Option<f64> {
-        let (n, far, off, diff) = r.ends().into_iter().find(|c| c.0 == at)?;
-        let mut offs: Vec<Offset> = vec![off];
-        for x in set { for (m, _, o2, _) in x.ends() { if m == n { offs.push(o2); } } }
-        offs.sort();
-        offs.dedup();
-        Some(self.ask(CountQuery::Alone { own: n, far, off, diff, offs }).0 as f64)
-    }
-
-    /// The groups of a set of relations that hold together, each as the indexes of its relations.
-    pub(crate) fn split_pieces(rels: &[Rel]) -> Vec<Vec<usize>> {
-        let mut out: Vec<Vec<usize>> = Vec::new();
-        let mut done = vec![false; rels.len()];
-        for i in 0..rels.len() {
-            if done[i] { continue; }
-            done[i] = true;
-            let mut piece = vec![i];
-            let mut nodes: Vec<Sym> = vec![rels[i].a, rels[i].b];
+        let mut any_changed = false;
+        for def_idx in 0..def_count {
             loop {
-                let mut grew = false;
-                for j in 0..rels.len() {
-                    if done[j] || !(nodes.contains(&rels[j].a) || nodes.contains(&rels[j].b)) { continue; }
-                    done[j] = true;
-                    piece.push(j);
-                    for x in [rels[j].a, rels[j].b] { if !nodes.contains(&x) { nodes.push(x); } }
-                    grew = true;
+                let (k, is_cycle, eligible_indices) = {
+                    let Some(n) = self.thalamus.neuron(inter) else {
+                        break;
+                    };
+                    let def = &n.defs[def_idx];
+                    if def.is_empty() {
+                        break;
+                    }
+                    let k = def.rels.len();
+                    let eligible = if k == 1 {
+                        vec![0]
+                    } else if def.is_cycle {
+                        (0..k).collect()
+                    } else {
+                        vec![0, k - 1]
+                    };
+                    (k, def.is_cycle, eligible)
+                };
+
+                if k == 1 {
+                    let rel = self.thalamus.neuron(inter).unwrap().defs[def_idx].rels[0].clone();
+                    let raw_str = self.relation_raw_strength(&rel, Some(inter));
+                    if raw_str < 3.0 - 1e-6 {
+                        let n = self.thalamus.neuron_mut(inter).unwrap();
+                        if is_cycle {
+                            n.defs[def_idx].open_loop_at(0);
+                        } else {
+                            n.defs[def_idx].pop_back_rel();
+                        }
+                        any_changed = true;
+                    }
+                    break;
                 }
-                if !grew { break; }
+
+                // Multi-relation (`k >= 2`): evaluate all eligible relations
+                let has_calls = self
+                    .thalamus
+                    .neuron(inter)
+                    .map_or(false, |n| !n.history.is_empty());
+                let mut worst: Option<(usize, f32, f32)> = None; // (r_idx, worth, raw_str)
+                for r_idx in eligible_indices {
+                    let (rel, pa, pb, neighbor_rids) = {
+                        let def = &self.thalamus.neuron(inter).unwrap().defs[def_idx];
+                        let (pa, pb) = def.rel_phases(r_idx);
+                        let mut nbs = Vec::with_capacity(2);
+                        if def.is_cycle {
+                            nbs.push(def.rels[(r_idx + k - 1) % k].rel_id);
+                            nbs.push(def.rels[(r_idx + 1) % k].rel_id);
+                        } else if r_idx == 0 {
+                            nbs.push(def.rels[1].rel_id);
+                        } else {
+                            nbs.push(def.rels[k - 2].rel_id);
+                        }
+                        (def.rels[r_idx].clone(), pa, pb, nbs)
+                    };
+                    let raw_str = self.relation_raw_strength(&rel, Some(inter));
+                    let (with, without) = self
+                        .thalamus
+                        .neuron(inter)
+                        .unwrap()
+                        .count_inside_beside(&rel, pa, pb, &neighbor_rids);
+                    let worth = with - without - 1.0;
+                    let fails = raw_str < 2.0 - 1e-6 || (has_calls && (with + without > 0.0) && worth <= 1e-6);
+                    if !fails {
+                        continue;
+                    }
+                    let pick = match worst {
+                        None => true,
+                        Some((bi, bw, bs)) => {
+                            worth < bw - 1e-6
+                                || ((worth - bw).abs() <= 1e-6
+                                    && (raw_str < bs - 1e-6
+                                        || ((raw_str - bs).abs() <= 1e-6 && r_idx < bi)))
+                        }
+                    };
+                    if pick {
+                        worst = Some((r_idx, worth, raw_str));
+                    }
+                }
+
+                let Some((drop_idx, _, _)) = worst else {
+                    break;
+                };
+                let n = self.thalamus.neuron_mut(inter).unwrap();
+                let def = &mut n.defs[def_idx];
+                if def.is_cycle {
+                    def.open_loop_at(drop_idx);
+                } else if drop_idx == 0 {
+                    def.pop_front_rel();
+                } else {
+                    def.pop_back_rel();
+                }
+                any_changed = true;
             }
-            out.push(piece);
         }
-        out
+
+        if any_changed {
+            let became_empty = {
+                let n = self.thalamus.neuron_mut(inter).unwrap();
+                n.defs.retain(|d| !d.is_empty());
+                n.defs.is_empty()
+            };
+            self.thalamus.sync_interneuron_indexes(inter, &old_refs);
+            if became_empty {
+                self.last_stats.retired += 1;
+                self.queue_decommission(inter);
+            }
+        }
     }
 
-    /// Whether a relation is at an end of its function: the function's other relations still hold
-    /// together without it.
-    pub(crate) fn is_at_an_end(f: &Func, r: &Rel) -> bool {
-        let rest: Vec<Rel> = f.rels.iter().copied().filter(|x| x != r).collect();
-        Self::split_pieces(&rest).len() <= 1
+    /// **R54 — Symmetric `D13` Cut-Split** on open-thread interior relations of `inter`.
+    fn try_cut_split_interneuron(&mut self, inter: NeuronId) {
+        if !self.thalamus.registry.is_alive(inter) {
+            return;
+        }
+        let def_count = self.thalamus.defs_of(inter).len();
+        for def_idx in 0..def_count {
+            let def_snap = {
+                let Some(n) = self.thalamus.neuron(inter) else {
+                    return;
+                };
+                let Some(d) = n.defs.get(def_idx) else {
+                    continue;
+                };
+                if d.is_cycle || d.rels.len() < 3 {
+                    continue;
+                }
+                d.clone()
+            };
+            let k = def_snap.rels.len();
+            // Find the worst failing interior relation `r_idx` in `1..(k - 1)`
+            let mut best_cut: Option<(usize, f32)> = None; // (r_idx, failure_cost)
+            for r_idx in 1..(k - 1) {
+                let r_mid = &def_snap.rels[r_idx];
+                let raw_str = self.relation_raw_strength(r_mid, Some(inter));
+                let is_dead = raw_str < 2.0 - 1e-6;
+
+                // D13 failure cost = bare uncovered edges of left & right + misses paid by `inter` when `r_mid` missed
+                let mut bare_edges = 0.0f32;
+                for i in 0..k {
+                    if i == r_idx {
+                        continue;
+                    }
+                    let r = &def_snap.rels[i];
+                    let a = r.top_a().neuron;
+                    let b = r.top_b().neuron;
+                    let sa = self.thalamus.neuron(a).map_or(0.0, |n| n.uncovered_strength(r));
+                    let rev = r.reversed();
+                    let sb = self.thalamus.neuron(b).map_or(0.0, |n| n.uncovered_strength(&rev));
+                    bare_edges += sa.max(sb);
+                }
+                let mut misses_paid = 0.0f32;
+                if let Some(n) = self.thalamus.neuron(inter) {
+                    for row in &n.history {
+                        let mid_missed = row
+                            .inner
+                            .iter()
+                            .any(|&(rid, s)| rid == r_mid.rel_id && s == 0.0);
+                        if mid_missed {
+                            for &(_, s) in &row.inner {
+                                if s == 0.0 {
+                                    misses_paid += 1.0;
+                                }
+                            }
+                        }
+                    }
+                }
+                let failure_cost = bare_edges + misses_paid;
+                if is_dead || failure_cost > 2.0 + 1e-6 {
+                    let score = if is_dead { failure_cost + 1000.0 } else { failure_cost };
+                    if best_cut.map_or(true, |(_, bs)| score > bs) {
+                        best_cut = Some((r_idx, score));
+                    }
+                }
+            }
+
+            if let Some((cut_idx, _)) = best_cut {
+                self.execute_cut_split(inter, def_idx, cut_idx);
+            }
+        }
     }
 
-    /// A relation leaves a function (R18, R54): what the origin no longer reaches leaves with it and starts a
-    /// function of its own where it recurs; a function left with none leaves the dictionary.
-    fn leave(&mut self, fid: FuncId, r: &Rel, changed: &mut Vec<FuncId>) {
-        // the relation as the function has it, between its own nodes
-        let key = self.thalamus.dict.read_global(r);
-        let Some(r) = self.thalamus.dict.get(fid).and_then(|f| f.rels.iter().find(|x| *x == r).or_else(|| f.rels.iter().find(|x| self.thalamus.dict.read_global(x) == key)).copied()) else { return };
-        let r = &r;
-        // an end relation that takes the origin with it leaves the latest of the other nodes as the origin
+    /// Execute Cut-Split on `inter.defs[def_idx]` at interior relation `cut_idx`:
+    /// - Keeps the longer half on `inter` (tie-break: higher total raw strength, then left).
+    /// - For the split-off half: if alive (`min_rel_raw_strength >= 3.0`), allocates `F2`, carries over
+    ///   real `inner` records, and rewrites `[..., inter@p_i, ...] -> [..., F2@p_i, ...]` in higher
+    ///   `used_by` defs & `H` rows (splitting any parent thread bridging both halves at the seam!).
+    fn execute_cut_split(&mut self, inter: NeuronId, def_idx: usize, cut_idx: usize) {
+        let old_def = self.thalamus.neuron(inter).unwrap().defs[def_idx].clone();
+        let old_refs: Vec<NeuronId> = old_def.referenced_neurons().into_iter().map(|(id, _)| id).collect();
+
+        let left_rels: VecDeque<FuncRelation> = old_def.rels.iter().take(cut_idx).cloned().collect();
+        let left_phases: VecDeque<PhaseId> = old_def.phases.iter().take(cut_idx + 1).copied().collect();
+        let right_rels: VecDeque<FuncRelation> = old_def.rels.iter().skip(cut_idx + 1).cloned().collect();
+        let right_phases: VecDeque<PhaseId> = old_def.phases.iter().skip(cut_idx + 1).copied().collect();
+
+        let left_str: f32 = left_rels.iter().map(|r| self.relation_raw_strength(r, Some(inter))).sum();
+        let right_str: f32 = right_rels.iter().map(|r| self.relation_raw_strength(r, Some(inter))).sum();
+
+        let keep_left = left_rels.len() > right_rels.len()
+            || (left_rels.len() == right_rels.len() && left_str >= right_str - 1e-6);
+
+        let (kept_rels, kept_phases, split_rels, split_phases) = if keep_left {
+            (left_rels, left_phases, right_rels, right_phases)
+        } else {
+            (right_rels, right_phases, left_rels, left_phases)
+        };
+
+        // Update `inter` to keep the longer/stronger half
         {
-            if let Some(f) = self.thalamus.dict.get(fid) {
-                let o = f.read_root();
-                let rest: Vec<Rel> = f.rels.iter().copied().filter(|x| x != r).collect();
-                // a cycle has no origin: what is left of it once a relation leaves takes the latest of its nodes
-                if !rest.is_empty() && (f.find_origin().is_none() || !rest.iter().any(|x| x.a == o || x.b == o)) {
-                    let g = Func::from_rels(rest[0].a, &rest);
-                    let lay = g.lay_out();
-                    let mut order: Vec<usize> = (0..g.nodes.len()).collect();
-                    order.sort_by(|&i, &j| { let (p, q) = (lay.position[i], lay.position[j]); q[0].cmp(&p[0]).then_with(|| p.compare_space(&q)) });
-                    let no = g.nodes[order[0]];
-                    self.thalamus.dict.set_origin(fid, no);
+            let n = self.thalamus.neuron_mut(inter).unwrap();
+            n.defs[def_idx] = FuncDef { rels: kept_rels, phases: kept_phases, is_cycle: false };
+        }
+        self.thalamus.sync_interneuron_indexes(inter, &old_refs);
+
+        // Check if the split-off half is alive (`raw_strength >= 3` for every relation in it)
+        let split_alive = !split_rels.is_empty()
+            && split_rels
+                .iter()
+                .all(|r| self.relation_raw_strength(r, None).max(self.relation_raw_strength(r, Some(inter))) >= 3.0 - 1e-6);
+        if !split_alive || self.alive >= self.max_neurons {
+            // Dead or no capacity: simply release (already removed from `inter`'s defs & listeners!)
+            return;
+        }
+
+        // Allocate F2 for the live split-off half!
+        let mut axes = Axes::time();
+        for r in &split_rels {
+            for nid in [r.top_a().neuron, r.top_b().neuron] {
+                if let Some(f) = self.thalamus.registry.get(nid) {
+                    axes = axes.union(&f.axes);
                 }
             }
         }
-        let (cut, gone) = self.thalamus.dict.leave(fid, r);
-        self.forget_expansions(fid);
-        let strengths: Vec<f64> = self.settle(|m| cut.iter().map(|c| m.count_strength(c)).collect());
-        for (c, strength) in cut.into_iter().zip(strengths) {
-            if strength >= 3.0 && self.thalamus.dict.find_holder(&c).is_none() { let g = self.thalamus.dict.start(c); changed.push(g); }
-        }
-        match gone {
-            Some(f) => {
-                self.retire(f);
-                changed.retain(|x| *x != fid);
+        let f2 = self.allocate_interneuron_slot(axes);
+
+        // Map old phase_ids & rel_ids -> F2's fresh monotonic IDs
+        let mut phase_map: FxHashMap<PhaseId, PhaseId> = FxHashMap::default();
+        let mut rel_map: FxHashMap<RelId, RelId> = FxHashMap::default();
+        let mut new_phases = VecDeque::with_capacity(split_phases.len());
+        let mut new_rels = VecDeque::with_capacity(split_rels.len());
+        {
+            let n2 = self.thalamus.neuron_mut(f2).unwrap();
+            for old_p in &split_phases {
+                let np = n2.alloc_phase_id();
+                phase_map.insert(*old_p, np);
+                new_phases.push_back(np);
             }
-            None => { if !changed.contains(&fid) { changed.push(fid); } }
+            for old_r in &split_rels {
+                let nr_id = n2.alloc_rel_id();
+                rel_map.insert(old_r.rel_id, nr_id);
+                let mut nr = old_r.clone();
+                nr.rel_id = nr_id;
+                new_rels.push_back(nr);
+            }
+            n2.defs.push(FuncDef { rels: new_rels, phases: new_phases, is_cycle: false });
+        }
+
+        // Carry over real `inner` records from `inter.history` into `f2.history`
+        let carried_rows: Vec<HistoryRow> = self
+            .thalamus
+            .neuron(inter)
+            .map(|n1| {
+                n1.history
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, r)| {
+                        let inner: Vec<(RelId, f32)> = r
+                            .inner
+                            .iter()
+                            .filter_map(|&(old_rid, score)| rel_map.get(&old_rid).map(|&nr| (nr, score)))
+                            .collect();
+                        let tip_p = *phase_map.values().next().unwrap_or(&0);
+                        HistoryRow {
+                            seq: (idx + 1) as RowSeq,
+                            act: r.act,
+                            phase: tip_p,
+                            covered_by: None,
+                            edges: Vec::new(),
+                            absorbed: Vec::new(),
+                            inner,
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        {
+            let n2 = self.thalamus.neuron_mut(f2).unwrap();
+            n2.next_row_seq = (carried_rows.len() + 1) as RowSeq;
+            n2.history = carried_rows.into_iter().collect();
+            n2.rebuild_indexes();
+        }
+        self.thalamus.register_interneuron_indexes(f2);
+        self.last_stats.added += 1;
+
+        // Mirror stack-rewrite helper across higher `used_by` definitions & `H` history rows!
+        let parents: Vec<NeuronId> = self
+            .thalamus
+            .neuron(inter)
+            .map(|n| n.used_by.iter().map(|&(p, _)| p).collect())
+            .unwrap_or_default();
+        self.thalamus.dispatch_living(|n| {
+            n.rewrite_cut_split(inter, f2, &phase_map);
+        });
+        for parent in parents {
+            self.rewrite_parent_defs_for_cut_split(parent, inter, f2, &phase_map);
         }
     }
 
-    /// A function has left the dictionary (R18, R38): its interneuron, left with no function, waits on the ledger
-    /// to be decommissioned when due, and the function stays readable until what it fired has left the board.
-    pub(crate) fn retire(&mut self, f: Func) {
-        self.stats_retired += 1;
-        if let Some(n) = f.inter {
-            if self.thalamus.dict.list_of_inter(n).is_empty() && !self.ledger.contains(&n) { self.ledger.push(n); }
+    /// Rewrite higher parent `FuncDef`s after Cut-Split (`[…, inter@p_i, …] -> […, f2@new_p, …]`).
+    /// Bridge-seam safety check: if a parent thread bridges across BOTH `inter` and `f2` (consecutive
+    /// relations now having `rels[i].top_b().neuron != rels[i+1].top_a().neuron`), cut the parent
+    /// cleanly at that seam keeping the longer surviving segment so the thread invariant never breaks!
+    fn rewrite_parent_defs_for_cut_split(
+        &mut self,
+        parent: NeuronId,
+        old_n: NeuronId,
+        new_n: NeuronId,
+        phase_map: &FxHashMap<PhaseId, PhaseId>,
+    ) {
+        let Some(old_refs) = self.thalamus.neuron(parent).map(|n| {
+            n.defs
+                .iter()
+                .flat_map(|d| d.referenced_neurons().into_iter().map(|(id, _)| id))
+                .collect::<Vec<_>>()
+        }) else {
+            return;
+        };
+        let mut changed = false;
+        let became_empty = {
+            let Some(pn) = self.thalamus.neuron_mut(parent) else {
+                return;
+            };
+            let next_pid = &mut pn.next_phase_id;
+            for def in &mut pn.defs {
+                for r in &mut def.rels {
+                    for stack in [&mut r.end_a, &mut r.end_b] {
+                        for frame in stack.iter_mut() {
+                            if frame.neuron == old_n {
+                                if let Some(&np) = phase_map.get(&frame.phase_id) {
+                                    frame.neuron = new_n;
+                                    frame.phase_id = np;
+                                    changed = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                // Check continuous-thread invariant: `rels[i].top_b().neuron == rels[i+1].top_a().neuron`
+                if changed && !def.rels.is_empty() {
+                    let k = def.rels.len();
+                    let mut broken_seam: Option<usize> = None;
+                    for i in 0..k {
+                        let next_i = if def.is_cycle { (i + 1) % k } else { i + 1 };
+                        if next_i >= k {
+                            break;
+                        }
+                        if def.rels[i].top_b().neuron != def.rels[next_i].top_a().neuron {
+                            broken_seam = Some(i);
+                            break;
+                        }
+                    }
+                    if let Some(seam) = broken_seam {
+                        if def.is_cycle {
+                            // Opening at `seam` still leaves `seam` disconnected; keep longest connected run
+                            let rot = (seam + 1) % k;
+                            def.rels.rotate_left(rot);
+                            def.phases.rotate_left(rot);
+                            def.is_cycle = false;
+                            // Add a closing phase bead if needed
+                            if def.phases.len() == def.rels.len() {
+                                let extra_p = *next_pid;
+                                *next_pid += 1;
+                                def.phases.push_back(extra_p);
+                            }
+                        } else {
+                            // Split open thread at seam `0..=seam` vs `(seam+1)..k` and keep longer segment
+                            let left_len = seam + 1;
+                            let right_len = k - left_len;
+                            if left_len >= right_len {
+                                def.rels.truncate(left_len);
+                                def.phases.truncate(left_len + 1);
+                            } else {
+                                for _ in 0..left_len {
+                                    def.rels.pop_front();
+                                    def.phases.pop_front();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            pn.defs.retain(|d| !d.is_empty());
+            pn.defs.is_empty()
+        };
+        if changed {
+            self.thalamus.sync_interneuron_indexes(parent, &old_refs);
+            if became_empty {
+                self.last_stats.retired += 1;
+                self.queue_decommission(parent);
+            }
         }
-        let until = self.frame_no + self.max_reach_t.max(self.span_s) as i64 + 1;
-        self.retired_funcs.insert(f.id, (f, until));
     }
 
-    /// A function as expansion reads it: the dictionary's, or the copy kept while what it fired is open (R38).
-    pub(crate) fn find_function(&self, id: FuncId) -> Option<&Func> {
-        self.thalamus.dict.get(id).or_else(|| self.retired_funcs.get(&id).map(|x| &x.0))
+    /// **R54 — Symmetric `D13` Inline-Merge**:
+    /// Collapses redundant open-thread child `child` into its sole top-level parent `parent` when:
+    /// 1. `child` has 1 open-thread `FuncDef` (`!is_cycle`) and `>= 1` call in `H`,
+    /// 2. 100% of `child`'s `H` calls have `covered_by == Some(parent)` (`0` standalone calls),
+    /// 3. `parent` is `child`'s ONLY top-level parent (`depth == 0`) in `child.used_by`,
+    /// 4. `parent` has 1 `FuncDef`, references `child` as a single bead, and only touches `child`'s open ends
+    ///    (`child.phases.front()` or `child.phases.back()`), preserving the unbranched thread invariant!
+    fn try_inline_merge_child(&mut self, child: NeuronId) {
+        if !self.thalamus.registry.is_alive(child) {
+            return;
+        }
+        let (child_def, parent_id) = {
+            let Some(cn) = self.thalamus.neuron(child) else {
+                return;
+            };
+            if cn.defs.len() != 1 || cn.defs[0].is_cycle || cn.defs[0].is_empty() || cn.history.is_empty() {
+                return;
+            }
+            let Some(first_parent) = cn.history.front().and_then(|r| r.covered_by) else {
+                return;
+            };
+            if !cn.history.iter().all(|r| r.covered_by == Some(first_parent)) {
+                return;
+            }
+            // Sole top-level (`depth == 0`) parent check
+            let top_parents: Vec<NeuronId> = cn
+                .used_by
+                .iter()
+                .filter(|&&(_, depth)| depth == 0)
+                .map(|&(p, _)| p)
+                .collect();
+            if top_parents.len() != 1 || top_parents[0] != first_parent {
+                return;
+            }
+            (cn.defs[0].clone(), first_parent)
+        };
+        if !self.thalamus.registry.is_alive(parent_id) {
+            return;
+        }
+        let parent_def = {
+            let Some(pn) = self.thalamus.neuron(parent_id) else {
+                return;
+            };
+            if pn.defs.len() != 1 || pn.defs[0].is_empty() {
+                return;
+            }
+            pn.defs[0].clone()
+        };
+
+        // Locate the single bead in `parent_def` whose top neuron is `child`
+        let child_beads: Vec<usize> = (0..parent_def.bead_count())
+            .filter(|&i| parent_def.bead_neuron(i) == child)
+            .collect();
+        if child_beads.len() != 1 {
+            return;
+        }
+        let bead_idx = child_beads[0];
+        let parent_child_phase = parent_def.phases[bead_idx];
+
+        let c_front_p = *child_def.phases.front().unwrap();
+        let c_back_p = *child_def.phases.back().unwrap();
+
+        // Check incoming relation (entering `bead_idx`) and outgoing relation (leaving `bead_idx`) in `parent_def`
+        let pk = parent_def.rels.len();
+        let in_rel_idx = if bead_idx > 0 {
+            Some(bead_idx - 1)
+        } else if parent_def.is_cycle {
+            Some(pk - 1)
+        } else {
+            None
+        };
+        let out_rel_idx = if bead_idx < pk { Some(bead_idx) } else { None };
+
+        let in_touch = in_rel_idx.map(|i| parent_def.rels[i].top_b().phase_id);
+        let out_touch = out_rel_idx.map(|i| parent_def.rels[i].top_a().phase_id);
+
+        // Must touch ONLY `child`'s open ends (`c_front_p` or `c_back_p`) and not enter+exit the same end if both present
+        for t in [in_touch, out_touch].into_iter().flatten() {
+            if t != c_front_p && t != c_back_p {
+                return;
+            }
+        }
+        // Determine whether `child.rels` splices forward (`front -> back`) or reversed (`back -> front`)
+        let reverse_child = match (in_touch, out_touch) {
+            (Some(it), Some(ot)) => {
+                if it == c_front_p && ot == c_back_p {
+                    false
+                } else if it == c_back_p && ot == c_front_p {
+                    true
+                } else {
+                    return; // enters and exits same end -> would create a branch/hairpin
+                }
+            }
+            (Some(it), None) => it == c_back_p,
+            (None, Some(ot)) => ot == c_front_p,
+            (None, None) => return,
+        };
+
+        // Build oriented spliced relations and phases of `child`
+        let (spliced_rels_orig, spliced_phases_orig): (Vec<FuncRelation>, Vec<PhaseId>) = if !reverse_child {
+            (child_def.rels.iter().cloned().collect(), child_def.phases.iter().copied().collect())
+        } else {
+            (
+                child_def.rels.iter().rev().map(FuncRelation::reversed).collect(),
+                child_def.phases.iter().rev().copied().collect(),
+            )
+        };
+
+        // Allocate fresh monotonic PhaseIds & RelIds on `parent` for `child`'s beads & relations
+        let old_parent_refs: Vec<NeuronId> = parent_def.referenced_neurons().into_iter().map(|(id, _)| id).collect();
+        let mut child_to_parent_phase: FxHashMap<PhaseId, PhaseId> = FxHashMap::default();
+        let mut child_to_parent_rel: FxHashMap<RelId, RelId> = FxHashMap::default();
+        let mut new_spliced_phases = Vec::with_capacity(spliced_phases_orig.len());
+        let mut new_spliced_rels = Vec::with_capacity(spliced_rels_orig.len());
+        {
+            let pn = self.thalamus.neuron_mut(parent_id).unwrap();
+            for old_p in &spliced_phases_orig {
+                let np = pn.alloc_phase_id();
+                child_to_parent_phase.insert(*old_p, np);
+                new_spliced_phases.push(np);
+            }
+            for r in &spliced_rels_orig {
+                let nr_id = pn.alloc_rel_id();
+                child_to_parent_rel.insert(r.rel_id, nr_id);
+                let mut nr = r.clone();
+                nr.rel_id = nr_id;
+                new_spliced_rels.push(nr);
+            }
+        }
+
+        // Splice into `parent_def`: strip `child` off the top of `in_rel.end_b` and `out_rel.end_a`!
+        let mut next_rels: Vec<FuncRelation> = parent_def.rels.iter().cloned().collect();
+        if let Some(ii) = in_rel_idx {
+            if next_rels[ii].end_b.len() < 2 {
+                return;
+            }
+            next_rels[ii].end_b.pop(); // strips `child` off top -> exposes child's entry bead!
+        }
+        if let Some(oi) = out_rel_idx {
+            if next_rels[oi].end_a.len() < 2 {
+                return;
+            }
+            next_rels[oi].end_a.pop(); // strips `child` off top -> exposes child's exit bead!
+        }
+
+        // Insert `new_spliced_rels` at `bead_idx` (between `in_rel` and `out_rel`) and replace `phases[bead_idx]`
+        let mut final_rels = VecDeque::with_capacity(next_rels.len() + new_spliced_rels.len());
+        for (i, r) in next_rels.into_iter().enumerate() {
+            if i == bead_idx {
+                final_rels.extend(new_spliced_rels.iter().cloned());
+            }
+            final_rels.push_back(r);
+        }
+        if bead_idx == pk {
+            final_rels.extend(new_spliced_rels.iter().cloned());
+        }
+
+        let mut final_phases = VecDeque::with_capacity(parent_def.phases.len() + new_spliced_phases.len() - 1);
+        for (i, p) in parent_def.phases.iter().copied().enumerate() {
+            if i == bead_idx {
+                final_phases.extend(new_spliced_phases.iter().copied());
+            } else {
+                final_phases.push_back(p);
+            }
+        }
+
+        // Carry over `child`'s real `inner` records onto `parent`'s matching recent calls (1-to-1)
+        let child_inners: Vec<Vec<(RelId, f32)>> = self
+            .thalamus
+            .neuron(child)
+            .unwrap()
+            .history
+            .iter()
+            .map(|r| {
+                r.inner
+                    .iter()
+                    .filter_map(|&(rid, s)| child_to_parent_rel.get(&rid).map(|&nr| (nr, s)))
+                    .collect()
+            })
+            .collect();
+        {
+            let pn = self.thalamus.neuron_mut(parent_id).unwrap();
+            pn.defs[0] = FuncDef { rels: final_rels, phases: final_phases, is_cycle: parent_def.is_cycle };
+            let p_len = pn.history.len();
+            let c_len = child_inners.len();
+            let take = p_len.min(c_len);
+            for k in 0..take {
+                let p_row = &mut pn.history[p_len - 1 - k];
+                let c_inner = &child_inners[c_len - 1 - k];
+                p_row.inner.extend(c_inner.iter().copied());
+            }
+            pn.rebuild_indexes();
+        }
+
+        // Rewrite higher `used_by` defs & all `H` history rows: `[..., child@p_i, parent@p_child, ...] -> [..., parent@mapped_p_i, ...]`
+        let higher_parents: Vec<NeuronId> = self
+            .thalamus
+            .neuron(parent_id)
+            .map(|n| n.used_by.iter().map(|&(p, _)| p).collect())
+            .unwrap_or_default();
+        self.thalamus.dispatch_living(|n| {
+            n.rewrite_inline_merge(child, parent_id, parent_child_phase, &child_to_parent_phase);
+        });
+        for hp in higher_parents {
+            let hp_old_refs: Vec<NeuronId> = self
+                .thalamus
+                .neuron(hp)
+                .map(|n| {
+                    n.defs
+                        .iter()
+                        .flat_map(|d| d.referenced_neurons().into_iter().map(|(id, _)| id))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut hp_changed = false;
+            if let Some(hpn) = self.thalamus.neuron_mut(hp) {
+                for d in &mut hpn.defs {
+                    for r in &mut d.rels {
+                        hp_changed |= rewrite_rel_stack_inline(
+                            &mut r.end_a,
+                            child,
+                            parent_id,
+                            parent_child_phase,
+                            &child_to_parent_phase,
+                        );
+                        hp_changed |= rewrite_rel_stack_inline(
+                            &mut r.end_b,
+                            child,
+                            parent_id,
+                            parent_child_phase,
+                            &child_to_parent_phase,
+                        );
+                    }
+                }
+            }
+            if hp_changed {
+                self.thalamus.sync_interneuron_indexes(hp, &hp_old_refs);
+            }
+        }
+
+        // Sync `parent`'s indexes and decommission `child`
+        self.thalamus.sync_interneuron_indexes(parent_id, &old_parent_refs);
+        let child_old_refs: Vec<NeuronId> = child_def.referenced_neurons().into_iter().map(|(id, _)| id).collect();
+        if let Some(cn) = self.thalamus.neuron_mut(child) {
+            cn.defs.clear();
+        }
+        self.thalamus.sync_interneuron_indexes(child, &child_old_refs);
+        self.last_stats.retired += 1;
+        self.queue_decommission(child);
+    }
+
+    /// **R50 — Thread `Join`** on open threads of Pass 1's activated interneuron `inter`.
+    /// - Inspects `C.edges` touching `phases.front()` or `phases.back()` (Self-Stripping `C`) AND
+    ///   `C.absorbed` connecting `phases.back() <-> phases.front()` passing BOTH Pass-2 Cycle-Closing Guards
+    ///   (`offset != 0` AND `K >= 3`).
+    /// - No retroactive `cover_by_join`!
+    fn try_join_interneuron(&mut self, inter: NeuronId) {
+        if !self.thalamus.registry.is_alive(inter) {
+            return;
+        }
+        let def_count = self.thalamus.defs_of(inter).len();
+        for def_idx in 0..def_count {
+            let def = {
+                let Some(n) = self.thalamus.neuron(inter) else {
+                    return;
+                };
+                let Some(d) = n.defs.get(def_idx) else {
+                    continue;
+                };
+                if d.is_cycle || d.is_empty() || n.history.is_empty() {
+                    continue;
+                }
+                d.clone()
+            };
+
+            let p_front = *def.phases.front().unwrap();
+            let p_back = *def.phases.back().unwrap();
+            let front_neuron = def.bead_neuron(0);
+            let back_neuron = def.bead_neuron(def.bead_count() - 1);
+            let front_top_frame = def.rels.front().unwrap().top_a();
+            let back_top_frame = def.rels.back().unwrap().top_b();
+            let thread_offset_sum: Offset = def
+                .rels
+                .iter()
+                .fold(Pos::zero(), |acc, r| acc.plus(&r.offset));
+
+            #[derive(Clone)]
+            struct JoinCand {
+                rel: FuncRelation, // oriented ALONG thread: back->new (or back->front), or new->front
+                at_back: bool,
+                closes_cycle: bool,
+                is_absorbed: bool,
+            }
+
+            // Collect unique structural candidates from `inter.history`
+            let mut raw_cands: Vec<JoinCand> = Vec::new();
+            let mut push_unique = |cand: JoinCand| {
+                if raw_cands.iter().any(|c| {
+                    c.at_back == cand.at_back
+                        && c.closes_cycle == cand.closes_cycle
+                        && c.rel.structural_eq(&cand.rel)
+                }) {
+                    return;
+                }
+                raw_cands.push(cand);
+            };
+
+            let history_clone: Vec<HistoryRow> = self
+                .thalamus
+                .neuron(inter)
+                .map(|n| n.history.iter().cloned().collect())
+                .unwrap_or_default();
+
+            for row in &history_clone {
+                // Only uncovered Calls (standing on the apex, `D24`/`R50`) may propose Join candidates;
+                // a Call covered by a parent had its edges claimed by that parent!
+                if row.covered_by.is_some() {
+                    continue;
+                }
+                // 1. Outside edges touching `p_back` or `p_front` (Self-Stripping `inter` off `end_a`,
+                //    and off `end_b` as well when an adjacent Call of `inter` stands at the opposite end!)
+                for snap in &row.edges {
+                    let Some(ta) = snap.end_a.last() else {
+                        continue;
+                    };
+                    if ta.neuron != inter || snap.end_a.len() < 2 {
+                        continue;
+                    }
+                    let Some(tb) = snap.end_b.last() else {
+                        continue;
+                    };
+                    let stripped_a: Vec<RelStackFrame> =
+                        snap.end_a[..snap.end_a.len() - 1].iter().map(SnapFrame::to_rel_frame).collect();
+
+                    // Case 1a: Adjacent Call of the SAME interneuron (`C1@p_back — C2@p_front`):
+                    // Self-Strip `inter` off BOTH ends to propose closing an advancing cycle!
+                    if tb.neuron == inter {
+                        if snap.offset.is_zero()
+                            || snap.end_b.len() < 2
+                            || snap.end_b[..snap.end_b.len() - 1].iter().any(|f| f.neuron == inter)
+                        {
+                            continue;
+                        }
+                        let stripped_b: Vec<RelStackFrame> =
+                            snap.end_b[..snap.end_b.len() - 1].iter().map(SnapFrame::to_rel_frame).collect();
+                        if ta.phase_id == p_back
+                            && tb.phase_id == p_front
+                            && stripped_a.last().unwrap().neuron == back_neuron
+                            && stripped_b.last().unwrap().neuron == front_neuron
+                            && !thread_offset_sum.plus(&snap.offset).is_zero()
+                        {
+                            let rel = FuncRelation {
+                                rel_id: 0,
+                                offset: snap.offset.clone(),
+                                end_a: stripped_a,
+                                end_b: stripped_b,
+                            };
+                            if !def.rels.iter().any(|r| r.matches_undirected_exact(&rel)) {
+                                push_unique(JoinCand { rel, at_back: true, closes_cycle: true, is_absorbed: false });
+                            }
+                        } else if ta.phase_id == p_front
+                            && tb.phase_id == p_back
+                            && stripped_a.last().unwrap().neuron == front_neuron
+                            && stripped_b.last().unwrap().neuron == back_neuron
+                            && !thread_offset_sum.plus(&snap.offset.negated()).is_zero()
+                        {
+                            let rel = FuncRelation {
+                                rel_id: 0,
+                                offset: snap.offset.negated(),
+                                end_a: stripped_b,
+                                end_b: stripped_a,
+                            };
+                            if !def.rels.iter().any(|r| r.matches_undirected_exact(&rel)) {
+                                push_unique(JoinCand { rel, at_back: false, closes_cycle: true, is_absorbed: false });
+                            }
+                        }
+                        continue;
+                    }
+
+                    // Never join an edge whose far end contains `inter` deeper or depends on `inter` (prevents cycles in defs)
+                    if snap.end_b.iter().any(|f| f.neuron == inter) {
+                        continue;
+                    }
+                    if self.reaches_down_def(tb.neuron, inter) {
+                        continue;
+                    }
+                    let end_b_frames: Vec<RelStackFrame> =
+                        snap.end_b.iter().map(SnapFrame::to_rel_frame).collect();
+
+                    if ta.phase_id == p_back && stripped_a.last().unwrap().neuron == back_neuron {
+                        let rel = FuncRelation {
+                            rel_id: 0,
+                            offset: snap.offset.clone(),
+                            end_a: stripped_a.clone(),
+                            end_b: end_b_frames.clone(),
+                        };
+                        // An outside edge can only close a genuine advancing cycle:
+                        // both ends must match the exact `(neuron, phase_id, lap)` touch points AND
+                        // the loop's net displacement `thread_offset_sum + rel.offset` must be nonzero
+                        // (closed shapes with net displacement 0 close strictly via `row.absorbed`!).
+                        let closes = !rel.offset.is_zero()
+                            && *stripped_a.last().unwrap() == back_top_frame
+                            && *end_b_frames.last().unwrap() == front_top_frame
+                            && !thread_offset_sum.plus(&rel.offset).is_zero();
+                        // Never allow joining a relation already in `def.rels`
+                        if !def.rels.iter().any(|r| r.matches_undirected_exact(&rel)) {
+                            push_unique(JoinCand { rel, at_back: true, closes_cycle: closes, is_absorbed: false });
+                        }
+                    }
+                    if ta.phase_id == p_front && stripped_a.last().unwrap().neuron == front_neuron {
+                        // Oriented along thread: `new_node -> front`, so negate offset and swap ends!
+                        let rel = FuncRelation {
+                            rel_id: 0,
+                            offset: snap.offset.negated(),
+                            end_a: end_b_frames,
+                            end_b: stripped_a,
+                        };
+                        let closes = !rel.offset.is_zero()
+                            && *rel.end_b.last().unwrap() == front_top_frame
+                            && *rel.end_a.last().unwrap() == back_top_frame
+                            && !thread_offset_sum.plus(&rel.offset).is_zero();
+                        if !def.rels.iter().any(|r| r.matches_undirected_exact(&rel)) {
+                            push_unique(JoinCand { rel, at_back: false, closes_cycle: closes, is_absorbed: false });
+                        }
+                    }
+                }
+
+                // 2. Absorbed internal edges connecting `p_back` <-> `p_front` (BOTH Pass-2 Cycle-Closing Guards!)
+                // Guard 2: `bead_count >= 3` (`p_back` and `p_front` not already joined by a relation in `def`)
+                if def.bead_count() >= 3 {
+                    for snap in &row.absorbed {
+                        // Guard 1: `offset != 0` (associations can never close a cycle!)
+                        if snap.offset.is_zero() {
+                            continue;
+                        }
+                        let (Some(ta), Some(tb)) = (snap.end_a.last(), snap.end_b.last()) else {
+                            continue;
+                        };
+                        if ta.neuron != inter || tb.neuron != inter || snap.end_a.len() < 2 || snap.end_b.len() < 2 {
+                            continue;
+                        }
+                        let sa: Vec<RelStackFrame> =
+                            snap.end_a[..snap.end_a.len() - 1].iter().map(SnapFrame::to_rel_frame).collect();
+                        let sb: Vec<RelStackFrame> =
+                            snap.end_b[..snap.end_b.len() - 1].iter().map(SnapFrame::to_rel_frame).collect();
+
+                        let rel_opt = if ta.phase_id == p_back && tb.phase_id == p_front {
+                            Some(FuncRelation { rel_id: 0, offset: snap.offset.clone(), end_a: sa, end_b: sb })
+                        } else if tb.phase_id == p_back && ta.phase_id == p_front {
+                            Some(FuncRelation { rel_id: 0, offset: snap.offset.negated(), end_a: sb, end_b: sa })
+                        } else {
+                            None
+                        };
+                        if let Some(rel) = rel_opt {
+                            if !def.rels.iter().any(|r| r.matches_undirected_exact(&rel)) {
+                                push_unique(JoinCand { rel, at_back: true, closes_cycle: true, is_absorbed: true });
+                            }
+                        }
+                    }
+                }
+            }
+
+            if raw_cands.is_empty() {
+                continue;
+            }
+
+            // Score each candidate over eligible calls in `inter.history`: `gain = with - without - 1.0 > 0`
+            let front_rid = def.rels.front().unwrap().rel_id;
+            let back_rid = def.rels.back().unwrap().rel_id;
+            let mut best: Option<(JoinCand, f32)> = None;
+            for cand in raw_cands {
+                // Skip if another existing function already holds this exact relation (no stealing!)
+                if self.any_listener_holds_exact(&cand.rel) {
+                    continue;
+                }
+                let mut with = 0.0f32;
+                let mut without = 0.0f32;
+                let mut seen_eids: FxHashSet<EdgeId> = FxHashSet::default();
+                let req_rid = if cand.at_back { back_rid } else { front_rid };
+                for row in &history_clone {
+                    // Only score calls where the attachment end actually existed in `def` (exact Join/Leave duality!)
+                    if cand.is_absorbed {
+                        if !row.inner.iter().any(|&(rid, _)| rid == front_rid)
+                            || !row.inner.iter().any(|&(rid, _)| rid == back_rid)
+                        {
+                            continue;
+                        }
+                    } else if !row.inner.iter().any(|&(rid, _)| rid == req_rid) {
+                        continue;
+                    }
+                    // A Call already covered by a parent cannot credit a Join candidate (its outside edges
+                    // belong to the parent, not to `inter`!).
+                    if row.covered_by.is_some() {
+                        without += 1.0;
+                        continue;
+                    }
+                    let mut best_hit: Option<(f32, EdgeId)> = None;
+                    if cand.is_absorbed {
+                        for snap in &row.absorbed {
+                            if seen_eids.contains(&snap.edge_id) {
+                                continue;
+                            }
+                            let (Some(ta), Some(tb)) = (snap.end_a.last(), snap.end_b.last()) else {
+                                continue;
+                            };
+                            if ta.neuron != inter || tb.neuron != inter || snap.end_a.len() < 2 || snap.end_b.len() < 2 {
+                                continue;
+                            }
+                            let sa = &snap.end_a[..snap.end_a.len() - 1];
+                            let sb = &snap.end_b[..snap.end_b.len() - 1];
+                            let err_opt = if ta.phase_id == p_back && tb.phase_id == p_front {
+                                match_oriented(&cand.rel, sa, sb, &snap.offset)
+                            } else if tb.phase_id == p_back && ta.phase_id == p_front {
+                                match_oriented(&cand.rel, sb, sa, &snap.offset.negated())
+                            } else {
+                                None
+                            };
+                            if let Some(err) = err_opt {
+                                let g = 1.0 - err;
+                                if best_hit.map_or(true, |(bg, _)| g > bg) {
+                                    best_hit = Some((g, snap.edge_id));
+                                }
+                            }
+                        }
+                    } else {
+                        let (attach_p, other_p) = if cand.at_back { (p_back, p_front) } else { (p_front, p_back) };
+                        for snap in &row.edges {
+                            if seen_eids.contains(&snap.edge_id) {
+                                continue;
+                            }
+                            let Some(ta) = snap.end_a.last() else {
+                                continue;
+                            };
+                            if ta.neuron != inter || ta.phase_id != attach_p || snap.end_a.len() < 2 {
+                                continue;
+                            }
+                            let sa = &snap.end_a[..snap.end_a.len() - 1];
+                            let tb = snap.end_b.last();
+                            let b_is_self = tb.map_or(false, |f| f.neuron == inter && snap.end_b.len() >= 2);
+                            if b_is_self && (!cand.closes_cycle || tb.unwrap().phase_id != other_p) {
+                                continue;
+                            }
+                            let sb = if b_is_self {
+                                &snap.end_b[..snap.end_b.len() - 1]
+                            } else {
+                                &snap.end_b[..]
+                            };
+                            let err_opt = if cand.at_back {
+                                match_oriented(&cand.rel, sa, sb, &snap.offset)
+                            } else {
+                                match_oriented(&cand.rel, sb, sa, &snap.offset.negated())
+                            };
+                            if let Some(err) = err_opt {
+                                let g = 1.0 - err;
+                                if best_hit.map_or(true, |(bg, _)| g > bg) {
+                                    best_hit = Some((g, snap.edge_id));
+                                }
+                            }
+                        }
+                    }
+                    if let Some((g, eid)) = best_hit {
+                        seen_eids.insert(eid);
+                        with += g;
+                    } else {
+                        without += 1.0;
+                    }
+                }
+                let gain = with - without - 1.0;
+                if gain <= 1e-6 {
+                    continue;
+                }
+                let better = match &best {
+                    None => true,
+                    Some((bc, bg)) => {
+                        gain > *bg + 1e-6
+                            || ((gain - *bg).abs() <= 1e-6 && cand.closes_cycle && !bc.closes_cycle)
+                    }
+                };
+                if better {
+                    best = Some((cand, gain));
+                }
+            }
+
+            if let Some((winner, _)) = best {
+                let old_refs: Vec<NeuronId> = def.referenced_neurons().into_iter().map(|(id, _)| id).collect();
+                {
+                    let n = self.thalamus.neuron_mut(inter).unwrap();
+                    let new_rid = n.alloc_rel_id();
+                    let mut rel = winner.rel;
+                    rel.rel_id = new_rid;
+                    if winner.closes_cycle {
+                        // Orient closing edge `back -> front`
+                        if !winner.at_back {
+                            // `winner.rel` was `back_top_frame -> front` already!
+                            n.defs[def_idx].rels.push_back(rel);
+                        } else {
+                            n.defs[def_idx].rels.push_back(rel);
+                        }
+                        n.defs[def_idx].is_cycle = true;
+                    } else if winner.at_back {
+                        let new_p = n.alloc_phase_id();
+                        n.defs[def_idx].rels.push_back(rel);
+                        n.defs[def_idx].phases.push_back(new_p);
+                    } else {
+                        let new_p = n.alloc_phase_id();
+                        n.defs[def_idx].rels.push_front(rel);
+                        n.defs[def_idx].phases.push_front(new_p);
+                    }
+                }
+                self.thalamus.sync_interneuron_indexes(inter, &old_refs);
+            }
+        }
+    }
+
+    /// D36 uniqueness check using `listeners` (zero `exact_rels` map!).
+    pub(crate) fn any_listener_holds_exact(&self, cand: &FuncRelation) -> bool {
+        let a = cand.top_a().neuron;
+        let b = cand.top_b().neuron;
+        let mut inters = Vec::new();
+        if let Some(na) = self.thalamus.neuron(a) {
+            if let Some(list) = na.listeners.get(&(b, cand.offset.clone())) {
+                inters.extend(list.iter().copied());
+            }
+        }
+        if let Some(nb) = self.thalamus.neuron(b) {
+            if let Some(list) = nb.listeners.get(&(a, cand.offset.negated())) {
+                inters.extend(list.iter().copied());
+            }
+        }
+        inters.sort_unstable();
+        inters.dedup();
+        inters.into_iter().any(|id| {
+            self.thalamus.registry.is_alive(id)
+                && self.thalamus.neuron(id).map_or(false, |n| n.holds_matching_rel(cand))
+        })
+    }
+
+    // ────────────────────────── Pass 2 Step 2b: Create Waves ─────────────────
+
+    /// Create new interneurons ONE AT A TIME and immediately Fit & Elect each one,
+    /// activating each wave's newly created Calls together in batch, and repeating only for
+    /// new higher functions whose standing edges now reach strength `>= 3`.
+    fn create_pass_2b(&mut self, pending: &mut FxHashMap<ActId, PendingCallData>) -> usize {
+        let fno = self.frame_no;
+        let mut waves_run = 0usize;
+
+        for _wave in 0..MAX_WAVES {
+            let mut created_in_wave = false;
+            loop {
+                if self.alive >= self.max_neurons {
+                    break;
+                }
+                // Group standing active edges between already-activated uncovered nodes by exact structural relation
+                struct Group {
+                    rel: FuncRelation,
+                    standing_count: usize,
+                    oldest_eid: EdgeId,
+                    same_channel: bool,
+                }
+                let mut groups: FxHashMap<(Offset, Vec<RelStackFrame>, Vec<RelStackFrame>), Group> =
+                    FxHashMap::default();
+
+                for edge in self.thalamus.board.edges.values() {
+                    let ta = edge.top_a();
+                    let tb = edge.top_b();
+                    let (Some(act_a), Some(act_b)) =
+                        (self.thalamus.board.act(ta.act), self.thalamus.board.act(tb.act))
+                    else {
+                        continue;
+                    };
+                    if !act_a.activated || !act_b.activated {
+                        continue;
+                    }
+                    if act_a.covered_by.is_some() || act_b.covered_by.is_some() {
+                        continue;
+                    }
+                    let snap = edge.snapshot();
+                    let rel = FuncRelation::from_snap(0, &snap);
+                    // Skip if any existing listener already holds this exact relation (D36)
+                    if self.any_listener_holds_exact(&rel) {
+                        continue;
+                    }
+                    let key = (rel.offset.clone(), rel.end_a.clone(), rel.end_b.clone());
+                    let same_ch = match (
+                        self.thalamus.registry.get(ta.neuron).and_then(|f| f.channel),
+                        self.thalamus.registry.get(tb.neuron).and_then(|f| f.channel),
+                    ) {
+                        (Some(ca), Some(cb)) => ca == cb,
+                        _ => false,
+                    };
+                    groups
+                        .entry(key)
+                        .and_modify(|g| {
+                            g.standing_count += 1;
+                            if edge.id < g.oldest_eid {
+                                g.oldest_eid = edge.id;
+                            }
+                        })
+                        .or_insert(Group {
+                            rel,
+                            standing_count: 1,
+                            oldest_eid: edge.id,
+                            same_channel: same_ch,
+                        });
+                }
+
+                // Pick single best candidate with raw uncovered strength >= 3
+                let mut best: Option<(FuncRelation, usize, f32, bool, EdgeId)> = None;
+                for g in groups.into_values() {
+                    let raw_str = self.relation_raw_strength(&g.rel, None);
+                    if raw_str < 3.0 - 1e-6 {
+                        continue;
+                    }
+                    let pick = match &best {
+                        None => true,
+                        Some((_, bc, bs, bsc, bo)) => {
+                            if g.standing_count != *bc {
+                                g.standing_count > *bc
+                            } else if self.same_channel_tiebreak && g.same_channel != *bsc {
+                                g.same_channel
+                            } else if (raw_str - *bs).abs() > 1e-6 {
+                                raw_str > *bs
+                            } else {
+                                g.oldest_eid < *bo
+                            }
+                        }
+                    };
+                    if pick {
+                        best = Some((g.rel, g.standing_count, raw_str, g.same_channel, g.oldest_eid));
+                    }
+                }
+
+                let Some((rel_template, _, _, _, _)) = best else {
+                    break;
+                };
+
+                // Allocate 1 new interneuron immediately (R16)
+                let mut axes = Axes::time();
+                for nid in [rel_template.top_a().neuron, rel_template.top_b().neuron] {
+                    if let Some(f) = self.thalamus.registry.get(nid) {
+                        axes = axes.union(&f.axes);
+                    }
+                }
+                let new_inter = self.allocate_interneuron_slot(axes);
+                let is_self_cycle = rel_template.top_a().neuron == rel_template.top_b().neuron
+                    && !rel_template.offset.is_zero();
+                {
+                    let n = self.thalamus.neuron_mut(new_inter).unwrap();
+                    let rid = n.alloc_rel_id();
+                    let p0 = n.alloc_phase_id();
+                    let p1 = if is_self_cycle { None } else { Some(n.alloc_phase_id()) };
+                    let mut rel = rel_template;
+                    rel.rel_id = rid;
+                    n.defs.push(FuncDef::new_single(rel, p0, p1));
+                }
+                self.thalamus.register_interneuron_indexes(new_inter);
+
+                // Immediately Fit & Elect `new_inter` on the remaining active board!
+                let all_eids: Vec<EdgeId> = self.thalamus.board.edges.keys().copied().collect();
+                let fits = find_and_fit(&self.thalamus, &all_eids, Some(new_inter));
+                let elected = elect_fits(&mut self.thalamus, fits, fno, self.same_channel_tiebreak);
+                if elected.is_empty() {
+                    // Safety net: never leave an unused interneuron!
+                    let refs: Vec<NeuronId> = self
+                        .thalamus
+                        .neuron(new_inter)
+                        .map(|n| {
+                            n.defs
+                                .iter()
+                                .flat_map(|d| d.referenced_neurons().into_iter().map(|(id, _)| id))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    if let Some(n) = self.thalamus.neuron_mut(new_inter) {
+                        n.defs.clear();
+                    }
+                    self.thalamus.sync_interneuron_indexes(new_inter, &refs);
+                    self.queue_decommission(new_inter);
+                    break;
+                }
+                self.last_stats.added += 1;
+                created_in_wave = true;
+                self.apply_elected_calls(elected, pending);
+            }
+
+            if !created_in_wave || self.thalamus.board.unactivated.is_empty() {
+                break;
+            }
+            // Wave Activate: activate all newly created Calls of this wave together in batch
+            waves_run += 1;
+            self.activate_unactivated_batch(pending);
+        }
+
+        waves_run
+    }
+
+    /// Helper to allocate one interneuron slot in `Thalamus` and bump `self.alive`.
+    pub(crate) fn allocate_interneuron_slot(&mut self, axes: Axes) -> NeuronId {
+        let facts = NeuronFacts {
+            kind: Kind::Inter,
+            dim: None,
+            bucket: 0,
+            channel: None,
+            axes,
+            alive: true,
+        };
+        let id = self.thalamus.allot_neuron(facts, self.h);
+        self.alive += 1;
+        self.reach_of.insert(id, 1);
+        id
     }
 }

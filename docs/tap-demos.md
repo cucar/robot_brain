@@ -31,15 +31,15 @@ dictionary and every living neuron with its connections.
 **Expected output** (the end of the test table):
 ```
 right 37/37
-longest reach in time seen: 4 (silence 8)
+longest reach in time seen: 2 (silence 8)
 guessed activations that stood: []
-dictionary: 3 functions
+dictionary: 2 functions
 ```
 
 | | |
 |---|---|
 | right in the test | 37/37 |
-| functions at the end | 3 |
+| functions at the end | 2 |
 | run time | under 1 s |
 
 This is the `tap` benchmark; its full output is saved in [benchmarks/output/tap.out](benchmarks/output/tap.out)

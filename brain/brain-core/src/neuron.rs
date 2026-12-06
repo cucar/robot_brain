@@ -1,442 +1,788 @@
-/// One neuron (§4, §5): a history of its activations, a relation index over it, and its connections.
+/// Neuron: durable per-neuron state (D2, D18, D25, D47, D53, D56).
 ///
-/// It records, counts and returns; it decides nothing about what is covered.
-/// Every call reaches it through a batch its column runs: activate a level, take lifted relations, connect, infer,
-/// forget.
+/// Interneurons own their `FuncDef`s (`defs`) along with monotonic per-neuron `next_phase_id` and
+/// `next_rel_id` counters (so `phase_id` disambiguates even under `R43` reuse, with zero `FuncId`).
+/// Participating neurons hold outgoing `listeners` (single reverse index for Pass 1 Finding R53 and
+/// D36 uniqueness — no separate `exact_rels` map) and `used_by` back-references (for Pass 2 non-firing
+/// Leave/Cut-Split checks, Inline-Merge stack updates, and R38 scrubbing).
 
 use std::collections::VecDeque;
 use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use serde::{Deserialize, Serialize};
 
+use crate::dictionary::{match_oriented, match_snap_either, FuncDef, FuncRelation};
 use crate::types::*;
 
-pub use crate::board::ActRef;
-
-/// A relation as one neuron records it from its own activation (D47, D34): its own neuron, the neighbor's neuron,
-/// the offset, and its own phase in numbers less the neighbor's.
-pub type RelKey = (Sym, Sym, Offset, Offset);
-
-/// One neighbor of a row (D26): the activation that stands there, its pose, and its exact offset from the row's
-/// activation (D6).
-#[derive(Clone, Copy, Debug)]
-pub struct Nb {
-    pub act: ActRef,
-    pub sym: Sym,
-    pub off: Offset,
-    /// The neighbor's phase in numbers when the row took it (D53).
-    pub numbers: Pos,
+/// One row of a neuron's `H`-bounded history ring (D18): strictly 1 row per activation/Call.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HistoryRow {
+    pub seq: RowSeq,
+    pub act: ActId,
+    pub phase: PhaseId,
+    /// Parent interneuron that covered this activation (`None` if standalone).
+    pub covered_by: Option<NeuronId>,
+    /// Outside active edges touching this activation (oriented outward: `end_a.top.neuron == self.id`).
+    pub edges: Vec<EdgeSnapshot>,
+    /// Calls only: active edges whose both ends were covered by this Call (removed from board).
+    pub absorbed: Vec<EdgeSnapshot>,
+    /// Calls only: inside relations of this neuron keyed by permanent local `RelId` -> hit score (`1-err` / `0.0`).
+    /// Multi-lap Calls append additional hit entries for the same `RelId` as laps accumulate.
+    pub inner: Vec<(RelId, f32)>,
 }
 
-/// One row of the history (D18): an activation, its pose, and the neighborhood it observed, with what followed it
-/// as it comes.
-#[derive(Clone, Debug)]
-pub struct Row {
-    pub act: ActRef,
-    pub own: Sym,
-    /// Its activation's phase in numbers when it fired (D53).
-    pub numbers: Pos,
-    pub nbs: Vec<Nb>,
-}
-
-/// What the machine hands a neuron for one activation of the level (R20).
-#[derive(Clone, Debug)]
-pub struct RowInput {
-    pub act: ActRef,
-    pub own: Sym,
-    pub numbers: Pos,
-    pub nbs: Vec<Nb>,
-}
-
-/// What the call returns for one activation (R21): each neighbor, with the strength of its relation.
-#[derive(Clone, Debug)]
-pub struct ActReturn {
-    pub act: ActRef,
-    pub rels: Vec<(Nb, u32)>,
-}
-
-/// A call a row takes as a neighbor where a relation of its activation is lifted to it (D10, D55).
-///
-/// The machine resolves laps (D53), so it names every record that stands for the row and for the call.
-/// `row` is the activation whose row takes the call; `row_records` the records of the row's frame that a lap
-/// resolves to the same call as `row`.
-/// `call_records` the records that resolve to the same call as `call.act`.
-#[derive(Clone, Debug)]
-pub struct LiftTask {
-    pub row: ActRef,
-    pub row_records: Vec<ActRef>,
-    pub call_records: Vec<ActRef>,
-    pub call: Nb,
-    /// The call's interneuron, for the neuron to note (R38).
-    pub inter: NeuronId,
-}
-
-/// One activation's level task (R20): its rows, and the calls lifted to them before they were written (D10).
-///
-/// `named` lists the interneurons the rows' neighbors are calls of, for the neuron to note (R38).
-#[derive(Clone, Debug, Default)]
-pub struct ActivateTask {
-    pub rows: Vec<RowInput>,
-    pub lifts: Vec<LiftTask>,
-    pub named: Vec<NeuronId>,
-}
-
-/// One write into a neuron's connections (R31, R33, R37).
-///
-/// A write that counts an exposure adds one to the strength; any write adds its share to the earnings, a share
-/// for an earlier frame only where the connection exists.
-/// `walk` lists, per action dimension the target acted in, its base actions in declared order: where the estimate
-/// turns negative, the first one with no connection at that offset is wired (R37).
-#[derive(Clone, Debug)]
-pub struct ConnectionWrite {
-    pub own: Sym,
-    pub target: Sym,
-    pub off: Offset,
-    pub share: f64,
-    pub exposure: bool,
-    pub walk: Arc<Vec<Vec<NeuronId>>>,
-}
-
-/// A count grouping asks of one pose's rows (D47, R50). Every count reads only the rows of the pose `own`.
-///
-/// `Ends`: the rows that hold the relation, from the relation index, and of those the rows of the latest frame, for a
-/// relation to an earlier frame.
-/// `Holding`: the rows that have decided the relation and hold it.
-/// `Rows`: the rows of the pose.
-/// `Answer`: over the rows that decided the relation and every condition and hold every condition, those that hold
-/// the relation (`with`) and, where there is a condition, those that do not (`without`).
-/// `Alone`: the rows that decided every offset of `offs` and hold the relation.
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
-pub enum CountQuery {
-    Ends { own: Sym, far: Sym, off: Offset, diff: Offset },
-    Holding { own: Sym, far: Sym, off: Offset, diff: Offset },
-    Rows { own: Sym },
-    Answer { own: Sym, far: Sym, off: Offset, diff: Offset, cond: Vec<(Sym, Offset, Offset)> },
-    Alone { own: Sym, far: Sym, off: Offset, diff: Offset, offs: Vec<Offset> },
-}
-
-impl CountQuery {
-    /// The pose whose rows the count reads.
-    pub fn read_pose(&self) -> Sym {
-        match self {
-            CountQuery::Ends { own, .. } | CountQuery::Holding { own, .. } | CountQuery::Rows { own }
-            | CountQuery::Answer { own, .. } | CountQuery::Alone { own, .. } => *own,
-        }
-    }
-}
-
-/// Answer a count over a history and its relation index, at frame `frame`.
-///
-/// A row has decided an offset backward in time when it is written, one forward only once it has taken what followed,
-/// from the frame after the one the offset reaches (R50, D18).
-pub fn count_rows(history: &VecDeque<Row>, index: &FxHashMap<RelKey, u32>, now_frame: FrameNumber, now_index: &FxHashMap<RelKey, u32>, frame: FrameNumber, q: &CountQuery) -> (u32, u32) {
-    let decided = |row: &Row, off: &Offset| off[0] <= 0 || row.act.frame + (off[0] as i64) < frame;
-    // a row holds a relation where the neighbor stands at the offset and the two phases differ by the relation's numbers
-    let holds = |row: &Row, far: Sym, off: &Offset, diff: &Offset| row.nbs.iter().any(|nb| nb.sym == far && nb.off == *off && row.numbers.minus(&nb.numbers) == *diff);
-    let own = q.read_pose();
-    let rows = history.iter().filter(|r| r.own == own);
-    match q {
-        CountQuery::Ends { own, far, off, diff } => {
-            let k = (*own, *far, *off, *diff);
-            let now = if off[0] < 0 && now_frame == frame { now_index.get(&k).copied().unwrap_or(0) } else { 0 };
-            (index.get(&k).copied().unwrap_or(0), now)
-        }
-        CountQuery::Holding { far, off, diff, .. } => (rows.filter(|r| decided(r, off) && holds(r, *far, off, diff)).count() as u32, 0),
-        CountQuery::Rows { .. } => (rows.count() as u32, 0),
-        CountQuery::Answer { far, off, diff, cond, .. } => {
-            let (mut with, mut without) = (0, 0);
-            for row in rows {
-                if !decided(row, off) || !cond.iter().all(|(_, o2, _)| decided(row, o2)) { continue; }
-                if !cond.iter().all(|(f2, o2, d2)| holds(row, *f2, o2, d2)) { continue; }
-                if holds(row, *far, off, diff) { with += 1; } else if !cond.is_empty() { without += 1; }
-            }
-            (with, without)
-        }
-        CountQuery::Alone { far, off, diff, offs, .. } => (rows.filter(|r| offs.iter().all(|o| decided(r, o)) && holds(r, *far, off, diff)).count() as u32, 0),
-    }
-}
-
-/// A connection (D25): exposures and earnings.
-#[derive(Clone, Copy, Debug, Default)]
+/// One apex-to-apex connection (D25, R31): strength (exposures) and cumulative earnings.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct Conn {
     pub strength: f64,
     pub earnings: f64,
 }
 
 impl Conn {
-    pub fn estimate(&self) -> f64 { if self.strength > 0.0 { self.earnings / self.strength } else { 0.0 } }
+    #[inline]
+    pub fn estimate(&self) -> f64 {
+        if self.strength > 0.0 {
+            self.earnings / self.strength
+        } else {
+            0.0
+        }
+    }
 }
 
+/// One connection update handed to a neuron during `connect` (§7.1, R31, R33, R37).
+#[derive(Clone, Debug)]
+pub struct ConnectionWrite {
+    pub holder_phase: PhaseId,
+    pub target_neuron: NeuronId,
+    pub target_phase: PhaseId,
+    pub offset: Offset,
+    pub share: f64,
+    pub exposure: bool,
+    /// For R37 exploration walk when estimate turns negative: base actions per action dim in declared order.
+    pub walk: Arc<Vec<Vec<NeuronId>>>,
+}
+
+/// Payload for admitting one newly activated node into its neuron's history (R20).
+#[derive(Clone, Debug)]
+pub struct ActivateItem {
+    pub act: ActId,
+    pub phase: PhaseId,
+    pub edges: Vec<EdgeSnapshot>,
+    pub absorbed: Vec<EdgeSnapshot>,
+    pub inner: Vec<(RelId, f32)>,
+}
+
+/// Durable neuron state owned inside a `Column`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Neuron {
     pub id: NeuronId,
-    pub alive: bool,
-    pub history: VecDeque<Row>,
-    /// Where each activation's row is: its number counted from the first row the neuron ever wrote.
-    row_of: FxHashMap<ActRef, u64>,
-    /// The number of the oldest row still in the history.
-    first_row: u64,
     pub h: usize,
-    /// The relation index (D47): every relation its rows hold, with its strength.
-    pub index: FxHashMap<RelKey, u32>,
-    /// The same index over the rows of the latest frame a row was written for (a speed-up only).
-    pub now_frame: FrameNumber,
-    pub now_index: FxHashMap<RelKey, u32>,
-    /// Per phase of its own less its laps, per pose and offset, one connection (D25).
-    pub connections: FxHashMap<(Sym, Sym, Offset), Conn>,
-    /// Every interneuron its rows and its connections have named a pose of: one not among them is nowhere in the neuron.
-    named: FxHashSet<NeuronId>,
-}
-
-/// The relations a row holds, each once.
-fn read_keys(row: &Row) -> Vec<RelKey> {
-    let mut k: Vec<RelKey> = row.nbs.iter().map(|nb| (row.own, nb.sym, nb.off, row.numbers.minus(&nb.numbers))).collect();
-    k.sort_unstable();
-    k.dedup();
-    k
+    pub alive: bool,
+    /// Interneurons only: owned function definitions (1 normally; >1 under R43 reuse).
+    pub defs: Vec<FuncDef>,
+    /// Monotonic per-neuron `PhaseId` allocator (disambiguates across all `defs`).
+    pub next_phase_id: PhaseId,
+    /// Monotonic per-neuron `RelId` allocator (unique across all `defs` in `inner_index`).
+    pub next_rel_id: RelId,
+    /// Outgoing axons `(neighbor_top_neuron, offset) -> Vec<interneuron_id>` (Finding R53 & D36 uniqueness).
+    pub listeners: FxHashMap<(NeuronId, Offset), Vec<NeuronId>>,
+    /// Back-references `(parent_interneuron, min_stack_depth)` where `0` = top level, `> 0` = deeper in stack.
+    pub used_by: Vec<(NeuronId, u32)>,
+    /// Bounded ring buffer of the last `H` activations (oldest first, D18).
+    pub history: VecDeque<HistoryRow>,
+    pub next_row_seq: RowSeq,
+    /// Outside edge index `(neighbor_top_neuron, offset) -> Vec<RowSeq>` (D47).
+    pub hist_index: FxHashMap<(NeuronId, Offset), Vec<RowSeq>>,
+    /// Calls only: inside relation hit/miss index `RelId -> Vec<(RowSeq, f32)>` (D47).
+    pub inner_index: FxHashMap<RelId, Vec<(RowSeq, f32)>>,
+    /// Future connections `(holder_phase, target_neuron, target_phase, offset) -> Conn` (D25).
+    pub connections: FxHashMap<(PhaseId, NeuronId, PhaseId, Offset), Conn>,
 }
 
 impl Neuron {
     pub fn new(id: NeuronId, h: usize) -> Self {
         Neuron {
             id,
+            h: h.max(1),
             alive: true,
-            history: VecDeque::new(),
-            row_of: FxHashMap::default(),
-            first_row: 0,
-            h,
-            index: FxHashMap::default(),
-            now_frame: FrameNumber::MIN,
-            now_index: FxHashMap::default(),
+            defs: Vec::new(),
+            next_phase_id: 0,
+            next_rel_id: 0,
+            listeners: FxHashMap::default(),
+            used_by: Vec::new(),
+            history: VecDeque::with_capacity(h.min(256)),
+            next_row_seq: 1,
+            hist_index: FxHashMap::default(),
+            inner_index: FxHashMap::default(),
             connections: FxHashMap::default(),
-            named: FxHashSet::default(),
         }
     }
 
-    pub fn strength(&self, k: &RelKey) -> u32 { self.index.get(k).copied().unwrap_or(0) }
-
-    /// Where an activation's row is in the history, if it is still there.
-    fn find_row(&self, act: &ActRef) -> Option<usize> { self.row_of.get(act).map(|n| (n - self.first_row) as usize) }
-
-    /// Write a row at the end of the history.
-    fn push_row(&mut self, row: Row) {
-        self.row_of.insert(row.act, self.first_row + self.history.len() as u64);
-        self.history.push_back(row);
+    pub fn alloc_phase_id(&mut self) -> PhaseId {
+        let p = self.next_phase_id;
+        self.next_phase_id += 1;
+        p
     }
 
-    /// Take the oldest row out of the history.
-    fn pop_row(&mut self) -> Row {
-        let old = self.history.pop_front().unwrap();
-        if self.row_of.get(&old.act) == Some(&self.first_row) { self.row_of.remove(&old.act); }
-        self.first_row += 1;
-        old
+    pub fn alloc_rel_id(&mut self) -> RelId {
+        let r = self.next_rel_id;
+        self.next_rel_id += 1;
+        r
     }
 
-    /// Count keys a row of `frame` came to hold, in the index and in the frame's own index.
-    ///
-    /// A row of a later frame starts the frame's index afresh.
-    fn add_keys(&mut self, keys: &[RelKey], frame: FrameNumber) {
-        for k in keys { *self.index.entry(*k).or_insert(0) += 1; }
-        if frame > self.now_frame { self.now_frame = frame; self.now_index.clear(); }
-        if frame == self.now_frame { for k in keys { *self.now_index.entry(*k).or_insert(0) += 1; } }
+    /// Clear everything when decommissioned (R38).
+    pub fn clear(&mut self) {
+        self.alive = false;
+        self.defs.clear();
+        self.listeners.clear();
+        self.used_by.clear();
+        self.history.clear();
+        self.hist_index.clear();
+        self.inner_index.clear();
+        self.connections.clear();
     }
 
-    fn remove_keys(&mut self, keys: &[RelKey], frame: FrameNumber) {
-        for k in keys {
-            if let Some(v) = self.index.get_mut(k) {
-                *v -= 1;
-                if *v == 0 { self.index.remove(k); }
+    // ── Listener & used_by registration ─────────────────────────────────────
+
+    pub fn add_listener(&mut self, neighbor: NeuronId, offset: Offset, inter: NeuronId) {
+        let entry = self.listeners.entry((neighbor, offset)).or_default();
+        if !entry.contains(&inter) {
+            entry.push(inter);
+        }
+    }
+
+    pub fn remove_listener_inter(&mut self, inter: NeuronId) {
+        self.listeners.retain(|_, list| {
+            list.retain(|&id| id != inter);
+            !list.is_empty()
+        });
+    }
+
+    pub fn add_used_by(&mut self, parent: NeuronId, depth: u32) {
+        if let Some(existing) = self.used_by.iter_mut().find(|(p, _)| *p == parent) {
+            if depth < existing.1 {
+                existing.1 = depth;
+            }
+        } else {
+            self.used_by.push((parent, depth));
+        }
+    }
+
+    pub fn remove_used_by(&mut self, parent: NeuronId) {
+        self.used_by.retain(|(p, _)| *p != parent);
+    }
+
+    // ── History & index management (D18, D47, R20) ──────────────────────────
+
+    fn find_row_mut(&mut self, seq: RowSeq) -> Option<&mut HistoryRow> {
+        let first = self.history.front()?.seq;
+        if seq < first {
+            return None;
+        }
+        let idx = (seq - first) as usize;
+        self.history.get_mut(idx).filter(|r| r.seq == seq)
+    }
+
+    pub fn find_row(&self, seq: RowSeq) -> Option<&HistoryRow> {
+        let first = self.history.front()?.seq;
+        if seq < first {
+            return None;
+        }
+        let idx = (seq - first) as usize;
+        self.history.get(idx).filter(|r| r.seq == seq)
+    }
+
+    /// Admit a batch of newly activated items (evicting oldest rows if `len > H`),
+    /// returning each item's assigned `(ActId, RowSeq)`.
+    pub fn activate_batch(&mut self, items: Vec<ActivateItem>, learning: bool) -> Vec<(ActId, RowSeq)> {
+        let mut out = Vec::with_capacity(items.len());
+        if !learning {
+            return out;
+        }
+        for item in items {
+            if self.history.len() >= self.h {
+                if let Some(evicted) = self.history.pop_front() {
+                    self.unindex_row(&evicted);
+                }
+            }
+            let seq = self.next_row_seq;
+            self.next_row_seq += 1;
+            let row = HistoryRow {
+                seq,
+                act: item.act,
+                phase: item.phase,
+                covered_by: None,
+                edges: item.edges,
+                absorbed: item.absorbed,
+                inner: item.inner,
+            };
+            self.index_row(&row);
+            self.history.push_back(row);
+            out.push((item.act, seq));
+        }
+        out
+    }
+
+    fn index_row(&mut self, row: &HistoryRow) {
+        let mut seen_keys: FxHashSet<(NeuronId, Offset)> = FxHashSet::default();
+        for snap in &row.edges {
+            if let Some(tb) = snap.top_b() {
+                let key = (tb.neuron, snap.offset.clone());
+                if seen_keys.insert(key.clone()) {
+                    self.hist_index.entry(key).or_default().push(row.seq);
+                }
             }
         }
-        if frame != self.now_frame { return; }
-        for k in keys {
-            if let Some(v) = self.now_index.get_mut(k) {
-                *v -= 1;
-                if *v == 0 { self.now_index.remove(k); }
+        for &(rel_id, score) in &row.inner {
+            self.inner_index.entry(rel_id).or_default().push((row.seq, score));
+        }
+    }
+
+    fn unindex_row(&mut self, row: &HistoryRow) {
+        let mut seen_keys: FxHashSet<(NeuronId, Offset)> = FxHashSet::default();
+        for snap in &row.edges {
+            if let Some(tb) = snap.top_b() {
+                let key = (tb.neuron, snap.offset.clone());
+                if seen_keys.insert(key.clone()) {
+                    if let Some(list) = self.hist_index.get_mut(&key) {
+                        list.retain(|&s| s != row.seq);
+                        if list.is_empty() {
+                            self.hist_index.remove(&key);
+                        }
+                    }
+                }
+            }
+        }
+        let mut seen_rels: FxHashSet<RelId> = FxHashSet::default();
+        for &(rel_id, _) in &row.inner {
+            if seen_rels.insert(rel_id) {
+                if let Some(list) = self.inner_index.get_mut(&rel_id) {
+                    list.retain(|(s, _)| *s != row.seq);
+                    if list.is_empty() {
+                        self.inner_index.remove(&rel_id);
+                    }
+                }
             }
         }
     }
 
-    /// Activate (R20): evict the oldest rows as the frame needs, admit the frame's rows, and return each
-    /// activation's relations with their strengths.
-    ///
-    /// The calls lifted to these rows before they were written are taken after the strengths are read (D10).
-    pub fn activate(&mut self, task: ActivateTask) -> Vec<ActReturn> {
-        let incoming = task.rows.len().min(self.h);
-        self.note_interneurons(&task.named);
-        while self.history.len() + incoming > self.h {
-            let old = self.pop_row();
-            self.remove_keys(&read_keys(&old), old.act.frame);
+    /// Rebuild `hist_index` and `inner_index` cleanly from `self.history` (used after `R38` / stack rewrites / load).
+    pub fn rebuild_indexes(&mut self) {
+        self.hist_index.clear();
+        self.inner_index.clear();
+        let rows: Vec<HistoryRow> = self.history.iter().cloned().collect();
+        for row in &rows {
+            self.index_row(row);
         }
-        let mut admitted: Vec<(ActRef, Sym, Pos, Vec<Nb>)> = Vec::new();
-        for inp in task.rows.into_iter().take(incoming) {
-            let row = Row { act: inp.act, own: inp.own, numbers: inp.numbers, nbs: inp.nbs };
-            self.add_keys(&read_keys(&row), row.act.frame);
-            admitted.push((row.act, row.own, row.numbers, row.nbs.clone()));
-            self.push_row(row);
-        }
-        let returns = admitted.into_iter()
-            .map(|(act, own, numbers, nbs)| ActReturn { act, rels: nbs.iter().map(|nb| (*nb, self.strength(&(own, nb.sym, nb.off, numbers.minus(&nb.numbers))))).collect() })
-            .collect();
-        for lift in &task.lifts { self.take_lift(lift); }
-        returns
     }
 
-    /// What `activate` would return, admitting nothing: the call of a brain whose learning is off.
-    ///
-    /// The strengths are the ones `activate` returns: the rows it would evict taken out, the rows it would admit
-    /// counted in.
-    pub fn peek(&self, task: ActivateTask) -> Vec<ActReturn> {
-        let incoming = task.rows.len().min(self.h);
-        let evict = (self.history.len() + incoming).saturating_sub(self.h);
-        let mut delta: FxHashMap<RelKey, i64> = FxHashMap::default();
-        for old in self.history.iter().take(evict) { for k in read_keys(old) { *delta.entry(k).or_insert(0) -= 1; } }
-        let rows: Vec<RowInput> = task.rows.into_iter().take(incoming).collect();
-        for inp in &rows {
-            let mut k: Vec<RelKey> = inp.nbs.iter().map(|nb| (inp.own, nb.sym, nb.off, inp.numbers.minus(&nb.numbers))).collect();
-            k.sort_unstable();
-            k.dedup();
-            for k in k { *delta.entry(k).or_insert(0) += 1; }
+    /// Live causal update (Edge Case 2): append a newly arrived outside edge or replace a lifted
+    /// edge in place on an activation's existing `HistoryRow`, keeping `hist_index` exact.
+    pub fn append_live_edge(&mut self, seq: RowSeq, snap: EdgeSnapshot) {
+        let new_key = snap.top_b().map(|tb| (tb.neuron, snap.offset.clone()));
+        let mut stale_old_key: Option<(NeuronId, Offset)> = None;
+        {
+            let Some(row) = self.find_row_mut(seq) else {
+                return;
+            };
+            if let Some(existing) = row.edges.iter_mut().find(|e| e.edge_id == snap.edge_id) {
+                let old_key = existing.top_b().map(|tb| (tb.neuron, existing.offset.clone()));
+                *existing = snap;
+                if old_key != new_key {
+                    if let Some(ok) = old_key {
+                        let still_has = row.edges.iter().any(|e| {
+                            e.top_b().map(|tb| (tb.neuron, e.offset.clone())).as_ref() == Some(&ok)
+                        });
+                        if !still_has {
+                            stale_old_key = Some(ok);
+                        }
+                    }
+                }
+            } else {
+                row.edges.push(snap);
+            }
         }
-        let at = |k: &RelKey| (self.strength(k) as i64 + delta.get(k).copied().unwrap_or(0)).max(0) as u32;
-        rows.into_iter()
-            .map(|inp| ActReturn { act: inp.act, rels: inp.nbs.iter().map(|nb| (*nb, at(&(inp.own, nb.sym, nb.off, inp.numbers.minus(&nb.numbers))))).collect() })
+        if let Some(ok) = stale_old_key {
+            if let Some(list) = self.hist_index.get_mut(&ok) {
+                list.retain(|&s| s != seq);
+                if list.is_empty() {
+                    self.hist_index.remove(&ok);
+                }
+            }
+        }
+        if let Some(k) = new_key {
+            let list = self.hist_index.entry(k).or_default();
+            if !list.contains(&seq) {
+                list.push(seq);
+            }
+        }
+    }
+
+    /// Live causal update (Edge Case 2): append newly matched inner hits and absorbed edges when a live Call extends.
+    pub fn record_live_extension(
+        &mut self,
+        seq: RowSeq,
+        new_inner: &[(RelId, f32)],
+        new_absorbed: &[EdgeSnapshot],
+    ) {
+        let Some(row) = self.find_row_mut(seq) else {
+            return;
+        };
+        for &(rel_id, score) in new_inner {
+            // If an earlier 0.0 miss placeholder existed for `rel_id` (e.g., partial unfolding thread), replace it
+            if let Some(slot) = row.inner.iter_mut().find(|(id, s)| *id == rel_id && *s == 0.0) {
+                slot.1 = score;
+            } else {
+                row.inner.push((rel_id, score));
+            }
+        }
+        for abs in new_absorbed {
+            row.absorbed.push(abs.clone());
+        }
+        // Keep `inner_index` synchronized for updated `rel_id`s
+        for &(rel_id, score) in new_inner {
+            let list = self.inner_index.entry(rel_id).or_default();
+            if let Some(slot) = list.iter_mut().find(|(s, v)| *s == seq && *v == 0.0) {
+                slot.1 = score;
+            } else {
+                list.push((seq, score));
+            }
+        }
+    }
+
+    /// Mark an activation's `HistoryRow.covered_by` once a parent Call covers it (D10, D18).
+    pub fn set_covered_by(&mut self, seq: RowSeq, parent: NeuronId) {
+        if let Some(row) = self.find_row_mut(seq) {
+            row.covered_by = Some(parent);
+        }
+    }
+
+    // ── Strength & worth queries (D47, D57) ─────────────────────────────────
+
+    /// Count raw strength of oriented relation `rel` (`end_a.top.neuron == self.id`) across this neuron's
+    /// `H` rows, respecting `covered_by` (`None` or `Some(for_func)`).
+    /// When `for_func == Some(f)`, applies the Self-Stripping Rule (`D34`) to `snap.end_b` if `f`
+    /// already lifted the far endpoint (so relations newly joined onto `f` or advancing cycles of `f`
+    /// see their real endpoint history without thrashing, while still dropping cleanly to `0` once
+    /// those rows flush out of `H`!).
+    /// Each row contributes `1.0 - best_error` for its best matching edge (`error < 0.5`).
+    pub fn raw_strength_for(&self, rel: &FuncRelation, for_func: Option<NeuronId>) -> f32 {
+        let mut seqs: Vec<RowSeq> = Vec::new();
+        let key_direct = (rel.top_b().neuron, rel.offset.clone());
+        if let Some(list) = self.hist_index.get(&key_direct) {
+            seqs.extend(list.iter().copied());
+        }
+        if let Some(f_id) = for_func {
+            if f_id != rel.top_b().neuron {
+                let key_lifted = (f_id, rel.offset.clone());
+                if let Some(list) = self.hist_index.get(&key_lifted) {
+                    for &s in list {
+                        if !seqs.contains(&s) {
+                            seqs.push(s);
+                        }
+                    }
+                }
+            }
+        }
+        if seqs.is_empty() {
+            return 0.0;
+        }
+        let mut total = 0.0f32;
+        for seq in seqs {
+            let Some(row) = self.find_row(seq) else {
+                continue;
+            };
+            let allowed = match (row.covered_by, for_func) {
+                (None, _) => true,
+                (Some(cov), Some(f)) => cov == f,
+                (Some(_), None) => false,
+            };
+            if !allowed {
+                continue;
+            }
+            let mut best_gain = 0.0f32;
+            for snap in &row.edges {
+                if let Some(err) = match_oriented(rel, &snap.end_a, &snap.end_b, &snap.offset) {
+                    let g = 1.0 - err;
+                    if g > best_gain {
+                        best_gain = g;
+                    }
+                }
+                if let Some(f_id) = for_func {
+                    if snap.end_b.len() >= 2 && snap.end_b.last().map_or(false, |tb| tb.neuron == f_id) {
+                        let stripped_b = &snap.end_b[..snap.end_b.len() - 1];
+                        if let Some(err) = match_oriented(rel, &snap.end_a, stripped_b, &snap.offset) {
+                            let g = 1.0 - err;
+                            if g > best_gain {
+                                best_gain = g;
+                            }
+                        }
+                    }
+                }
+            }
+            total += best_gain;
+        }
+        total
+    }
+
+    /// Count how many rows of this neuron had `covered_by == None` (uncovered / standalone) and held an
+    /// edge matching `rel` — used for Symmetric `D13` Cut-Split bare-edge loss counting (R54).
+    pub fn uncovered_strength(&self, rel: &FuncRelation) -> f32 {
+        self.raw_strength_for(rel, None)
+    }
+
+    /// Unified **`inside + beside`** `(with, without)` count over this interneuron's last `H` calls (D57, R18).
+    ///
+    /// For each Call row in `self.history`:
+    /// - If `rel.rel_id` is recorded in `row.inner` (Call ran *after* `rel` joined): sum all hit scores
+    ///   for `rel.rel_id`; if `> 0.0`, add to `with` (multi-lap Calls accumulate hits per lap; stopping after
+    ///   >= 1 lap is never a miss!), else add `1.0` to `without`.
+    /// - Otherwise (Call ran *before* `rel` joined): check `beside` in `row.edges` (stripping `self` off
+    ///   `end_a` at `attach_phase`) and `row.absorbed` (stripping `self` off both ends). If matched with
+    ///   `error < 0.5`, add `1.0 - best_err` to `with`, else add `1.0` to `without`.
+    pub fn count_inside_beside(
+        &self,
+        rel: &FuncRelation,
+        phase_a: PhaseId,
+        phase_b: PhaseId,
+        neighbor_rids: &[RelId],
+    ) -> (f32, f32) {
+        let mut with = 0.0f32;
+        let mut without = 0.0f32;
+        for row in &self.history {
+            let mut has_inner = false;
+            let mut inner_sum = 0.0f32;
+            for &(rid, score) in &row.inner {
+                if rid == rel.rel_id {
+                    has_inner = true;
+                    inner_sum += score;
+                }
+            }
+            if has_inner {
+                if inner_sum > 0.0 {
+                    with += inner_sum;
+                } else {
+                    without += 1.0;
+                }
+                continue;
+            }
+            // Skip ancient pre-growth calls that ran before the attachment bead existed in this FuncDef.
+            if !neighbor_rids.is_empty()
+                && !row.inner.iter().any(|&(rid, _)| neighbor_rids.contains(&rid))
+            {
+                continue;
+            }
+            // Pre-join Call: check `beside` (`row.edges` and `row.absorbed`) via Self-Stripping!
+            let best_beside = self.best_beside_match_in_row(row, rel, phase_a, phase_b);
+            if best_beside > 0.0 {
+                with += best_beside;
+            } else {
+                without += 1.0;
+            }
+        }
+        (with, without)
+    }
+
+    /// Best `(1.0 - error)` match for `rel` standing **beside** (or **absorbed** in) `row`, using
+    /// the Self-Stripping Rule (D34): strip `self.id` from `end_a` (and from `end_b` when an adjacent
+    /// Call of `self.id` stands at the opposite end), or from both ends for `absorbed`.
+    pub fn best_beside_match_in_row(
+        &self,
+        row: &HistoryRow,
+        rel: &FuncRelation,
+        phase_a: PhaseId,
+        phase_b: PhaseId,
+    ) -> f32 {
+        let mut best = 0.0f32;
+        for snap in &row.edges {
+            let Some(top_a) = snap.end_a.last() else {
+                continue;
+            };
+            if top_a.neuron != self.id || snap.end_a.len() < 2 {
+                continue;
+            }
+            let stripped_a = &snap.end_a[..snap.end_a.len() - 1];
+            let top_b = snap.end_b.last();
+            let b_is_self = top_b.map_or(false, |tb| tb.neuron == self.id && snap.end_b.len() >= 2);
+            let stripped_b = if b_is_self {
+                &snap.end_b[..snap.end_b.len() - 1]
+            } else {
+                &snap.end_b[..]
+            };
+
+            if top_a.phase_id == phase_a && (!b_is_self || top_b.unwrap().phase_id == phase_b) {
+                if let Some(err) = match_oriented(rel, stripped_a, stripped_b, &snap.offset) {
+                    best = best.max(1.0 - err);
+                }
+            }
+            if top_a.phase_id == phase_b && (!b_is_self || top_b.unwrap().phase_id == phase_a) {
+                if let Some(err) = match_oriented(rel, stripped_b, stripped_a, &snap.offset.negated()) {
+                    best = best.max(1.0 - err);
+                }
+            }
+        }
+        for snap in &row.absorbed {
+            let (Some(ta), Some(tb)) = (snap.end_a.last(), snap.end_b.last()) else {
+                continue;
+            };
+            if ta.neuron != self.id || tb.neuron != self.id || snap.end_a.len() < 2 || snap.end_b.len() < 2 {
+                continue;
+            }
+            let sa = &snap.end_a[..snap.end_a.len() - 1];
+            let sb = &snap.end_b[..snap.end_b.len() - 1];
+            if ta.phase_id == phase_a && tb.phase_id == phase_b {
+                if let Some(err) = match_oriented(rel, sa, sb, &snap.offset) {
+                    best = best.max(1.0 - err);
+                }
+            }
+            if ta.phase_id == phase_b && tb.phase_id == phase_a {
+                if let Some(err) = match_oriented(rel, sb, sa, &snap.offset.negated()) {
+                    best = best.max(1.0 - err);
+                }
+            }
+        }
+        best
+    }
+
+    // ── Bounded H-row & stack maintenance (R38, Cut-Split, Inline-Merge) ────
+
+    /// `R38` lower-stack & history scrubbing when `dead_id` is decommissioned:
+    /// - Removes `dead_id` from `listeners`, `used_by`, and `connections`.
+    /// - In `history`: drops edges whose TOP neuron is `dead_id`, and strips `dead_id` from lower
+    ///   stack positions (`[W, HBar, SubShape] -> [W, SubShape]`).
+    /// - Clears `covered_by` if it was `Some(dead_id)`.
+    pub fn forget_neuron(&mut self, dead_id: NeuronId) {
+        self.remove_listener_inter(dead_id);
+        self.listeners.retain(|(nb, _), _| *nb != dead_id);
+        self.remove_used_by(dead_id);
+        self.connections.retain(|(_, tgt, _, _), _| *tgt != dead_id);
+        let mut changed = false;
+        for row in &mut self.history {
+            if row.covered_by == Some(dead_id) {
+                row.covered_by = None;
+            }
+            for list in [&mut row.edges, &mut row.absorbed] {
+                let before = list.len();
+                list.retain_mut(|snap| {
+                    if snap.top_a().map_or(true, |f| f.neuron == dead_id)
+                        || snap.top_b().map_or(true, |f| f.neuron == dead_id)
+                    {
+                        return false;
+                    }
+                    let la = snap.end_a.len();
+                    let lb = snap.end_b.len();
+                    snap.end_a.retain(|f| f.neuron != dead_id);
+                    snap.end_b.retain(|f| f.neuron != dead_id);
+                    if snap.end_a.len() != la || snap.end_b.len() != lb {
+                        changed = true;
+                    }
+                    !snap.end_a.is_empty() && !snap.end_b.is_empty()
+                });
+                if list.len() != before {
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.rebuild_indexes();
+        }
+    }
+
+    /// Rewrite stack frames across `self.history` (and `self.defs`) for `Cut-Split`:
+    /// replaces every frame `(old_neuron, old_phase)` in `phase_map` with `(new_neuron, new_phase)`.
+    pub fn rewrite_cut_split(
+        &mut self,
+        old_neuron: NeuronId,
+        new_neuron: NeuronId,
+        phase_map: &FxHashMap<PhaseId, PhaseId>,
+    ) {
+        let mut hist_changed = false;
+        for row in &mut self.history {
+            for list in [&mut row.edges, &mut row.absorbed] {
+                for snap in list.iter_mut() {
+                    for stack in [&mut snap.end_a, &mut snap.end_b] {
+                        for frame in stack.iter_mut() {
+                            if frame.neuron == old_neuron {
+                                if let Some(&new_p) = phase_map.get(&frame.phase_id) {
+                                    frame.neuron = new_neuron;
+                                    frame.phase_id = new_p;
+                                    hist_changed = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if hist_changed {
+            self.rebuild_indexes();
+        }
+    }
+
+    /// Rewrite stack frames across `self.history` for `Inline-Merge`:
+    /// collapses `[..., child@p_i, parent@p_child, ...]` -> `[..., parent@mapped_p_i, ...]`.
+    pub fn rewrite_inline_merge(
+        &mut self,
+        child: NeuronId,
+        parent: NeuronId,
+        parent_child_phase: PhaseId,
+        child_to_parent_phase: &FxHashMap<PhaseId, PhaseId>,
+    ) {
+        let mut hist_changed = false;
+        for row in &mut self.history {
+            if row.covered_by == Some(child) {
+                row.covered_by = Some(parent);
+            }
+            for list in [&mut row.edges, &mut row.absorbed] {
+                for snap in list.iter_mut() {
+                    for stack in [&mut snap.end_a, &mut snap.end_b] {
+                        if rewrite_snap_stack_inline(stack, child, parent, parent_child_phase, child_to_parent_phase) {
+                            hist_changed = true;
+                        }
+                    }
+                }
+            }
+        }
+        if hist_changed {
+            self.rebuild_indexes();
+        }
+    }
+
+    // ── Connections (D25, R31, R36, R37) ────────────────────────────────────
+
+    pub fn write_connections(&mut self, writes: &[ConnectionWrite]) {
+        for w in writes {
+            let key = (w.holder_phase, w.target_neuron, w.target_phase, w.offset.clone());
+            let mut turned_neg = false;
+            if w.exposure {
+                let c = self.connections.entry(key).or_default();
+                c.strength += 1.0;
+                c.earnings += w.share;
+                if w.share < 0.0 && c.estimate() < 0.0 {
+                    turned_neg = true;
+                }
+            } else if let Some(c) = self.connections.get_mut(&key) {
+                c.earnings += w.share;
+                if w.share < 0.0 && c.estimate() < 0.0 {
+                    turned_neg = true;
+                }
+            }
+            // R37 exploration walk: when an estimate turns negative, wire the first untried base action
+            if turned_neg {
+                for dim_actions in w.walk.iter() {
+                    for &act_neuron in dim_actions {
+                        let candidate = (w.holder_phase, act_neuron, 0, w.offset.clone());
+                        if !self.connections.contains_key(&candidate) {
+                            self.connections.insert(candidate, Conn { strength: 1.0, earnings: 0.0 });
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn read_connections(&self, holder_phase: PhaseId) -> Vec<(NeuronId, PhaseId, Offset, f64, f64)> {
+        self.connections
+            .iter()
+            .filter(|((hp, _, _, _), _)| *hp == holder_phase)
+            .map(|((_, tn, tp, off), c)| (*tn, *tp, off.clone(), c.strength, c.estimate()))
             .collect()
     }
 
-    /// Take a lifted call (D10, D55): the row of the activation, or of the record a lap grew it from, holds the call at
-    /// its offset where it does not hold it yet.
-    ///
-    /// Returns whether the row was there.
-    pub fn take_lift(&mut self, lift: &LiftTask) -> bool {
-        let found = self.find_row(&lift.row)
-            .or_else(|| lift.row_records.iter().filter(|r| r.frame == lift.row.frame).filter_map(|r| self.find_row(r)).max());
-        let Some(i) = found else { return false };
-        let call = &lift.call;
-        let holds = self.history[i].nbs.iter().any(|x| (x.act == call.act || lift.call_records.contains(&x.act)) && x.off == call.off);
-        if holds { return true; }
-        let row_act = self.history[i].act;
-        self.named.insert(lift.inter);
-        self.add_followed(row_act, &[*call]);
-        true
-    }
-
-    /// Take what followed the activation (D18): the row holds each neighbor it does not hold yet, and the index
-    /// counts it.
-    pub fn add_followed(&mut self, viewer: ActRef, nbs: &[Nb]) -> bool {
-        let Some(pos) = self.find_row(&viewer) else { return false };
-        self.push_neighbors(pos, nbs);
-        true
-    }
-
-    /// The row at `pos` takes each neighbor whose activation it does not hold yet, and the index counts each relation
-    /// the row did not hold before.
-    fn push_neighbors(&mut self, pos: usize, nbs: &[Nb]) {
-        let row = &mut self.history[pos];
-        let mut came: Vec<RelKey> = Vec::new();
-        for nb in nbs {
-            if row.nbs.iter().any(|x| x.act == nb.act) { continue; }
-            let key = (row.own, nb.sym, nb.off, row.numbers.minus(&nb.numbers));
-            if !row.nbs.iter().any(|x| x.sym == nb.sym && x.off == nb.off && x.numbers == nb.numbers) && !came.contains(&key) { came.push(key); }
-            row.nbs.push(*nb);
-        }
-        let fr = row.act.frame;
-        self.add_keys(&came, fr);
-    }
-
-    /// Note the interneurons that what the neuron is about to take names a pose of (R38).
-    pub fn note_interneurons(&mut self, named: &[NeuronId]) {
-        self.named.extend(named.iter().copied());
-    }
-
-    /// Write the frame's connections in order (R31, R33, R37).
-    pub fn write_connections(&mut self, writes: &[ConnectionWrite]) {
-        for w in writes {
-            let key = (w.own, w.target, w.off);
-            if w.exposure {
-                self.connections.entry(key).or_default().strength += 1.0;
-                if w.share != 0.0 { self.add_earnings(w); }
-                continue;
-            }
-            if self.connections.contains_key(&key) { self.add_earnings(w); }
-        }
-    }
-
-    /// Add a share of reward into one connection (R33); where its estimate turns negative, walk (R37).
-    fn add_earnings(&mut self, w: &ConnectionWrite) {
-        let c = self.connections.entry((w.own, w.target, w.off)).or_default();
-        let before = c.estimate();
-        c.earnings += w.share;
-        if c.estimate() >= 0.0 || before < 0.0 { return; }
-        // the next untried base action, in each dimension the target acted in
-        for dim in w.walk.iter() {
-            for &n in dim {
-                let key = (w.own, n, w.off);
-                if self.connections.contains_key(&key) { continue; }
-                self.connections.insert(key, Conn { strength: 1.0, earnings: 0.0 });
-                break;
-            }
-        }
-    }
-
-    /// Read the connections of one pose (R36): each target, offset, strength and estimate.
-    pub fn read_connections(&self, own: Sym) -> Vec<(Sym, Offset, f64, f64)> {
-        self.connections.iter().filter(|((o, _, _), _)| *o == own).map(|((_, t, off), c)| (*t, *off, c.strength, c.estimate())).collect()
-    }
-
-    /// Answer a count over the rows (D47, R50).
-    pub fn count(&self, q: &CountQuery, frame: FrameNumber) -> (u32, u32) {
-        count_rows(&self.history, &self.index, self.now_frame, &self.now_index, frame, q)
-    }
-
-    /// Read what the neuron holds, for inspection: its row count and its connections, in key order.
-    pub fn inspect(&self) -> (usize, Vec<((Sym, Sym, Offset), Conn)>) {
-        let mut conns: Vec<((Sym, Sym, Offset), Conn)> = self.connections.iter().map(|(k, c)| (*k, *c)).collect();
+    /// Inspect helper for `describe_neurons` / debugging.
+    pub fn inspect(&self) -> (usize, Vec<((PhaseId, NeuronId, PhaseId, Offset), Conn)>) {
+        let mut conns: Vec<_> = self.connections.iter().map(|(k, v)| (k.clone(), *v)).collect();
         conns.sort_by(|a, b| a.0.cmp(&b.0));
         (self.history.len(), conns)
     }
 
-    /// Read everything the neuron holds, for a backup: its history depth, the latest frame a row was written for, its
-    /// rows, and its connections in the order it holds them.
-    pub fn export(&self) -> (usize, FrameNumber, Vec<Row>, Vec<((Sym, Sym, Offset), Conn)>) {
-        (self.h, self.now_frame, self.history.iter().cloned().collect(), self.connections.iter().map(|(k, c)| (*k, *c)).collect())
+    /// Check if any `FuncDef` on this neuron already holds a relation matching `cand` in either
+    /// orientation under the Static top gate + per-edge `D54` (`error < 0.5`) rule (D36).
+    pub fn holds_matching_rel(&self, cand: &FuncRelation) -> bool {
+        let to_snap = |s: &[RelStackFrame]| -> Vec<SnapFrame> {
+            s.iter()
+                .map(|f| SnapFrame {
+                    neuron: f.neuron,
+                    phase_id: f.phase_id,
+                    lap: f.lap,
+                    step: 0,
+                    proportion: None,
+                })
+                .collect()
+        };
+        let sa = to_snap(&cand.end_a);
+        let sb = to_snap(&cand.end_b);
+        let neg_off = cand.offset.negated();
+        self.defs.iter().any(|def| {
+            def.rels.iter().any(|r| {
+                match_oriented(r, &sa, &sb, &cand.offset).is_some()
+                    || match_oriented(r, &sb, &sa, &neg_off).is_some()
+            })
+        })
     }
 
-    /// Take what a backup holds: the rows, with the relation index and the frame's index recounted from them, and the
-    /// connections in the order they were held.
-    pub fn import(&mut self, now_frame: FrameNumber, alive: bool, rows: Vec<Row>, conns: Vec<((Sym, Sym, Offset), Conn)>, named: Vec<NeuronId>) {
-        self.alive = alive;
-        self.now_frame = now_frame;
-        self.named.extend(named);
-        for row in rows {
-            let keys = read_keys(&row);
-            for k in &keys { *self.index.entry(*k).or_insert(0) += 1; }
-            if row.act.frame == now_frame { for k in &keys { *self.now_index.entry(*k).or_insert(0) += 1; } }
-            self.push_row(row);
+    /// Check if `self.history` has any call where `rel` matched either direction (`inside` or `beside`).
+    pub fn has_any_match_in_history(&self, rel: &FuncRelation) -> bool {
+        self.history.iter().any(|row| {
+            row.edges
+                .iter()
+                .any(|s| match_snap_either(rel, s).is_some())
+        })
+    }
+}
+
+/// Collapse `[..., child@p_i, parent@p_child, ...]` -> `[..., parent@mapped_p_i, ...]` in a `SnapFrame` stack.
+pub fn rewrite_snap_stack_inline(
+    stack: &mut Vec<SnapFrame>,
+    child: NeuronId,
+    parent: NeuronId,
+    parent_child_phase: PhaseId,
+    child_to_parent_phase: &FxHashMap<PhaseId, PhaseId>,
+) -> bool {
+    let mut changed = false;
+    let mut i = 0;
+    while i + 1 < stack.len() {
+        if stack[i].neuron == child
+            && stack[i + 1].neuron == parent
+            && stack[i + 1].phase_id == parent_child_phase
+        {
+            if let Some(&mapped_p) = child_to_parent_phase.get(&stack[i].phase_id) {
+                stack[i + 1].phase_id = mapped_p;
+                stack.remove(i);
+                changed = true;
+                continue;
+            }
         }
-        for (k, c) in conns { self.connections.insert(k, c); }
+        i += 1;
     }
+    changed
+}
 
-    /// Clear a decommissioned neuron (R38).
-    pub fn clear(&mut self) {
-        self.alive = false;
-        self.history.clear();
-        self.row_of.clear();
-        self.first_row = 0;
-        self.index.clear();
-        self.now_index.clear();
-        self.connections.clear();
-        self.named.clear();
+/// Collapse `[..., child@p_i, parent@p_child, ...]` -> `[..., parent@mapped_p_i, ...]` in a `RelStackFrame` stack.
+pub fn rewrite_rel_stack_inline(
+    stack: &mut Vec<RelStackFrame>,
+    child: NeuronId,
+    parent: NeuronId,
+    parent_child_phase: PhaseId,
+    child_to_parent_phase: &FxHashMap<PhaseId, PhaseId>,
+) -> bool {
+    let mut changed = false;
+    let mut i = 0;
+    while i + 1 < stack.len() {
+        if stack[i].neuron == child
+            && stack[i + 1].neuron == parent
+            && stack[i + 1].phase_id == parent_child_phase
+        {
+            if let Some(&mapped_p) = child_to_parent_phase.get(&stack[i].phase_id) {
+                stack[i + 1].phase_id = mapped_p;
+                stack.remove(i);
+                changed = true;
+                continue;
+            }
+        }
+        i += 1;
     }
-
-    /// Forget decommissioned interneurons (§4.1): remove each of their poses from every row and relation that names
-    /// it.
-    pub fn forget(&mut self, gone: &[NeuronId], dead: &[Sym]) {
-        // a neuron that never named a pose of any of them holds nothing of them
-        if !gone.iter().any(|n| self.named.contains(n)) { return; }
-        for n in gone { self.named.remove(n); }
-        self.index.retain(|k, _| !dead.contains(&k.0) && !dead.contains(&k.1));
-        self.now_index.retain(|k, _| !dead.contains(&k.0) && !dead.contains(&k.1));
-        for row in self.history.iter_mut() { row.nbs.retain(|nb| !dead.contains(&nb.sym)); }
-        self.connections.retain(|(o, t, _), _| !dead.contains(o) && !dead.contains(t));
-    }
+    changed
 }

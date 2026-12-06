@@ -18,104 +18,84 @@ the 3:
     BBBBBWB
     BWWWWWB
     BBBBBBB
-  round  1: the 2 said - | the 3 said 2 | functions 7 edges 7 | dictionary changed
-  round  2: the 2 said 3 | the 3 said 2 | functions 12 edges 13 | dictionary changed
-  round  3: the 2 said 2 | the 3 said 2 | functions 16 edges 20 | dictionary changed
-  round  4: the 2 said 2 | the 3 said 3 | functions 18 edges 39 | dictionary changed
-  round  5: the 2 said 2 | the 3 said 2 | functions 18 edges 42 | dictionary changed
-  round  6: the 2 said 2 | the 3 said 3 | functions 18 edges 41 | dictionary changed
-  round  7: the 2 said 2 | the 3 said 3 | functions 19 edges 42 | dictionary changed
-  round  8: the 2 said 2 | the 3 said 3 | functions 20 edges 43 | dictionary changed
-  round  9: the 2 said 2 | the 3 said 3 | functions 20 edges 43 | dictionary same
-  round 10: the 2 said 2 | the 3 said 3 | functions 20 edges 43 | dictionary same
-  round 11: the 2 said 2 | the 3 said 3 | functions 20 edges 43 | dictionary same
-  round 12: the 2 said 2 | the 3 said 3 | functions 20 edges 43 | dictionary same
-  round 13: the 2 said 2 | the 3 said 3 | functions 20 edges 43 | dictionary same
-  round 14: the 2 said 2 | the 3 said 3 | functions 20 edges 43 | dictionary same
-  round 15: the 2 said 2 | the 3 said 3 | functions 20 edges 43 | dictionary same
-  round 16: the 2 said 2 | the 3 said 3 | functions 20 edges 43 | dictionary same
-  round 17: the 2 said 2 | the 3 said 3 | functions 20 edges 43 | dictionary same
-  round 18: the 2 said 2 | the 3 said 3 | functions 20 edges 43 | dictionary same
-  round 19: the 2 said 2 | the 3 said 3 | functions 20 edges 43 | dictionary same
-  round 20: the 2 said 2 | the 3 said 3 | functions 20 edges 43 | dictionary same
-  round 21: the 2 said 2 | the 3 said 3 | functions 20 edges 43 | dictionary same
-  round 22: the 2 said 2 | the 3 said 3 | functions 20 edges 43 | dictionary same
-  round 23: the 2 said 2 | the 3 said 3 | functions 20 edges 43 | dictionary same
-  round 24: the 2 said 2 | the 3 said 3 | functions 18 edges 41 | dictionary changed
-  round 25: the 2 said 2 | the 3 said 3 | functions 18 edges 41 | dictionary same
-  round 26: the 2 said 2 | the 3 said 3 | functions 18 edges 41 | dictionary same
-  round 27: the 2 said 2 | the 3 said 3 | functions 18 edges 41 | dictionary same
-  round 28: the 2 said 2 | the 3 said 3 | functions 18 edges 41 | dictionary same
-  round 29: the 2 said 2 | the 3 said 3 | functions 18 edges 41 | dictionary same
-  round 30: the 2 said 2 | the 3 said 3 | functions 18 edges 41 | dictionary same
-  the dictionary last changed at round 24
-  dictionary: 18 functions
-    f0: a cycle, no origin, interneuron #12
+  round  1: the 2 said - | the 3 said 2 | functions 4 edges 4 | dictionary changed
+  round  2: the 2 said 2 | the 3 said 2 | functions 9 edges 10 | dictionary changed
+  round  3: the 2 said 2 | the 3 said 3 | functions 9 edges 12 | dictionary changed
+  round  4: the 2 said 2 | the 3 said 3 | functions 13 edges 14 | dictionary changed
+  round  5: the 2 said 2 | the 3 said 3 | functions 13 edges 16 | dictionary changed
+  round  6: the 2 said 2 | the 3 said 3 | functions 14 edges 18 | dictionary changed
+  round  7: the 2 said 2 | the 3 said 3 | functions 15 edges 20 | dictionary changed
+  round  8: the 2 said 2 | the 3 said 3 | functions 15 edges 21 | dictionary changed
+  round  9: the 2 said 2 | the 3 said 3 | functions 15 edges 22 | dictionary changed
+  round 10: the 2 said 2 | the 3 said 3 | functions 15 edges 22 | dictionary same
+  round 11: the 2 said 2 | the 3 said 3 | functions 15 edges 22 | dictionary same
+  round 12: the 2 said 2 | the 3 said 3 | functions 16 edges 17 | dictionary changed
+  round 13: the 2 said 2 | the 3 said 3 | functions 15 edges 16 | dictionary changed
+  round 14: the 2 said 2 | the 3 said 3 | functions 15 edges 16 | dictionary same
+  round 15: the 2 said 2 | the 3 said 3 | functions 17 edges 20 | dictionary changed
+  round 16: the 2 said 2 | the 3 said 3 | functions 17 edges 20 | dictionary same
+  round 17: the 2 said 2 | the 3 said 3 | functions 17 edges 22 | dictionary changed
+  round 18: the 2 said 2 | the 3 said 3 | functions 17 edges 22 | dictionary same
+  round 19: the 2 said 2 | the 3 said 3 | functions 17 edges 22 | dictionary same
+  round 20: the 2 said 2 | the 3 said 3 | functions 17 edges 22 | dictionary same
+  round 21: the 2 said 2 | the 3 said 3 | functions 17 edges 22 | dictionary same
+  round 22: the 2 said 2 | the 3 said 3 | functions 17 edges 22 | dictionary same
+  round 23: the 2 said 2 | the 3 said 3 | functions 17 edges 22 | dictionary same
+  round 24: the 2 said 2 | the 3 said 3 | functions 17 edges 22 | dictionary same
+  round 25: the 2 said 2 | the 3 said 3 | functions 17 edges 22 | dictionary same
+  round 26: the 2 said 2 | the 3 said 3 | functions 17 edges 22 | dictionary changed
+  round 27: the 2 said 2 | the 3 said 3 | functions 17 edges 22 | dictionary same
+  round 28: the 2 said 2 | the 3 said 3 | functions 17 edges 22 | dictionary changed
+  round 29: the 2 said 2 | the 3 said 3 | functions 17 edges 22 | dictionary same
+  round 30: the 2 said 2 | the 3 said 3 | functions 17 edges 22 | dictionary same
+  the dictionary last changed at round 28
+  dictionary: 17 functions
+    f12: origin black, interneuron #12
       black sees black at (+1, +0)   [#0→#0[0, 1, 0]]
-    f1: a cycle, no origin, interneuron #13
+    f13: origin white, interneuron #13
       white sees white at (+1, +0)   [#1→#1[0, 1, 0]]
-    f2: a cycle, no origin, interneuron #14
+    f14: origin black, interneuron #14
       black sees black at (+0, +1)   [#0→#0[0, 0, 1]]
-    f3: a cycle, no origin, interneuron #15
-      white sees white at (+0, +1)   [#1→#1[0, 0, 1]]
-    f6: a cycle, no origin, interneuron #18
-      the call #12 of f0 sees the call #12 of f0 at (+0, +1)   [#12→#12[0, 0, 1]]
-    f7: origin the call #12 of f0, interneuron #19
-      the call #12 of f0 sees the call #13 of f1 at (+0, +1)   [#12→#13[0, 0, 1]]
-    f8: origin the call #13 of f1, interneuron #20
-      the call #13 of f1 sees the call #12 of f0 at (+0, +1)   [#13→#12[0, 0, 1]]
-    f9: a cycle, no origin, interneuron #21
-      the call #14 of f2 sees the call #12 of f0 at (+1, +0)   [#14→#12[0, 1, 0]]
-      the call #14 of f2 sees the call #268435465 of no function now at (+1, +8)   [#14→#12'1[0, 1, 8]]
-      the call #268435465 of no function now sees the call #268435469 of no function now at (+5, -8)   [#12'1→#14'1[0, 5, -8]]
-      the call #12 of f0 sees the call #268435469 of no function now at (+5, +0)   [#12→#14'1[0, 5, 0]]
-    f10: origin the call #15 of f3, interneuron #22
-      the call #15 of f3 sees the call #14 of f2 at (+1, -1)   [#15→#14[0, 1, -1]]
-    f11: origin the call #13 of f1, interneuron #23
-      the call #13 of f1 sees the call #18 of f6 at (+0, +1)   [#13→#18[0, 0, 1]]
-      the call #18 of f6 sees the call #268435474 of no function now at (+0, +2)   [#18→#13'1[0, 0, 2]]
-    f12: origin the call #13 of f1, interneuron #24
-      the call #13 of f1 sees the call #15 of f3 at (+4, +1)   [#13→#15[0, 4, 1]]
-      the call #12 of f0 sees the call #15 of f3 at (+4, -1)   [#12→#15[0, 4, -1]]
-      the call #268435465 of no function now sees the call #15 of f3 at (+4, +0)   [#12'1→#15[0, 4, 0]]
-      the call #13 of f1 sees the call #14 of f2 at (+5, -1)   [#13→#14[0, 5, -1]]
-      the call #268435474 of no function now sees the call #15 of f3 at (+4, -2)   [#13'1→#15[0, 4, -2]]
-      the call #268435470 of no function now sees the call #14 of f2 at (+4, -6)   [#12'2→#14[0, 4, -6]]
-      the call #268435480 of no function now sees the call #14 of f2 at (+4, -5)   [#12'3→#14[0, 4, -5]]
-      the call #268435482 of no function now sees the call #14 of f2 at (+5, -7)   [#13'2→#14[0, 5, -7]]
-      the call #268435478 of no function now sees the call #268435480 of no function now at (+1, +0)   [#15'1→#12'3[0, 1, 0]]
-    f13: origin the call #13 of f1, interneuron #25
-      the call #13 of f1 sees the call #15 of f3 at (+0, +1)   [#13→#15[0, 0, 1]]
-      the call #13 of f1 sees the call #12 of f0 at (+1, +1)   [#13→#12[0, 1, 1]]
-      the call #13 of f1 sees the call #14 of f2 at (+5, -4)   [#13→#14[0, 5, -4]]
-      the call #15 of f3 sees the call #268435465 of no function now at (+1, +1)   [#15→#12'1[0, 1, 1]]
-      the call #15 of f3 sees the call #268435474 of no function now at (+0, +2)   [#15→#13'1[0, 0, 2]]
-    f14: origin the call #13 of f1, interneuron #26
-      the call #13 of f1 sees the call #15 of f3 at (+4, +0)   [#13→#15[0, 4, 0]]
-      the call #12 of f0 sees the call #15 of f3 at (+4, -7)   [#12→#15[0, 4, -7]]
-      the call #268435465 of no function now sees the call #15 of f3 at (+4, -5)   [#12'1→#15[0, 4, -5]]
-      the call #268435470 of no function now sees the call #15 of f3 at (+4, -4)   [#12'2→#15[0, 4, -4]]
-      the call #268435480 of no function now sees the call #15 of f3 at (+4, -2)   [#12'3→#15[0, 4, -2]]
-      the call #268435481 of no function now sees the call #15 of f3 at (+4, -1)   [#12'4→#15[0, 4, -1]]
-      the call #268435474 of no function now sees the call #15 of f3 at (+4, -6)   [#13'1→#15[0, 4, -6]]
-      the call #268435482 of no function now sees the call #15 of f3 at (+4, -3)   [#13'2→#15[0, 4, -3]]
-    f15: origin the call #23 of f11, interneuron #27
-      the call #23 of f11 sees the call #13 of f1 at (+0, +3)   [#23→#13[0, 0, 3]]
-    f16: origin the call #13 of f1, interneuron #28
-      the call #13 of f1 sees the call #18 of f6 at (+1, -2)   [#13→#18[0, 1, -2]]
-    f17: origin the call #21 of f9, interneuron #29
-      the call #21 of f9 sees the call #18 of f6 at (+1, +2)   [#21→#18[0, 1, 2]]
-    f18: origin the call #21 of f9, interneuron #30
-      the call #21 of f9 sees the call #26 of f14 at (+1, +1)   [#21→#26[0, 1, 1]]
-    f19: origin the call #21 of f9, interneuron #31
-      the call #21 of f9 sees the call #24 of f12 at (+1, +1)   [#21→#24[0, 1, 1]]
+    f15: origin the call #12 of f12, interneuron #15
+      the call #12 of f12 sees white at (+1, +0)   [#12→#1[0, 1, 0]]
+    f16: origin white, interneuron #16
+      white sees the call #12 of f12 at (+1, +0)   [#1→#12[0, 1, 0]]
+    f17: origin the call #13 of f13, interneuron #17
+      the call #13 of f13 sees the call #15 of f15 at (+0, +1)   [#13→#15[0, 0, 1]]
+    f18: origin the call #15 of f15, interneuron #18
+      the call #15 of f15 sees the call #13 of f13 at (+0, +1)   [#15→#13[0, 0, 1]]
+    f19: origin the call #20 of f20, interneuron #19
+      the call #20 of f20 sees the call #14 of f14 at (-1, +0)   [#20→#14[0, -1, 0]]
+      the call #14 of f14 sees the call #12 of f12 at (+1, +0)   [#14→#12[0, 1, 0]]
+    f20: origin the call #12 of f12, interneuron #20
+      the call #12 of f12 sees the call #14 of f14 at (+1, -1)   [#12→#14[0, 1, -1]]
+    f21: origin the call #19 of f19, interneuron #21
+      the call #19 of f19 sees the call #17 of f17 at (+1, -1)   [#19→#17[0, 1, -1]]
+    f22: origin the call #18 of f18, interneuron #22
+      the call #18 of f18 sees the call #16 of f16 at (+0, +1)   [#18→#16[0, 0, 1]]
+    f23: origin the call #16 of f16, interneuron #23
+      the call #16 of f16 sees the call #13 of f13 at (+0, +1)   [#16→#13[0, 0, 1]]
+    f24: origin the call #17 of f17, interneuron #24
+      the call #17 of f17 sees the call #18 of f18 at (+0, +1)   [#17→#18[0, 0, 1]]
+    f25: origin the call #21 of f21, interneuron #25
+      the call #21 of f21 sees the call #24 of f24 at (+1, +1)   [#21→#24[0, 1, 1]]
+      the call #24 of f24 sees the call #15 of f15 at (+0, -1)   [#24→#15[0, 0, -1]]
+      the call #15 of f15 sees the call #21 of f21 at (-1, -1)   [#15→#21[0, -1, -1]]
+    f26: origin the call #23 of f23, interneuron #26
+      the call #23 of f23 sees the call #21 of f21 at (-1, +1)   [#23→#21[0, -1, 1]]
+      the call #21 of f21 sees the call #22 of f22 at (+1, +1)   [#21→#22[0, 1, 1]]
+      the call #22 of f22 sees the call #23 of f23 at (+1, +1)   [#22→#23[0, 1, 1]]
+    f29: origin the call #26 of f26, interneuron #29
+      the call #26 of f26 sees the call #23 of f23 at (+1, +1)   [#26→#23[0, 1, 1]]
+    f30: origin the call #25 of f25, interneuron #30
+      the call #25 of f25 sees the call #15 of f15 at (+1, +1)   [#25→#15[0, 1, 1]]
   test, the 2 without its digit: says 2 | voters 1
   on the apex: 1 calls, 0 bare pixels
-    level 3: 1 calls
-      #31<#21..#24x0> at (0, 0) | the call #31 of f19 | f19 | covers [#21<#14..#268435465x0>@0,0 #24<#13..#14x0>@1,1] | stands for 63 pixels
+    level 5: 1 calls
+      #26@p1(lap=0) at (5, 5) | the call #26 of f26 | f26 | covers [#23@p1(lap=0)@5,7 #21@p1(lap=0)@5,2 #22@p1(lap=0)@5,5] | stands for 63 pixels
     relations between what stands on the apex: 0
   test, the 3 without its digit: says 3 | voters 1
   on the apex: 1 calls, 0 bare pixels
-    level 3: 1 calls
-      #30<#21..#26x0> at (0, 0) | the call #30 of f18 | f18 | covers [#21<#14..#268435465x0>@0,0 #26<#13..#15x0>@1,1] | stands for 63 pixels
+    level 5: 1 calls
+      #25@p2(lap=0) at (5, 3) | the call #25 of f25 | f25 | covers [#21@p1(lap=0)@5,2 #24@p1(lap=0)@5,7 #15@p1(lap=0)@5,3] | stands for 63 pixels
     relations between what stands on the apex: 0

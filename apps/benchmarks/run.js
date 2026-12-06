@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import https from 'node:https';
 import zlib from 'node:zlib';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { BENCHMARKS } from './list.js';
 
@@ -124,12 +124,47 @@ function makeArguments(benchmark, settings) {
 }
 
 /**
+ * Spawn a benchmark child process while streaming progress lines live so long runs never go silent.
+ */
+function runChildStreaming(command, args, cwd) {
+	return new Promise((resolve, reject) => {
+		const child = spawn(command, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+		const outChunks = [];
+		const errChunks = [];
+		let outBuf = '';
+		const PROGRESS = /^(EVERY100 |TRADER |CYCLE |EPISODE |TASK |TEST | {2}image | {2}task )/;
+		child.stdout.on('data', chunk => {
+			const text = chunk.toString('utf8');
+			outChunks.push(text);
+			outBuf += text;
+			const parts = outBuf.split('\n');
+			outBuf = parts.pop();
+			for (const line of parts) {
+				const clean = line.replace(/\r$/, '');
+				if (PROGRESS.test(clean)) process.stderr.write(`  ${clean}\n`);
+			}
+		});
+		child.stderr.on('data', chunk => {
+			const text = chunk.toString('utf8');
+			errChunks.push(text);
+		});
+		child.on('error', reject);
+		child.on('close', status => {
+			if (outBuf && PROGRESS.test(outBuf.replace(/\r$/, ''))) {
+				process.stderr.write(`  ${outBuf.replace(/\r$/, '')}\n`);
+			}
+			resolve({ status: status ?? 1, stdout: outChunks.join(''), stderr: errChunks.join('') });
+		});
+	});
+}
+
+/**
  * Run one benchmark: its job, its output written to the out folder, its result lines compared or recorded.
  * Returns whether it gave the same results.
  */
-function runBenchmark(benchmark, settings) {
+async function runBenchmark(benchmark, settings) {
 	const start = Date.now();
-	const run = spawnSync(process.execPath, [path.join(REPOSITORY, benchmark.job), ...makeArguments(benchmark, settings), ...settings.extra], { cwd: REPOSITORY, encoding: 'utf8', maxBuffer: 1 << 30 });
+	const run = await runChildStreaming(process.execPath, [path.join(REPOSITORY, benchmark.job), ...makeArguments(benchmark, settings), ...settings.extra], REPOSITORY);
 	const seconds = (Date.now() - start) / 1000;
 	const out = stripTimings(run.stdout ?? '');
 	fs.writeFileSync(path.join(settings.out, `${benchmark.name}.raw.out`), run.stdout ?? '');
@@ -155,7 +190,7 @@ async function main() {
 	fs.mkdirSync(settings.out, { recursive: true });
 	console.log(`${'benchmark'.padEnd(26)} ${'output'.padEnd(10)} time`);
 	let different = 0;
-	for (const benchmark of chosen) if (!runBenchmark(benchmark, settings)) different++;
+	for (const benchmark of chosen) if (!(await runBenchmark(benchmark, settings))) different++;
 	console.log(`different: ${different}`);
 	process.exit(different === 0 ? 0 : 1);
 }

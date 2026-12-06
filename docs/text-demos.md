@@ -46,8 +46,8 @@ node apps/text/jobs/test.js theathebthecthedthefthegtheithejthek --describe h
 
 | text | right | functions | neurons |
 |---|---|---|---|
-| `the the the the the the the the the ` | 31/35 | 4 | 260 alive of 262 |
-| `theathebthecthedthefthegtheithejthek` | 20/35 | 1 | 257 alive of 258 |
+| `the the the the the the the the the ` | 31/35 | 4 | 260 alive of 260 |
+| `theathebthecthedthefthegtheithejthek` | 19/35 | 1 | 257 alive of 257 |
 
 Each runs in under a second.
 
@@ -65,10 +65,10 @@ node apps/text/jobs/alternation.js 33
 ```
 right 30/30 | neurons 27 | functions 1
 alternation inference 30/30 | wrong at frames []
-recognition: 1 function(s): f0 no origin [#24→#23[-1] #23→#24[-1]] cycle -> #26 | the dictionary last changed at frame 8
+recognition: 1 function(s): #26(cycle): #23@p0(l0)→#24@p1(l0)[+1] ; #24@p1(l0)→#23@p0(l0)[+1] | the dictionary last changed at frame 7
 ```
 
 30 of 30 said right, none wrong, with one function at the end: a cycle over the two letters, the dictionary's last
-change at frame 8.
+change at frame 7.
 
 The short texts and the alternation are benchmarks (see [Benchmarks](../README.md#benchmarks)).

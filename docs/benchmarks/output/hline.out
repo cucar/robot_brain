@@ -4,54 +4,53 @@ hline:
     BWWWWWB
     BBBBBBB
     BBBBBBB
-  hline showing  1: said - | levels 3 | on the apex 6 | functions 3 | dictionary changed
-  hline showing  2: said 0 | levels 3 | on the apex 5 | functions 4 | dictionary changed
-  hline showing  3: said 0 | levels 3 | on the apex 3 | functions 4 | dictionary changed
-  hline showing  4: said 0 | levels 3 | on the apex 3 | functions 4 | dictionary same
-  hline showing  5: said 0 | levels 3 | on the apex 3 | functions 4 | dictionary same
-  hline showing  6: said 0 | levels 4 | on the apex 2 | functions 5 | dictionary changed
-  hline showing  7: said 0 | levels 4 | on the apex 2 | functions 5 | dictionary changed
-  hline showing  8: said 0 | levels 4 | on the apex 1 | functions 5 | dictionary same
-  hline showing  9: said 0 | levels 4 | on the apex 1 | functions 5 | dictionary same
-  hline showing 10: said 0 | levels 4 | on the apex 1 | functions 5 | dictionary same
-  hline showing 11: said 0 | levels 4 | on the apex 1 | functions 5 | dictionary same
-  hline showing 12: said 0 | levels 4 | on the apex 1 | functions 5 | dictionary same
-  hline showing 13: said 0 | levels 4 | on the apex 1 | functions 5 | dictionary same
-  hline showing 14: said 0 | levels 4 | on the apex 1 | functions 5 | dictionary same
-  hline showing 15: said 0 | levels 4 | on the apex 1 | functions 5 | dictionary same
-  hline showing 16: said 0 | levels 4 | on the apex 1 | functions 5 | dictionary same
-  hline showing 17: said 0 | levels 4 | on the apex 1 | functions 5 | dictionary same
-  hline showing 18: said 0 | levels 4 | on the apex 1 | functions 5 | dictionary same
-  hline showing 19: said 0 | levels 4 | on the apex 1 | functions 5 | dictionary same
-  hline showing 20: said 0 | levels 4 | on the apex 1 | functions 5 | dictionary same
-  hline showing 21: said 0 | levels 4 | on the apex 1 | functions 5 | dictionary same
-  hline showing 22: said 0 | levels 4 | on the apex 1 | functions 5 | dictionary same
-  hline showing 23: said 0 | levels 4 | on the apex 1 | functions 5 | dictionary same
-  hline showing 24: said 0 | levels 4 | on the apex 1 | functions 5 | dictionary same
-  hline showing 25: said 0 | levels 4 | on the apex 1 | functions 5 | dictionary same
-  hline showing 26: said 0 | levels 4 | on the apex 1 | functions 5 | dictionary same
-  hline showing 27: said 0 | levels 4 | on the apex 1 | functions 5 | dictionary same
-  hline showing 28: said 0 | levels 4 | on the apex 1 | functions 5 | dictionary same
-  hline showing 29: said 0 | levels 4 | on the apex 1 | functions 5 | dictionary same
-  hline showing 30: said 0 | levels 4 | on the apex 1 | functions 5 | dictionary same
+  hline showing  1: said - | levels 2 | on the apex 7 | functions 2 | dictionary changed
+  hline showing  2: said 0 | levels 3 | on the apex 5 | functions 3 | dictionary changed
+  hline showing  3: said 0 | levels 4 | on the apex 3 | functions 5 | dictionary changed
+  hline showing  4: said 0 | levels 4 | on the apex 3 | functions 5 | dictionary changed
+  hline showing  5: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
+  hline showing  6: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary changed
+  hline showing  7: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
+  hline showing  8: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
+  hline showing  9: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
+  hline showing 10: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
+  hline showing 11: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
+  hline showing 12: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
+  hline showing 13: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
+  hline showing 14: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
+  hline showing 15: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
+  hline showing 16: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
+  hline showing 17: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
+  hline showing 18: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
+  hline showing 19: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
+  hline showing 20: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
+  hline showing 21: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
+  hline showing 22: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
+  hline showing 23: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
+  hline showing 24: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
+  hline showing 25: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
+  hline showing 26: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
+  hline showing 27: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
+  hline showing 28: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
+  hline showing 29: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
+  hline showing 30: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
   on the apex: 1 calls, 0 bare pixels
-    level 3: 1 calls
-      #16<#12..#268435459x0> at (0, 0) | the call #16 of f4 | f4 | covers [#12<#0..#0x6>@0,0 #14<#12..#268435460x0>@0,1 #12<#0..#0x6>@0,4] | stands for 35 pixels
+    level 4: 1 calls
+      #15@p1(lap=0) at (0, 2) | the call #15 of f15 | f15 | covers [#16@p1(lap=0)@6,2 #14@p0(lap=1)@6,1 B@0,2] | stands for 35 pixels
     relations between what stands on the apex: 0
 NEVERCALLED hline 0 of 5
-  hline: the dictionary last changed at showing 7 (unchanged over the last 23 showings)
+  hline: the dictionary last changed at showing 6 (unchanged over the last 24 showings)
   dictionary: 5 functions
-    f0: a cycle, no origin, interneuron #12
+    f12: origin black, interneuron #12
       black sees black at (+1, +0)   [#0→#0[0, 1, 0]]
-    f1: a cycle, no origin, interneuron #13
+    f13: origin white, interneuron #13
       white sees white at (+1, +0)   [#1→#1[0, 1, 0]]
-    f2: origin the call #12 of f0, interneuron #14
-      the call #12 of f0 sees black at (+0, +1)   [#12→#0[0, 0, 1]]
-      the call #12 of f0 sees black at (+6, +1)   [#12→#0'1[0, 6, 1]]
-      the call #12 of f0 sees the call #13 of f1 at (+1, +1)   [#12→#13[0, 1, 1]]
-      the call #268435459 of no function now sees the call #13 of f1 at (+1, -1)   [#12'1→#13[0, 1, -1]]
-    f3: a cycle, no origin, interneuron #15
-      the call #12 of f0 sees the call #12 of f0 at (+0, +1)   [#12→#12[0, 0, 1]]
-    f4: origin the call #12 of f0, interneuron #16
-      the call #12 of f0 sees the call #14 of f2 at (+0, +1)   [#12→#14[0, 0, 1]]
-      the call #14 of f2 sees the call #268435459 of no function now at (+0, +3)   [#14→#12'1[0, 0, 3]]
+    f14: origin the call #12 of f12, interneuron #14
+      the call #12 of f12 sees the call #12 of f12 at (+0, +1)   [#12→#12[0, 0, 1]]
+    f15: origin the call #16 of f16, interneuron #15
+      the call #16 of f16 sees the call #14 of f14 at (-1, -1)   [#16→#14[0, -1, -1]]
+      the call #14 of f14 sees black at (+0, +1)   [#14→#0[0, 0, 1]]
+      black sees the call #16 of f16 at (+1, +0)   [#0→#16[0, 1, 0]]
+    f16: origin the call #14 of f14, interneuron #16
+      the call #14 of f14 sees the call #13 of f13 at (-1, -1)   [#14→#13[0, -1, -1]]
+      the call #13 of f13 sees black at (+1, +0)   [#13→#0[0, 1, 0]]

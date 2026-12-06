@@ -1,104 +1,246 @@
-/// Decommissioning (R38): an interneuron dies when its last function has left the dictionary and its last
-/// activation, or its subtree's, has left the board; every function that names it leaves with it, and so on up.
+/// Decommissioning & Scrubbing (R38):
+///
+/// An interneuron is queued for decommissioning when its last `FuncDef` leaves (`R18` or
+/// `Inline-Merge` `R54`). After the frame's `connect` and `infer` calls (§7), `reap()` retires
+/// every queued interneuron that has no remaining `FuncDef` and no activation standing on the
+/// board (`D9`):
+/// 1. Marks the neuron dead in `Registry`, clears its state, removes `reach_of`.
+/// 2. Scrubs it from every parent in `used_by`:
+///    - Top-level references: removes dead relations via end-pop / loop-open / Cut-Split
+///      (keeping the longest surviving contiguous segment if >= 1 relation, or cascading
+///      decommissioning onto the parent if empty).
+///    - Lower-stack references (`[W, HBar, SubShape] -> [W, SubShape]`): strips the dead
+///      `NeuronId` frame from surviving relations so no ghost ID can linger.
+/// 3. Batch-forgets all decommissioned IDs across living neurons (`listeners`, `used_by`,
+///    `connections`, `history.edges`, `history.absorbed`, `covered_by`, `hist_index`).
+/// 4. Drops any standing board `Inference` targeting a decommissioned neuron.
 
-use crate::brain::*;
+use std::collections::VecDeque;
+
+use rustc_hash::FxHashSet;
+
+use crate::brain::Brain;
+use crate::dictionary::FuncDef;
 use crate::types::*;
 
-impl Brain {
-    /// Decommission every interneuron on the ledger that is due: no function of it left, and no activation of it
-    /// or of its subtree standing on the board (D9). Its subtree goes in the same pass (R38).
-    pub(crate) fn reap(&mut self) {
-        let fno = self.frame_no;
-        let mut keep = Vec::new();
-        let mut pending = std::mem::take(&mut self.ledger);
-        let (mut cleared, mut dead): (Vec<NeuronId>, Vec<Sym>) = (Vec::new(), Vec::new());
-        while !pending.is_empty() {
-            for c in pending.drain(..) {
-                if !self.thalamus.registry[c].alive || !self.thalamus.dict.list_of_inter(c).is_empty() { self.ledger_due.remove(&c); continue; }
-                // nothing of its subtree can have left the board before the frame it was found standing until
-                if self.ledger_due.get(&c).map_or(false, |d| *d > fno) { keep.push(c); continue; }
-                // it waits while an activation of it, or of any neuron in its subtree, still stands on the board
-                let latest = self.find_latest_standing_over(c, fno);
-                if let Some(t) = latest { self.ledger_due.insert(c, t + self.span_s as FrameNumber + 1); keep.push(c); continue; }
-                self.ledger_due.remove(&c);
-                dead.extend(self.decommission(c));
-                cleared.push(c);
+/// Extract all maximal contiguous surviving relation segments from `def` after removing every
+/// relation whose top-level `end_a` or `end_b` names `dead`.
+fn scrub_top_neuron_from_def(def: &FuncDef, dead: NeuronId) -> Vec<FuncDef> {
+    let k = def.rels.len();
+    if k == 0 {
+        return Vec::new();
+    }
+    let alive_rel: Vec<bool> = def
+        .rels
+        .iter()
+        .map(|r| r.top_a().neuron != dead && r.top_b().neuron != dead)
+        .collect();
+    if alive_rel.iter().all(|&ok| ok) {
+        return vec![def.clone()];
+    }
+    if alive_rel.iter().all(|&ok| !ok) {
+        return Vec::new();
+    }
+
+    let mut segments: Vec<FuncDef> = Vec::new();
+    if def.is_cycle {
+        // Find a removed relation to start cleanly after it, unwrapping the cycle into linear runs.
+        let first_dead = alive_rel.iter().position(|&ok| !ok).unwrap();
+        let mut run_rels = VecDeque::new();
+        let mut run_phases = VecDeque::new();
+        for step in 1..=k {
+            let idx = (first_dead + step) % k;
+            if alive_rel[idx] {
+                if run_phases.is_empty() {
+                    run_phases.push_back(def.phases[idx]);
+                }
+                run_rels.push_back(def.rels[idx].clone());
+                run_phases.push_back(def.phases[(idx + 1) % k]);
+            } else if !run_rels.is_empty() {
+                segments.push(FuncDef {
+                    rels: std::mem::take(&mut run_rels),
+                    phases: std::mem::take(&mut run_phases),
+                    is_cycle: false,
+                });
             }
-            pending = std::mem::take(&mut self.ledger);
         }
-        // the neurons are cleared and their poses forgotten in one batch (R38)
-        if !cleared.is_empty() { self.reach_most = self.reach_of.values().map(|p| p[0]).max().unwrap_or(1); }
-        self.thalamus.decommission_neurons(cleared, dead);
-        self.ledger = keep;
-        self.retired_funcs.retain(|_, (_, until)| *until >= fno);
+        if !run_rels.is_empty() {
+            segments.push(FuncDef {
+                rels: run_rels,
+                phases: run_phases,
+                is_cycle: false,
+            });
+        }
+    } else {
+        let mut run_rels = VecDeque::new();
+        let mut run_phases = VecDeque::new();
+        for idx in 0..k {
+            if alive_rel[idx] {
+                if run_phases.is_empty() {
+                    run_phases.push_back(def.phases[idx]);
+                }
+                run_rels.push_back(def.rels[idx].clone());
+                run_phases.push_back(def.phases[idx + 1]);
+            } else if !run_rels.is_empty() {
+                segments.push(FuncDef {
+                    rels: std::mem::take(&mut run_rels),
+                    phases: std::mem::take(&mut run_phases),
+                    is_cycle: false,
+                });
+            }
+        }
+        if !run_rels.is_empty() {
+            segments.push(FuncDef {
+                rels: run_rels,
+                phases: run_phases,
+                is_cycle: false,
+            });
+        }
+    }
+    segments
+}
+
+/// Strip `dead` from any non-top (lower) stack positions inside `def`'s surviving relations.
+fn strip_lower_stack_neuron(def: &mut FuncDef, dead: NeuronId) {
+    for rel in &mut def.rels {
+        if rel.end_a.len() > 1 {
+            let top_idx = rel.end_a.len() - 1;
+            let mut idx = 0;
+            rel.end_a.retain(|f| {
+                let keep = idx == top_idx || f.neuron != dead;
+                idx += 1;
+                keep
+            });
+        }
+        if rel.end_b.len() > 1 {
+            let top_idx = rel.end_b.len() - 1;
+            let mut idx = 0;
+            rel.end_b.retain(|f| {
+                let keep = idx == top_idx || f.neuron != dead;
+                idx += 1;
+                keep
+            });
+        }
+    }
+}
+
+impl Brain {
+    /// Queue an interneuron whose definitions have emptied for `R38` decommissioning.
+    pub(crate) fn queue_decommission(&mut self, inter: NeuronId) {
+        if !self.ledger.contains(&inter) {
+            self.ledger.push(inter);
+        }
     }
 
-    /// The latest frame at which an activation of `c` or of any neuron in its subtree (every interneuron of a
-    /// function that names `c`, and so on up) stands on the board. Read from what stands: an activation counts where
-    /// its neuron reaches `c` going down, through the nodes of the functions it is the interneuron of (R38).
-    fn find_latest_standing_over(&self, c: NeuronId, fno: FrameNumber) -> Option<FrameNumber> {
-        let mut by_n: rustc_hash::FxHashMap<NeuronId, FrameNumber> = rustc_hash::FxHashMap::default();
-        for a in self.thalamus.frames.iter().flat_map(|f| f.acts.iter()) {
-            if !self.stands(a, fno) { continue; }
-            let e = by_n.entry(a.neuron).or_insert(a.pos[0] as FrameNumber);
-            if (a.pos[0] as FrameNumber) > *e { *e = a.pos[0] as FrameNumber; }
-        }
-        // the neurons known to reach `c` going down, and those known not to
-        let mut yes: rustc_hash::FxHashSet<NeuronId> = rustc_hash::FxHashSet::default();
-        let mut no: rustc_hash::FxHashSet<NeuronId> = rustc_hash::FxHashSet::default();
-        yes.insert(c);
-        let mut best: Option<FrameNumber> = None;
-        for (&n, &t) in &by_n {
-            if best.map_or(false, |b| b >= t) { continue; }
-            if self.reaches_down(n, &mut yes, &mut no) { best = Some(t); }
-        }
-        best
+    /// Whether any activation of `neuron` currently stands on the board.
+    fn board_has_neuron(&self, neuron: NeuronId) -> bool {
+        self.thalamus.board.activations.values().any(|a| a.neuron == neuron)
     }
 
-    /// Whether `n` reaches a neuron of `yes` going down: it is one, or the interneuron of a function one of whose
-    /// nodes is one, and so on down. What it learns is kept in `yes` and `no`.
-    fn reaches_down(&self, n: NeuronId, yes: &mut rustc_hash::FxHashSet<NeuronId>, no: &mut rustc_hash::FxHashSet<NeuronId>) -> bool {
-        if yes.contains(&n) { return true; }
-        if no.contains(&n) { return false; }
-        // depth first, each neuron once per question
-        let mut seen: rustc_hash::FxHashSet<NeuronId> = rustc_hash::FxHashSet::default();
-        let mut stack = vec![n];
-        seen.insert(n);
-        let mut found = false;
-        while let Some(m) = stack.pop() {
-            if yes.contains(&m) { found = true; break; }
-            if no.contains(&m) { continue; }
-            for &id in self.thalamus.dict.list_of_inter(m) {
-                let Some(f) = self.thalamus.dict.get(id) else { continue };
-                if f.inter != Some(m) { continue; }
-                for &s in &f.nodes {
-                    let k = self.thalamus.dict.find_neuron_of(s);
-                    if seen.insert(k) { stack.push(k); }
+    /// Decommission every interneuron on `self.ledger` that has no remaining `FuncDef` and no
+    /// standing activation on the board (`R38`), cascading parent scrubbing & lower-stack cleanup.
+    pub(crate) fn reap(&mut self) {
+        if self.ledger.is_empty() {
+            return;
+        }
+        let mut keep: Vec<NeuronId> = Vec::new();
+        let mut pending: Vec<NeuronId> = std::mem::take(&mut self.ledger);
+        let mut newly_dead: Vec<NeuronId> = Vec::new();
+        let mut seen_pending: FxHashSet<NeuronId> = pending.iter().copied().collect();
+
+        while let Some(c) = pending.pop() {
+            if !self.thalamus.registry.is_alive(c) {
+                continue;
+            }
+            if !self.thalamus.defs_of(c).is_empty() {
+                continue;
+            }
+            if self.board_has_neuron(c) {
+                if !keep.contains(&c) {
+                    keep.push(c);
+                }
+                continue;
+            }
+
+            // Collect `used_by` parents before clearing `c`
+            let parents: Vec<NeuronId> = self
+                .thalamus
+                .neuron(c)
+                .map(|n| n.used_by.iter().map(|&(p, _)| p).collect())
+                .unwrap_or_default();
+
+            self.thalamus.registry.mark_dead(c);
+            self.alive = self.alive.saturating_sub(1);
+            self.reach_of.remove(&c);
+            if let Some(n) = self.thalamus.neuron_mut(c) {
+                n.clear();
+            }
+            newly_dead.push(c);
+
+            // Scrub `c` from every parent in `used_by` (both top-level and lower-stack)
+            for parent_id in parents {
+                if !self.thalamus.registry.is_alive(parent_id) {
+                    continue;
+                }
+                let old_refs: Vec<NeuronId> = self
+                    .thalamus
+                    .neuron(parent_id)
+                    .map(|n| {
+                        n.defs
+                            .iter()
+                            .flat_map(|d| d.referenced_neurons().into_iter().map(|(id, _)| id))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+
+                let became_empty = {
+                    let Some(p) = self.thalamus.neuron_mut(parent_id) else {
+                        continue;
+                    };
+                    let mut new_defs: Vec<FuncDef> = Vec::with_capacity(p.defs.len());
+                    for def in &p.defs {
+                        let mut segs = scrub_top_neuron_from_def(def, c);
+                        if segs.is_empty() {
+                            continue;
+                        }
+                        // If a top-level cut split `def` into multiple segments, retain the longest
+                        // surviving segment on `parent_id` (preserving its `phase_id`s & `RelId`s).
+                        segs.sort_by(|a, b| b.rels.len().cmp(&a.rels.len()));
+                        let mut best = segs.remove(0);
+                        strip_lower_stack_neuron(&mut best, c);
+                        if !best.is_empty() {
+                            new_defs.push(best);
+                        }
+                    }
+                    p.defs = new_defs;
+                    p.defs.is_empty()
+                };
+
+                self.thalamus.sync_interneuron_indexes(parent_id, &old_refs);
+                if became_empty {
+                    self.last_stats.retired += 1;
+                    if seen_pending.insert(parent_id) {
+                        pending.push(parent_id);
+                    }
                 }
             }
         }
-        if found { yes.insert(n); } else { for m in seen { no.insert(m); } }
-        found
-    }
 
-    /// Decommission one interneuron on the machine's side (R38): it is dead in the registry, and every function that
-    /// names it leaves. Returns its poses, for the neurons to forget.
-    pub(crate) fn decommission(&mut self, c: NeuronId) -> Vec<Sym> {
-        if !self.thalamus.registry[c].alive { return Vec::new(); }
-        self.thalamus.registry.mark_dead(c);
-        self.alive -= 1;
-        self.last_func.remove(&c);
-        self.reach_of.remove(&c);
-        // every function that names it can no longer hold, and leaves (its subtree)
-        for id in self.thalamus.dict.list_naming(c) {
-            if let Some(f) = self.thalamus.dict.remove(id) {
-                self.retire(f);
+        if !newly_dead.is_empty() {
+            let dead_set: FxHashSet<NeuronId> = newly_dead.iter().copied().collect();
+            self.thalamus.dispatch_living(|n| {
+                for &d in &newly_dead {
+                    n.forget_neuron(d);
+                }
+            });
+            for act in self.thalamus.board.activations.values_mut() {
+                if !act.inferences.is_empty() {
+                    act.inferences.retain(|inf| !dead_set.contains(&inf.target_neuron));
+                }
             }
+            self.span_s = self.measure_board_span();
         }
-        let dead = self.thalamus.dict.drop_syms(c);
-        for f in self.thalamus.frames.iter_mut() {
-            for a in f.acts.iter_mut() { a.inferences.retain(|i| !dead.contains(&i.target)); }
-        }
-        dead
+
+        self.ledger = keep;
     }
 }

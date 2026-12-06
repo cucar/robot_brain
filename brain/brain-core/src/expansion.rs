@@ -1,129 +1,171 @@
-/// Expansion (R28), the one reading of a call through its function in the dictionary: from the node its phase
-/// starts at, each node at its position, each node that is an interneuron expanded in turn in its own phase, down
-/// to base symbols. A descent stops where it comes back to an interneuron already on its path (D36).
+/// Origin-Free Expansion (R28):
 ///
-/// Inference, the match, the walk and the index search all read through it.
+/// Expands an inferred `(neuron_id, phase_id)` standing at `at: Pos` down to base `(NeuronId, Pos)`
+/// symbols. Because every `Neuron` owns a monotonic `next_phase_id` across all of its `FuncDef`s,
+/// `phase_id` uniquely identifies both the owning `FuncDef` and the exact anchor bead inside it.
+///
+/// - Open thread: walks backward from `anchor_idx` subtracting `rel.offset` and forward adding `rel.offset`.
+/// - Closed spatial shape (`lap_offset == 0`): walks around the loop from `anchor_idx`.
+/// - Advancing cycle (`lap_offset != 0`): walks backward one full lap from `anchor_idx` at `at`
+///   (and for 1-bead cycles, includes `at - rels[0].offset` so `R49` matching verifies the prior bead).
+/// - Cycle guard stops descent if an interneuron is already on the current expansion path (`D36`).
 
-use crate::dictionary::*;
-use crate::brain::*;
+use crate::brain::Brain;
+use crate::dictionary::FuncDef;
 use crate::types::*;
 
+/// Read the `(neuron, phase_id)` of bead `bead_idx` in `def`.
+#[inline]
+fn bead_symbol(def: &FuncDef, bead_idx: usize) -> (NeuronId, PhaseId) {
+    if bead_idx < def.rels.len() {
+        let top = def.rels[bead_idx].top_a();
+        (top.neuron, top.phase_id)
+    } else {
+        let top = def.rels[bead_idx - 1].top_b();
+        (top.neuron, top.phase_id)
+    }
+}
 
 impl Brain {
-    /// The function an interneuron is read through when nothing fired it there: the one that fired it last, or
-    /// any of its functions (R28).
-    /// The function a call in its phase expands through (D8, D36, R28): of its interneuron's functions, the one with
-    /// a node of each of the two nodes its phase names, since an interneuron never holds two functions over the
-    /// same neurons (R43); else one with a node of its start neuron; else any of its functions.
-    pub(crate) fn find_function_for(&self, s: Sym) -> Option<&Func> {
-        let n = self.thalamus.dict.find_neuron_of(s);
-        let Some(p) = self.thalamus.dict.find_pose(s) else { return self.find_function_of(n) };
-        let fs: Vec<&Func> = self.thalamus.dict.list_of_inter(n).iter().filter_map(|id| self.thalamus.dict.get(*id)).collect();
-        let has = |f: &Func, m: Sym| f.find_node(m).is_some();
-        fs.iter().copied().find(|f| has(f, p.from) && has(f, p.to))
-            .or_else(|| fs.iter().copied().find(|f| has(f, p.from)))
-            .or_else(|| self.find_function_of(n))
-    }
-
-    pub(crate) fn find_function_of(&self, n: NeuronId) -> Option<&Func> {
-        (if self.frozen { self.frozen_last_func.get(&n).or_else(|| self.last_func.get(&n)) } else { self.last_func.get(&n) }).and_then(|id| self.find_function(*id)).or_else(|| self.thalamus.dict.list_of_inter(n).first().and_then(|id| self.thalamus.dict.get(*id)))
-    }
-
-    /// Expand a call in its phase standing at `at`, one expansion down (R28): the function it is read through, and
-    /// each node at its position. None for a base neuron, and for a call no function can be read for.
-    pub(crate) fn expand_once(&self, s: Sym, at: Pos, open: bool) -> Option<(FuncId, Vec<(Sym, Pos)>)> {
-        let n = self.thalamus.dict.find_neuron_of(s);
-        if self.thalamus.registry.get(n).map_or(true, |nn| nn.kind != Kind::Inter) { return None; }
-        let f = self.find_function_for(s)?;
-        let phase = self.thalamus.dict.find_pose(s);
-        // it is read from the node its phase starts at, at the call's position (R36, D37)
-        let root = phase.and_then(|p| f.find_node(p.from)).unwrap_or(0);
-        let lay = f.lay_out_from(root);
-        let stand = |p: &Pos, k: i32, l: &Pos| Pos::make(at.len().max(p.len()).max(l.len()), |d| at[d] + p[d] + k * l[d]);
-        let zero = Pos::zero();
-        let mut out: Vec<(Sym, Pos)> = f.nodes.iter().enumerate().map(|(i, m)| (*m, stand(&lay.position[i], 0, &zero))).collect();
-        let Some((_, ua, ub, off)) = lay.closing else { return Some((f.id, out)) };
-        if !open {
-            // the phase says its laps: the cycle is read back from the node the phase starts at, lap after lap, to
-            // the node it ends at (D53)
-            let order = f.place_back(root);
-            let Some(l) = f.find_lap() else { return Some((f.id, out)) };
-            if order.is_empty() { return Some((f.id, out)); }
-            let to = phase.and_then(|p| f.find_node(p.to)).unwrap_or(order[order.len() - 1].0);
-            let total = f.stretch(root, to, phase.map_or(0, |p| p.laps));
-            let c = order.len();
-            out.retain(|(m, _)| !order.iter().any(|(v, _)| f.nodes[*v] == *m));
-            for i in 0..total {
-                let ((v, back), k) = (&order[i % c], (i / c) as i32);
-                out.push((f.nodes[*v], stand(back, k, &l)));
+    /// Find the `FuncDef` on interneuron `neuron` owning `phase_id` and the anchor bead index.
+    /// Falls back to the first definition's bead 0 if `phase_id` was removed by Leave/Cut-Split.
+    fn find_def_and_anchor(&self, neuron: NeuronId, phase_id: PhaseId) -> Option<(&FuncDef, usize)> {
+        let n = self.thalamus.neuron(neuron)?;
+        for def in &n.defs {
+            if let Some(idx) = def.phases.iter().position(|&p| p == phase_id) {
+                return Some((def, idx));
             }
-            return Some((f.id, out));
         }
-        // the phase leaves its laps open, as a call a connection names does (D25): the cycle is read round while the
-        // node it reaches has something to land on in the frames that have happened, and beyond them once more
-        // (D54, D15)
-        // one lap: from the node the closing relation reaches to the node it leaves, then the closing relation again
-        let lap = lay.position[ua].plus(&off).minus(&lay.position[ub]);
-        let path: Vec<usize> = Func::find_tree_path(&lay, ub, ua).iter().map(|s| s.2).collect();
-        // a closed shape comes back to the activation it started at: its lap advances nowhere, so it has no laps to read
-        if lap.is_zero() { return Some((f.id, out)); }
-        for k in 1i32.. {
-            assert!(k <= MAX_LAPS as i32, "an inferred cycle was read back more than {} laps", MAX_LAPS);
-            let reached = stand(&lay.position[ub], k, &lap);
-            let happened = (reached[0] as i64) <= self.frame_no;
-            let go = if happened { self.has_stood(f.nodes[ub], &reached) } else { k == 1 };
-            if !go { break; }
-            // past the first round, the lap before it: from the node the last round reached, round to the node
-            // the closing relation leaves
-            if k > 1 { for &v in &path { if v != ub { out.push((f.nodes[v], stand(&lay.position[v], k - 1, &lap))); } } }
-            out.push((f.nodes[ub], reached));
-        }
-        Some((f.id, out))
+        n.defs.first().map(|d| (d, 0))
     }
 
-    /// Expand a call in its phase all the way down (R28).
-    ///
-    /// `open` says whether the call's own phase leaves its laps open; each call below it is read in its own phase.
-    /// `visit` is handed each node with its position and the interneurons of the calls above it, the call's own
-    /// first, and says whether the expansion goes on through that node.
-    /// `deps` takes each function the expansion was read through.
-    pub(crate) fn walk_expansion(&self, s: Sym, at: Pos, open: bool, path: &mut Vec<NeuronId>, deps: &mut Vec<FuncId>, visit: &mut dyn FnMut(Sym, Pos, &[NeuronId]) -> bool) {
-        let n = self.thalamus.dict.find_neuron_of(s);
-        if path.contains(&n) { return; }
-        assert!(path.len() <= MAX_CALL_DEPTH, "an expansion went through more than {} calls, one under another", MAX_CALL_DEPTH);
-        let Some((fid, nodes)) = self.expand_once(s, at, open) else { return };
-        deps.push(fid);
-        path.push(n);
-        for (m, q) in nodes {
-            if visit(m, q, path) { self.walk_expansion(m, q, false, path, deps, visit); }
+    /// Expand `(neuron, phase_id)` standing at `at` one level down into `(child_neuron, child_phase, child_pos)`.
+    /// Returns `None` for base neurons or interneurons with no living `FuncDef`.
+    pub(crate) fn expand_once(
+        &self,
+        neuron: NeuronId,
+        phase_id: PhaseId,
+        at: &Pos,
+    ) -> Option<Vec<(NeuronId, PhaseId, Pos)>> {
+        if self.thalamus.registry.get(neuron)?.kind != Kind::Inter {
+            return None;
         }
-        path.pop();
+        let (def, anchor_idx) = self.find_def_and_anchor(neuron, phase_id)?;
+        let m = def.phases.len();
+        if m == 0 || def.rels.is_empty() {
+            return None;
+        }
+
+        let mut out: Vec<(NeuronId, PhaseId, Pos)> = Vec::with_capacity(m + 1);
+        if !def.is_cycle {
+            // Open thread: anchor_idx sits at `at`; walk backward and forward.
+            let mut positions: Vec<Pos> = vec![Pos::zero(); m];
+            positions[anchor_idx] = at.clone();
+            for i in (0..anchor_idx).rev() {
+                positions[i] = positions[i + 1].minus(&def.rels[i].offset);
+            }
+            for i in anchor_idx..(m - 1) {
+                positions[i + 1] = positions[i].plus(&def.rels[i].offset);
+            }
+            for i in 0..m {
+                let (cn, cp) = bead_symbol(def, i);
+                out.push((cn, cp, positions[i].clone()));
+            }
+        } else if def.is_closed_shape() {
+            // Closed spatial shape (`lap_offset == 0`): walk forward around the polygon once.
+            let mut cur_idx = anchor_idx;
+            let mut cur_pos = at.clone();
+            for _ in 0..m {
+                let (cn, cp) = bead_symbol(def, cur_idx);
+                out.push((cn, cp, cur_pos.clone()));
+                cur_pos = cur_pos.plus(&def.rels[cur_idx].offset);
+                cur_idx = (cur_idx + 1) % m;
+            }
+        } else {
+            // Advancing cycle (`lap_offset != 0`, e.g. `x -> y -> x` or `W -> W`):
+            // `anchor_idx` stands at `at`; walk backward around the cycle so `R49` matching
+            // checks the preceding step(s) that lead into `at`.
+            let (an, ap) = bead_symbol(def, anchor_idx);
+            out.push((an, ap, at.clone()));
+            if m == 1 {
+                // 1-bead advancing loop (e.g., `W -> W`): include the immediately preceding bead.
+                let prev_pos = at.minus(&def.rels[0].offset);
+                out.push((an, ap, prev_pos));
+            } else {
+                let mut cur_idx = anchor_idx;
+                let mut cur_pos = at.clone();
+                for _ in 0..(m - 1) {
+                    let prev_idx = (cur_idx + m - 1) % m;
+                    cur_pos = cur_pos.minus(&def.rels[prev_idx].offset);
+                    let (pn, pp) = bead_symbol(def, prev_idx);
+                    out.push((pn, pp, cur_pos.clone()));
+                    cur_idx = prev_idx;
+                }
+            }
+        }
+        Some(out)
     }
 
-    /// Expand an inferred pose standing at `at` to base symbols at their positions (R28, R36), reading nothing
-    /// before frame `from`.
-    pub fn expand_from(&self, s: Sym, at: Pos, from: FrameNumber) -> Vec<(NeuronId, Pos)> {
+    /// Expand `(neuron, phase_id)` standing at `at` recursively down to base symbols `(NeuronId, Pos)`,
+    /// pruning any subtree before frame `from`.
+    pub fn expand_from(
+        &self,
+        neuron: NeuronId,
+        phase_id: PhaseId,
+        at: Pos,
+        from: FrameNumber,
+    ) -> Vec<(NeuronId, Pos)> {
         let mut out: Vec<(NeuronId, Pos)> = Vec::new();
-        if (at[0] as i64) < from { return out; }
-        let n = self.thalamus.dict.find_neuron_of(s);
-        let Some(nn) = self.thalamus.registry.get(n) else { return out };
-        if !nn.alive { return out; }
-        if nn.kind != Kind::Inter { out.push((n, at)); return out; }
-        // an inferred call is named by a connection, which leaves its laps open (D25)
-        self.walk_expansion(s, at, true, &mut Vec::new(), &mut Vec::new(), &mut |m, q, _| {
-            // an expansion reads back from where it stands, so nothing under a node before `from` is at or after it
-            if (q[0] as i64) < from { return false; }
-            let nm = self.thalamus.dict.find_neuron_of(m);
-            let Some(mm) = self.thalamus.registry.get(nm) else { return false };
-            if !mm.alive { return false; }
-            if mm.kind != Kind::Inter { out.push((nm, q)); return false; }
-            true
-        });
+        if (at[0] as FrameNumber) < from {
+            return out;
+        }
+        let Some(facts) = self.thalamus.registry.get(neuron) else {
+            return out;
+        };
+        if !facts.alive {
+            return out;
+        }
+        if facts.kind != Kind::Inter {
+            out.push((neuron, at));
+            return out;
+        }
+        let mut path: Vec<NeuronId> = Vec::new();
+        self.expand_recursive(neuron, phase_id, &at, from, &mut path, &mut out);
         out
     }
 
-    /// What an inferred call standing at `at` expands to, one expansion down (R49, R28).
-    pub(crate) fn list_nodes_at(&self, s: Sym, at: Pos) -> Vec<(Sym, Pos)> {
-        self.expand_once(s, at, true).map_or(Vec::new(), |(_, nodes)| nodes)
+    fn expand_recursive(
+        &self,
+        neuron: NeuronId,
+        phase_id: PhaseId,
+        at: &Pos,
+        from: FrameNumber,
+        path: &mut Vec<NeuronId>,
+        out: &mut Vec<(NeuronId, Pos)>,
+    ) {
+        if path.contains(&neuron) || path.len() >= MAX_CALL_DEPTH {
+            return;
+        }
+        let Some(children) = self.expand_once(neuron, phase_id, at) else {
+            return;
+        };
+        path.push(neuron);
+        for (cn, cp, cpos) in children {
+            if (cpos[0] as FrameNumber) < from {
+                continue;
+            }
+            let Some(facts) = self.thalamus.registry.get(cn) else {
+                continue;
+            };
+            if !facts.alive {
+                continue;
+            }
+            if facts.kind != Kind::Inter {
+                out.push((cn, cpos));
+            } else {
+                self.expand_recursive(cn, cp, &cpos, from, path, out);
+            }
+        }
+        path.pop();
     }
 }

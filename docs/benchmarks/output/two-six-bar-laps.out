@@ -2,39 +2,39 @@ lap: 30 cycles of 6 bars
   A moves per cycle: UDDUUD
   B moves per cycle: UUDDUD
 CYCLE 1 | neurons 9 | functions 1 | highest call level in the cycle 1 | the dictionary last changed at frame 6 | right A 60.00%, B 20.00%
-CYCLE 2 | neurons 11 | functions 3 | highest call level in the cycle 1 | the dictionary last changed at frame 9 | right A 100.00%, B 66.67%
-CYCLE 3 | neurons 13 | functions 5 | highest call level in the cycle 1 | the dictionary last changed at frame 16 | right A 100.00%, B 66.67%
-CYCLE 4 | neurons 14 | functions 6 | highest call level in the cycle 2 | the dictionary last changed at frame 24 | right A 100.00%, B 66.67%
-CYCLE 5 | neurons 19 | functions 11 | highest call level in the cycle 2 | the dictionary last changed at frame 29 | right A 100.00%, B 83.33%
-CYCLE 6 | neurons 17 | functions 8 | highest call level in the cycle 2 | the dictionary last changed at frame 35 | right A 100.00%, B 100.00%
-CYCLE 7 | neurons 16 | functions 8 | highest call level in the cycle 2 | the dictionary last changed at frame 38 | right A 100.00%, B 83.33%
-CYCLE 8 | neurons 16 | functions 8 | highest call level in the cycle 2 | the dictionary last changed at frame 38 | right A 100.00%, B 83.33%
-CYCLE 9 | neurons 17 | functions 9 | highest call level in the cycle 3 | the dictionary last changed at frame 54 | right A 100.00%, B 100.00%
-CYCLE 10 | neurons 19 | functions 11 | highest call level in the cycle 3 | the dictionary last changed at frame 58 | right A 100.00%, B 100.00%
-CYCLE 11 | neurons 18 | functions 10 | highest call level in the cycle 3 | the dictionary last changed at frame 61 | right A 100.00%, B 100.00%
-CYCLE 12 | neurons 18 | functions 10 | highest call level in the cycle 3 | the dictionary last changed at frame 61 | right A 100.00%, B 100.00%
-CYCLE 13 | neurons 19 | functions 11 | highest call level in the cycle 4 | the dictionary last changed at frame 78 | right A 100.00%, B 100.00%
-CYCLE 14 | neurons 20 | functions 12 | highest call level in the cycle 4 | the dictionary last changed at frame 82 | right A 100.00%, B 100.00%
-CYCLE 15 | neurons 20 | functions 12 | highest call level in the cycle 4 | the dictionary last changed at frame 82 | right A 100.00%, B 100.00%
-CYCLE 16 | neurons 22 | functions 14 | highest call level in the cycle 5 | the dictionary last changed at frame 96 | right A 100.00%, B 100.00%
-CYCLE 17 | neurons 22 | functions 13 | highest call level in the cycle 5 | the dictionary last changed at frame 100 | right A 100.00%, B 100.00%
-CYCLE 18 | neurons 22 | functions 13 | highest call level in the cycle 5 | the dictionary last changed at frame 100 | right A 100.00%, B 100.00%
-CYCLE 19 | neurons 21 | functions 13 | highest call level in the cycle 5 | the dictionary last changed at frame 100 | right A 100.00%, B 100.00%
-CYCLE 20 | neurons 21 | functions 13 | highest call level in the cycle 5 | the dictionary last changed at frame 100 | right A 100.00%, B 100.00%
-CYCLE 21 | neurons 21 | functions 13 | highest call level in the cycle 5 | the dictionary last changed at frame 100 | right A 100.00%, B 100.00%
-CYCLE 22 | neurons 21 | functions 13 | highest call level in the cycle 5 | the dictionary last changed at frame 100 | right A 100.00%, B 100.00%
-CYCLE 23 | neurons 21 | functions 13 | highest call level in the cycle 5 | the dictionary last changed at frame 100 | right A 100.00%, B 100.00%
-CYCLE 24 | neurons 21 | functions 13 | highest call level in the cycle 5 | the dictionary last changed at frame 100 | right A 100.00%, B 100.00%
-CYCLE 25 | neurons 21 | functions 13 | highest call level in the cycle 5 | the dictionary last changed at frame 100 | right A 100.00%, B 100.00%
-CYCLE 26 | neurons 21 | functions 13 | highest call level in the cycle 5 | the dictionary last changed at frame 100 | right A 100.00%, B 100.00%
-CYCLE 27 | neurons 21 | functions 13 | highest call level in the cycle 5 | the dictionary last changed at frame 100 | right A 100.00%, B 100.00%
-CYCLE 28 | neurons 21 | functions 13 | highest call level in the cycle 5 | the dictionary last changed at frame 100 | right A 100.00%, B 100.00%
-CYCLE 29 | neurons 21 | functions 13 | highest call level in the cycle 5 | the dictionary last changed at frame 100 | right A 100.00%, B 100.00%
-CYCLE 30 | neurons 21 | functions 13 | highest call level in the cycle 5 | the dictionary last changed at frame 100 | right A 100.00%, B 100.00%
-inference A: right 177 of 179 | every bar right from cycle 2
+CYCLE 2 | neurons 10 | functions 2 | highest call level in the cycle 2 | the dictionary last changed at frame 12 | right A 100.00%, B 66.67%
+CYCLE 3 | neurons 11 | functions 3 | highest call level in the cycle 2 | the dictionary last changed at frame 16 | right A 83.33%, B 50.00%
+CYCLE 4 | neurons 12 | functions 4 | highest call level in the cycle 4 | the dictionary last changed at frame 23 | right A 100.00%, B 50.00%
+CYCLE 5 | neurons 13 | functions 5 | highest call level in the cycle 5 | the dictionary last changed at frame 30 | right A 100.00%, B 83.33%
+CYCLE 6 | neurons 13 | functions 5 | highest call level in the cycle 5 | the dictionary last changed at frame 36 | right A 100.00%, B 83.33%
+CYCLE 7 | neurons 13 | functions 5 | highest call level in the cycle 5 | the dictionary last changed at frame 36 | right A 100.00%, B 83.33%
+CYCLE 8 | neurons 13 | functions 5 | highest call level in the cycle 5 | the dictionary last changed at frame 36 | right A 100.00%, B 83.33%
+CYCLE 9 | neurons 13 | functions 5 | highest call level in the cycle 5 | the dictionary last changed at frame 36 | right A 100.00%, B 83.33%
+CYCLE 10 | neurons 13 | functions 5 | highest call level in the cycle 5 | the dictionary last changed at frame 36 | right A 100.00%, B 83.33%
+CYCLE 11 | neurons 13 | functions 5 | highest call level in the cycle 5 | the dictionary last changed at frame 66 | right A 100.00%, B 66.67%
+CYCLE 12 | neurons 13 | functions 5 | highest call level in the cycle 5 | the dictionary last changed at frame 66 | right A 100.00%, B 66.67%
+CYCLE 13 | neurons 13 | functions 5 | highest call level in the cycle 5 | the dictionary last changed at frame 66 | right A 100.00%, B 83.33%
+CYCLE 14 | neurons 13 | functions 5 | highest call level in the cycle 5 | the dictionary last changed at frame 66 | right A 100.00%, B 83.33%
+CYCLE 15 | neurons 13 | functions 5 | highest call level in the cycle 5 | the dictionary last changed at frame 66 | right A 100.00%, B 83.33%
+CYCLE 16 | neurons 13 | functions 5 | highest call level in the cycle 5 | the dictionary last changed at frame 66 | right A 100.00%, B 83.33%
+CYCLE 17 | neurons 13 | functions 5 | highest call level in the cycle 5 | the dictionary last changed at frame 66 | right A 100.00%, B 83.33%
+CYCLE 18 | neurons 13 | functions 5 | highest call level in the cycle 5 | the dictionary last changed at frame 66 | right A 100.00%, B 83.33%
+CYCLE 19 | neurons 13 | functions 5 | highest call level in the cycle 5 | the dictionary last changed at frame 66 | right A 100.00%, B 83.33%
+CYCLE 20 | neurons 13 | functions 5 | highest call level in the cycle 5 | the dictionary last changed at frame 66 | right A 100.00%, B 83.33%
+CYCLE 21 | neurons 13 | functions 5 | highest call level in the cycle 5 | the dictionary last changed at frame 66 | right A 100.00%, B 83.33%
+CYCLE 22 | neurons 13 | functions 5 | highest call level in the cycle 5 | the dictionary last changed at frame 66 | right A 100.00%, B 83.33%
+CYCLE 23 | neurons 13 | functions 5 | highest call level in the cycle 5 | the dictionary last changed at frame 66 | right A 100.00%, B 83.33%
+CYCLE 24 | neurons 13 | functions 5 | highest call level in the cycle 5 | the dictionary last changed at frame 66 | right A 100.00%, B 83.33%
+CYCLE 25 | neurons 13 | functions 5 | highest call level in the cycle 5 | the dictionary last changed at frame 66 | right A 100.00%, B 83.33%
+CYCLE 26 | neurons 13 | functions 5 | highest call level in the cycle 5 | the dictionary last changed at frame 66 | right A 100.00%, B 83.33%
+CYCLE 27 | neurons 13 | functions 5 | highest call level in the cycle 5 | the dictionary last changed at frame 66 | right A 100.00%, B 83.33%
+CYCLE 28 | neurons 13 | functions 5 | highest call level in the cycle 5 | the dictionary last changed at frame 66 | right A 100.00%, B 83.33%
+CYCLE 29 | neurons 13 | functions 5 | highest call level in the cycle 5 | the dictionary last changed at frame 66 | right A 100.00%, B 83.33%
+CYCLE 30 | neurons 13 | functions 5 | highest call level in the cycle 5 | the dictionary last changed at frame 66 | right A 100.00%, B 83.33%
+inference A: right 176 of 179 | every bar right from cycle 4
   A cycle  1: -RWWRR
   A cycle  2: RRRRRR
-  A cycle  3: RRRRRR
+  A cycle  3: WRRRRR
   A cycle  4: RRRRRR
   A cycle  5: RRRRRR
   A cycle  6: RRRRRR
@@ -62,75 +62,55 @@ inference A: right 177 of 179 | every bar right from cycle 2
   A cycle 28: RRRRRR
   A cycle 29: RRRRRR
   A cycle 30: RRRRRR
-inference B: right 166 of 179 | every bar right from cycle 9
+inference B: right 139 of 179 | every bar right from cycle never
   B cycle  1: -WRWWW
-  B cycle  2: RRRRWW
-  B cycle  3: WRRRRW
-  B cycle  4: WRRRRW
+  B cycle  2: RWRRWR
+  B cycle  3: WWRRWR
+  B cycle  4: WWRRWR
   B cycle  5: WRRRRR
-  B cycle  6: RRRRRR
+  B cycle  6: WRRRRR
   B cycle  7: WRRRRR
   B cycle  8: WRRRRR
-  B cycle  9: RRRRRR
-  B cycle 10: RRRRRR
-  B cycle 11: RRRRRR
-  B cycle 12: RRRRRR
-  B cycle 13: RRRRRR
-  B cycle 14: RRRRRR
-  B cycle 15: RRRRRR
-  B cycle 16: RRRRRR
-  B cycle 17: RRRRRR
-  B cycle 18: RRRRRR
-  B cycle 19: RRRRRR
-  B cycle 20: RRRRRR
-  B cycle 21: RRRRRR
-  B cycle 22: RRRRRR
-  B cycle 23: RRRRRR
-  B cycle 24: RRRRRR
-  B cycle 25: RRRRRR
-  B cycle 26: RRRRRR
-  B cycle 27: RRRRRR
-  B cycle 28: RRRRRR
-  B cycle 29: RRRRRR
-  B cycle 30: RRRRRR
-recognition: 13 functions | the dictionary last changed at frame 100
-NEVERCALLED 0 of 13
-  combination calls per frame, per cycle: 1:000000 2:101011 3:111111 4:111111 5:111111 6:111111 7:111111 8:111111 9:111111 10:111111 11:111111 12:111111 13:111111 14:111111 15:111111 16:111111 17:111111 18:111111 19:111111 20:111111 21:111111 22:111111 23:111111 24:111111 25:111111 26:111111 27:111111 28:111111 29:111111 30:111111
-  one call on the apex stands for A's six bars of a lap: from lap 13 (18 of 30 laps)
-  one call on the apex stands for B's six bars of a lap: from lap 13 (18 of 30 laps)
-  one call on the apex stands for every channel's six bars of a lap: from lap 13 (18 of 30 laps)
-  A: bar 6 of cycle 29 (frame 174) first comes under a level-3 call at frame 174
-  B: bar 6 of cycle 29 (frame 174) first comes under a level-3 call at frame 174
-  dictionary: level 1 | across the channels in time | 1 | with a call in the last cycle 0
-  dictionary: level 1 | association between bars | 4 | with a call in the last cycle 4
-  dictionary: level 2 | over the combination calls | 3 | with a call in the last cycle 3
-  dictionary: level 3 | across the channels in time | 2 | with a call in the last cycle 2
-  dictionary: level 4 | across the channels in time | 2 | with a call in the last cycle 2
+  B cycle  9: WRRRRR
+  B cycle 10: WRRRRR
+  B cycle 11: WRRRRW
+  B cycle 12: WRWRRR
+  B cycle 13: WRRRRR
+  B cycle 14: WRRRRR
+  B cycle 15: WRRRRR
+  B cycle 16: WRRRRR
+  B cycle 17: WRRRRR
+  B cycle 18: WRRRRR
+  B cycle 19: WRRRRR
+  B cycle 20: WRRRRR
+  B cycle 21: WRRRRR
+  B cycle 22: WRRRRR
+  B cycle 23: WRRRRR
+  B cycle 24: WRRRRR
+  B cycle 25: WRRRRR
+  B cycle 26: WRRRRR
+  B cycle 27: WRRRRR
+  B cycle 28: WRRRRR
+  B cycle 29: WRRRRR
+  B cycle 30: WRRRRR
+recognition: 5 functions | the dictionary last changed at frame 66
+NEVERCALLED 0 of 5
+  combination calls per frame, per cycle: 1:000000 2:000000 3:000000 4:000000 5:000000 6:000000 7:000000 8:000000 9:000000 10:000000 11:000000 12:000000 13:000000 14:000000 15:000000 16:000000 17:000000 18:000000 19:000000 20:000000 21:000000 22:000000 23:000000 24:000000 25:000000 26:000000 27:000000 28:000000 29:000000 30:000000
+  one call on the apex stands for A's six bars of a lap: from lap 5 (6 of 30 laps)
+  one call on the apex stands for B's six bars of a lap: never
+  one call on the apex stands for every channel's six bars of a lap: never
+  A: bar 6 of cycle 29 (frame 174) first comes under a level-3 call at frame never
+  B: bar 6 of cycle 29 (frame 174) first comes under a level-3 call at frame 176
+  dictionary: level 1 | across the channels in time | 1 | with a call in the last cycle 1
+  dictionary: level 2 | across the channels in time | 1 | with a call in the last cycle 1
+  dictionary: level 3 | across the channels in time | 1 | with a call in the last cycle 1
+  dictionary: level 4 | across the channels in time | 1 | with a call in the last cycle 1
   dictionary: level 5 | across the channels in time | 1 | with a call in the last cycle 1
-  function f0 | level 1 | nodes A↓, B↑ | relations A↓ → B↑ at t-1
-  function f1 | level 1 | nodes A↑, B↑ | relations A↑ → B↑ at t0 | a call in the last cycle
-  function f2 | level 1 | nodes A↓, B↓ | relations A↓ → B↓ at t0 | a call in the last cycle
-  function f3 | level 1 | nodes A↓, B↑ | relations A↓ → B↑ at t0 | a call in the last cycle
-  function f4 | level 1 | nodes A↑, B↓ | relations A↑ → B↓ at t0 | a call in the last cycle
-  function f6 | level 2 | nodes call(f2), call(f1) | relations call(f2) → call(f1) at t-1 | a call in the last cycle
-  function f8 | level 2 | nodes call(f2), call(f3), call(f1) | relations call(f2) → call(f3) at t-1; call(f3) → call(f1) at t-1; call(f1) → call(f2) at t-1 | a cycle | a call in the last cycle
-  function f10 | level 2 | nodes call(f1), call(f4), call(f2) | relations call(f1) → call(f4) at t-1; call(f4) → call(f2) at t-1 | a call in the last cycle
-  function f12 | level 3 | nodes call(f8), call(f6), call(f10) | relations call(f8) → call(f6) at t-1; call(f6) → call(f10) at t-1 | a call in the last cycle
-  function f13 | level 3 | nodes call(f10), call(f8) | relations call(f10) → call(f8) at t-1 | a call in the last cycle
-  function f14 | level 4 | nodes call(f12), call(f13) | relations call(f12) → call(f13) at t-2 | a call in the last cycle
-  function f15 | level 4 | nodes call(f13), call(f12) | relations call(f13) → call(f12) at t-3 | a call in the last cycle
-  function f16 | level 5 | nodes call(f15), call(f14) | relations call(f15) → call(f14) at t-4; call(f14) → call(f15) at t-2 | a cycle | a call in the last cycle
-  calls on the apex at the last frame: 12 | reaching frames 175-180: 8
-  apex: call of f10 | level 2 | frames {166, 167} | channels 2
-  apex: call of f12 | level 3 | frames {166, 167, 168, 169} | channels 2
-  apex: call of f8 | level 2 | frames {168, 169, 170, 171} | channels 2
-  apex: call of f10 | level 2 | frames {171, 172, 173} | channels 2
-  apex: call of f12 | level 3 | frames {171, 172, 173, 174, 175} | channels 2
-  apex: call of f8 | level 2 | frames {174, 175, 176, 177} | channels 2
-  apex: call of f10 | level 2 | frames {177, 178, 179} | channels 2
-  apex: call of f2 | level 1 | frames {180} | channels 2
-  apex: call of f6 | level 2 | frames {179, 180} | channels 2
-  apex: call of f12 | level 3 | frames {177, 178, 179, 180} | channels 2
-  apex: call of f14 | level 4 | frames {174, 175, 176, 177, 178, 179, 180} | channels 2
-  apex: call of f16 | level 5 | frames {166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180} | channels 2
+  function f9 | level 1 | nodes B↓, A↑ | relations B↓ → A↑ at t1 | a call in the last cycle
+  function f8 | level 2 | nodes A↓, call(f9), B↑ | relations A↓ → call(f9) at t-1; call(f9) → B↑ at t1 | a call in the last cycle
+  function f11 | level 3 | nodes call(f8), B↑ | relations call(f8) → B↑ at t0 | a call in the last cycle
+  function f10 | level 4 | nodes A↓, call(f9), call(f11) | relations A↓ → call(f9) at t0; call(f9) → call(f11) at t-1; call(f11) → A↓ at t1 | a cycle | a call in the last cycle
+  function f12 | level 5 | nodes call(f10), call(f8) | relations call(f10) → call(f8) at t0; call(f8) → call(f10) at t1 | a cycle | a call in the last cycle
+  calls on the apex at the last frame: 1 | reaching frames 175-180: 1
+  apex: call of f12 | level 5 | frames {176, 177, 178, 179, 180} | channels 2
 

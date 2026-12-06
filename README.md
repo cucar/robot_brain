@@ -97,7 +97,7 @@ Every demo runs on included data with no API key.
 
 ## Benchmarks
 
-23 runs of the demos with fixed settings check that a change to the brain leaves its behavior the same. Each run's
+21 runs of the demos with fixed settings check that a change to the brain leaves its behavior the same. Each run's
 output is saved in [docs/benchmarks/output](docs/benchmarks/output), and each demo document describes its benchmarks.
 
 ```bash

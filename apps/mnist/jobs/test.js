@@ -19,8 +19,12 @@
  *
  * usage: node apps/mnist/jobs/test.js [--image-size 7] [--buckets 2] [--per-class 0] [--no-balance]
  *        [--train-images N] [--episodes 1] [--max-test-images 0] [--test-data] [--data <folder>]
- *        [--split] [--silent-black] [--save-brain <label>] [--load-brain <label>] [--disable-learning]
+ *        [--split] [--silent-black] [--h 2048] [--save-brain <label>] [--load-brain <label>] [--disable-learning]
  * With --silent-black a pixel of the lowest value reports nothing, so an image is its white pixels alone.
+ * Where those fall in more than one piece, the job joins the two nearest pieces by a straight line until one is left.
+ * With --h N every neuron's history is N activations deep.
+ * With --max-test-images N a training run tests a copy of the brain with learning off on the first N held-out
+ * test images after each episode.
  * The data folder holds the four raw (gunzipped) MNIST idx files; apps/mnist/data by default.
  */
 import fs from 'node:fs';
@@ -31,7 +35,7 @@ import { Job, runJob, formatFixed } from 'robot-brain';
 const SIDE = 28;
 const DIGITS = 10;
 
-// every neuron's history depth
+// every neuron's history depth, where --h names none
 const DEPTH = 2048;
 
 // the tasks of Split-MNIST, two digits each, trained in this order
@@ -203,6 +207,7 @@ class MnistJob extends Job {
 		this.trainCount = readNumber('--train-images', null);
 		this.episodes = Math.max(readNumber('--episodes', 1), 1);
 		this.maxTestImages = readNumber('--max-test-images', 0);
+		this.depth = readNumber('--h', DEPTH);
 		this.isOnTestData = process.argv.includes('--test-data');
 		this.isSplit = process.argv.includes('--split');
 		this.isBlackSilent = process.argv.includes('--silent-black');
@@ -211,7 +216,7 @@ class MnistJob extends Job {
 	}
 
 	getBrainOptions() {
-		return { h: DEPTH, policy: 'eventsToActions' };
+		return { h: this.depth, policy: 'eventsToActions' };
 	}
 
 	declareChannels() {
@@ -260,7 +265,7 @@ class MnistJob extends Job {
 	}
 
 	printHeader() {
-		console.log(`mnist: ${this.size}x${this.size}, ${this.describePixels()}, ${this.order.length} training images x ${this.episodes} episodes (all taught), test 0, H=${DEPTH}`);
+		console.log(`mnist: ${this.size}x${this.size}, ${this.describePixels()}, ${this.order.length} training images x ${this.episodes} episodes (all taught), test 0, H=${this.depth}`);
 	}
 
 	/**
@@ -268,23 +273,111 @@ class MnistJob extends Job {
 	 */
 	describePixels() {
 		const values = this.buckets === 2 ? 'black and white pixels' : `pixels in ${this.buckets} values`;
-		return this.isBlackSilent ? `${values}, the black ones silent` : values;
+		return this.isBlackSilent ? `${values}, the black ones silent, the rest joined into one piece` : values;
 	}
 
 	/**
 	 * The pixels of an image: each block's mean, in `buckets` steps from 0 to 255.
 	 */
 	makeInputs(pixels) {
+		const read = [];
+		for (let y = 0; y < this.size; y++) {
+			for (let x = 0; x < this.size; x++) read.push(this.readBucket(pixels, x, y));
+		}
+		// with the black pixels silent, a gap between two pieces holds nothing that sees across it, so the pieces are joined
+		const buckets = this.isBlackSilent ? this.joinPieces(read) : read;
 		const inputs = [];
 		for (let y = 0; y < this.size; y++) {
 			for (let x = 0; x < this.size; x++) {
-				const bucket = this.readBucket(pixels, x, y);
+				const bucket = buckets[y * this.size + x];
 				// with the black pixels silent, a pixel of the lowest value reports nothing
 				if (this.isBlackSilent && bucket === 0) continue;
 				inputs.push({ dim: this.pixelDim, bucket, position: [x, y] });
 			}
 		}
 		return inputs;
+	}
+
+	/**
+	 * The image's values with its pieces joined into one.
+	 * While the pixels that report fall in more than one piece, the two pieces nearest each other are joined.
+	 * The pixels on the straight line between their two closest pixels are given the lowest value that reports.
+	 */
+	joinPieces(buckets) {
+		const joined = [...buckets];
+		for (;;) {
+			const pieces = this.findPieces(joined);
+			if (pieces.length < 2) return joined;
+			const [from, to] = this.findClosestPixels(pieces);
+			for (const at of this.drawLine(from, to)) joined[at] = Math.max(joined[at], 1);
+		}
+	}
+
+	/**
+	 * The pieces of an image, each the indexes of its pixels that report.
+	 * Two pixels touch where they are within one of each other in x and in y, the positions a pixel sees (D4).
+	 */
+	findPieces(buckets) {
+		const pieces = [];
+		const seen = new Set();
+		for (let start = 0; start < buckets.length; start++) {
+			if (buckets[start] === 0 || seen.has(start)) continue;
+			const piece = [];
+			const stack = [start];
+			seen.add(start);
+			while (stack.length > 0) {
+				const at = stack.pop();
+				piece.push(at);
+				const [x, y] = [at % this.size, Math.floor(at / this.size)];
+				for (let dy = -1; dy <= 1; dy++) {
+					for (let dx = -1; dx <= 1; dx++) {
+						const [nx, ny] = [x + dx, y + dy];
+						if (nx < 0 || ny < 0 || nx >= this.size || ny >= this.size) continue;
+						const next = ny * this.size + nx;
+						if (buckets[next] === 0 || seen.has(next)) continue;
+						seen.add(next);
+						stack.push(next);
+					}
+				}
+			}
+			pieces.push(piece);
+		}
+		return pieces;
+	}
+
+	/**
+	 * The two closest pixels of two different pieces, as indexes.
+	 * Their distance is the larger of the two in x and in y, one more than the pixels a line between them needs.
+	 */
+	findClosestPixels(pieces) {
+		let best = null;
+		let bestDistance = Infinity;
+		for (let a = 0; a < pieces.length; a++) {
+			for (let b = a + 1; b < pieces.length; b++) {
+				for (const from of pieces[a]) {
+					for (const to of pieces[b]) {
+						const dx = Math.abs(from % this.size - to % this.size);
+						const dy = Math.abs(Math.floor(from / this.size) - Math.floor(to / this.size));
+						const distance = Math.max(dx, dy);
+						if (distance < bestDistance) [best, bestDistance] = [[from, to], distance];
+					}
+				}
+			}
+		}
+		return best;
+	}
+
+	/**
+	 * The indexes of the pixels strictly between two pixels on the straight line from one to the other.
+	 * Each pixel on the line is within one of the one before it in x and in y, so the line touches both ends.
+	 */
+	drawLine(from, to) {
+		const [x0, y0] = [from % this.size, Math.floor(from / this.size)];
+		const [dx, dy] = [to % this.size - x0, Math.floor(to / this.size) - y0];
+		const steps = Math.max(Math.abs(dx), Math.abs(dy));
+		const line = [];
+		for (let k = 1; k < steps; k++) line.push((y0 + Math.round(dy * k / steps)) * this.size + x0 + Math.round(dx * k / steps));
+		return line;
 	}
 
 	/**
@@ -339,8 +432,24 @@ class MnistJob extends Job {
 			const dictionaryChanged = dictionary !== lastDictionary;
 			lastDictionary = dictionary;
 			this.printEpisode(episode, counts, dictionaryChanged);
+			if (this.maxTestImages > 0) this.testAfterEpisode(episode);
 		}
 		this.printTraining();
+	}
+
+	/**
+	 * After an episode of a training run with `--max-test-images N`: a copy of the brain with learning off is shown
+	 * the first N held-out test images, and what it says right is printed.
+	 * The brain that is training is not touched.
+	 */
+	testAfterEpisode(episode) {
+		const count = Math.min(this.maxTestImages, this.testImages.length);
+		const copy = this.copyBrainWithoutLearning();
+		const result = { count, spoke: 0, right: 0, apex: 0, confusion: this.makeConfusion() };
+		const start = Date.now();
+		for (let n = 0; n < count; n++) this.evaluateImage(copy, this.testImages[n], this.testLabels[n], result);
+		const seconds = formatFixed((Date.now() - start) / 1000, 0);
+		console.log(`TEST after episode ${episode + 1} | ${count} unseen images, learning off | spoke ${result.spoke} | right ${result.right} (${formatPercent(result.right, count)}%) | calls on the apex per image ${formatRatio(result.apex, count)} | ${seconds}s`);
 	}
 
 	/**
@@ -542,7 +651,7 @@ class MnistJob extends Job {
 	runSplit() {
 		const testCount = this.maxTestImages > 0 ? Math.min(this.maxTestImages, this.testImages.length) : this.testImages.length;
 		const cap = this.findPerClassCap();
-		console.log(`split mnist: ${this.size}x${this.size}, ${this.describePixels()}, ${cap} images of each digit, ${SPLIT_TASKS.length} tasks of two digits, ${testCount} test images after each task, H=${DEPTH}`);
+		console.log(`split mnist: ${this.size}x${this.size}, ${this.describePixels()}, ${cap} images of each digit, ${SPLIT_TASKS.length} tasks of two digits, ${testCount} test images after each task, H=${this.depth}`);
 		this.totals = { spoke: 0, right: 0, lessons: 0, ms: 0, apex: 0 };
 		const matrix = [];
 		SPLIT_TASKS.forEach((digits, t) => {

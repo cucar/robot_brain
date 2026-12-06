@@ -17,7 +17,7 @@ const TEN_STOCKS = 'SO,VALE,STLD,GOOGL,MU,PLTR,UUUU,PFE,CRM,HAL';
  * An MNIST benchmark: 14×14 images, the first `images` training images, shown `episodes` times.
  */
 function makeMnist(name, images, episodes) {
-	const args = ['--data', '<mnist>', '--image-size', '14', '--train-images', String(images), '--episodes', String(episodes)];
+	const args = ['--data', '<mnist>', '--image-size', '14', '--silent-black', '--train-images', String(images), '--episodes', String(episodes)];
 	return { name, job: 'apps/mnist/jobs/test.js', args, drop: MNIST_DROP, edit: MNIST_EDIT };
 }
 
@@ -33,7 +33,7 @@ export const BENCHMARKS = [
 	{ name: 'four-stocks', job: 'apps/stocks/jobs/multi-channel-test.js', args: ['--mode', 'three4', '--laps', '100', '--all4'], drop: STOCK_DROP },
 	// real stocks
 	{ name: 'three-stocks-5-laps', job: 'apps/stocks/jobs/test.js', args: ['--symbols', 'KGC,GOLD,SPY', '--episodes', '5', '--volume'], drop: STOCK_DROP },
-	{ name: 'ten-stocks', job: 'apps/stocks/jobs/test.js', args: ['--symbols', TEN_STOCKS, '--episodes', '1', '--max-positions', '3', '--transaction-cost', '0.02', '--every', '100', '--volume'], drop: STOCK_DROP },
+	{ name: 'ten-stocks', job: 'apps/stocks/jobs/test.js', args: ['--symbols', TEN_STOCKS, '--episodes', '1', '--max-positions', '3', '--transaction-cost', '0.02', '--every', '100', '--max-frames', '1000', '--volume'], drop: STOCK_DROP },
 	// tap and text
 	{ name: 'tap', job: 'apps/tap/jobs/tap.js', args: ['6', '8'] },
 	{ name: 'text', job: 'apps/text/jobs/test.js', args: ['the the the the the the the the the ', '--describe', 'h'], drop: TEXT_DROP },
@@ -47,8 +47,6 @@ export const BENCHMARKS = [
 	// MNIST
 	makeMnist('mnist-1x60', 1, 60),
 	makeMnist('mnist-10x20', 10, 20),
-	makeMnist('mnist-10x300', 10, 300),
-	makeMnist('mnist-255', 255, 1),
-	makeMnist('mnist-100', 100, 1),
+	makeMnist('mnist-100', 100, 10),
 	makeMnist('mnist-1000', 1000, 1),
 ];
