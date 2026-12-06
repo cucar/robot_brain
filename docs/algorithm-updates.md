@@ -70,7 +70,7 @@ A critical separation that avoids ever comparing different relation types agains
   - On the board, each stack frame points to the `Activation` handle (which owns its `neuron_id` and `stretch`); when snapshotting into history, `neuron_id` is stored directly so history outlives the board.
   - For a **base activation**: trivial single phase (`phase = 0, step = 0, proportion = Some(0.0)`).
   - For a **completed call (space)**: the call owns its `stretch` on the board, so `proportion = Some(step / (stretch - 1))` (or `0.0` if `stretch == 1`) is computed at observation time. `stretch` itself is not stored on the edge or in history.
-  - For a **live unfolding call (time)**: `stretch` does not exist yet (causality), so `proportion = None`. We do **not** rewrite past history rows later.
+  - For a **live unfolding call (time)**: `stretch` does not exist yet (causality), so `proportion = None`. We do **not** retroactively backfill `proportion` onto past edges once the call later ends. (Note: while a call is still live, new causal observations—new `inner` hits on extension, new outside `edges` on later frames, and `covered_by`—do append to that call's row per Section 7.1.)
 - **Only a function's `Relation`** carries a typed spec per stack level (`Static`, `Periodic`, or `Scaling`).
 - **Error is ALWAYS computed between a Function's `Relation` Spec and a Concrete `Edge`/History Observation**—never between two specs (never `Static` vs `Periodic`, or `Periodic` vs `Scaling`).
 
@@ -110,7 +110,7 @@ All three types can coexist in the dictionary (when the world has genuinely diff
 - **Uniqueness on the chess board:** Each adjacent pair of base activations `{base_a, base_b}` spawns **one `Edge`** with a fixed base touch-point `offset = base_b.pos - base_a.pos`. As calls cover its ends, the stacks grow, but it remains the same `Edge`.
 - **Lifting in place:** When a call covers an activation at one end of an active `Edge`, the call is **pushed onto that end's stack in place** (updating board end-indexes) rather than creating a separate edge object.
 - **No lifecycle enum on the board:** If an `Edge` is on the board, it is active. Once covered, it leaves the board.
-- **History snapshots:** A neuron's history row (`D18`) saves an immutable observation snapshot of the full observed `Edge` stacks.
+- **History rows:** A neuron's history row (`D18`) records the full observed `Edge` stacks for that activation (copying `neuron_id`s out so history outlives the board). While an activation is still live on the board, new causal observations append to its row (`inner` on extension, outside `edges` on later frames, `covered_by` when covered); once finished, no observations are fabricated (only bounded `H`-row schema maintenance on `R38` / Cut-Split / Inline-Merge).
 - **Time = Space coverage (1 call covers an activation immediately):**
   - Covering **one** relation of an activation immediately covers that activation in **both** space and time—each activation is covered by at most **one** call.
   - **Consequences:** Lifting in place is strictly 1-to-1 everywhere (zero edge cloning/forking), no synthetic `{b, b}` shared-activation edges exist, and deadlocks (`refused`, `joined`, `jparent`, `jmembers`, `jdirty`, `joined_stash`, `mark_refused`) are structurally impossible and deleted completely.
@@ -138,43 +138,45 @@ All three types can coexist in the dictionary (when the world has genuinely diff
          - While any active `Edge` between already-activated nodes can start a new interneuron (strength ≥ 3, free neuron slot): pick the single best standing relation (efficiency first, inside-channel before cross-channel, tie-break `static > periodic > scaling`) → check `R43` reuse or allocate one interneuron `n` → **immediately Fit & Elect `n`** (guaranteed ≥ 1 call, covers its edges & lifts neighboring active `Edge`s in place—no fake `claimed` set, no unused interneurons).
          - Once no more edges of already-activated nodes can start a function, activate the newly created calls together (so peer calls like `#WhiteRow` and `#BlackRow` already have their edges lifted on both ends before writing history rows) and continue if new standing edges qualify.
 
-### 4.2 Storage Schema, Continuous Single-End Functions & LIFO Cycles
+### 4.2 Storage Schema & Origin-Free Thread Model
 *(Focusing on **Static** relations first; `Scaling`, `Periodic`, and `R52` refactoring layer cleanly onto `RelStackFrame` afterward.)*
 
-- **Continuous (unbranched) single-end chains & pure cycles (no branching trees inside a function):**
-  - A function is strictly a **single continuous, unbranched chain** (`is_cycle = false`) or a **pure cycle** (`is_cycle = true`)—never a branching tree and never a tail hanging off a cycle. (Each relation in the chain can still point in *any* direction across all activation dimensions `{-1, 0, +1}^d`; branching shapes like `T`/`E` and lollipop patterns like `6` or `a b (c d e)+` compose hierarchically across levels.)
-  - **No separate `nodes` array or `node_a`/`node_b` foreign keys needed:** `rels[i]` flows directly into `rels[i + 1]` with the exact invariant **`rels[i].end_b.top.neuron == rels[i + 1].end_a.top.neuron`** (sharing the same Call activation on the board, even if entered at one step/phase and exited at another, e.g. a square's 4 bars).
-  - **Decision 4 (Canonical 2D ordering) solved automatically:** the continuous chain order `0..K-1` *is* the canonical activation order, even in space. No `direction` flag needed on nodes because the stack already preserves each child call's own phase/step.
-- **Monotonic `PhaseId`s (immune to phase-meaning drift):**
-  - Each node slot in `FuncDef` holds a monotonic, never-reused `phase_id: u32` (`phases: Vec<PhaseId>`, `next_phase_id: u32`).
-  - `RelStackFrame` stores **`(neuron, phase_id, lap)`** for Static relations (rather than raw `step`), so popping `White` (`phase_id = 3`) and pushing `Black` (`phase_id = 4`) can never collide in connections (`D25`) or higher-level relations (and the lower stack frame also guards against mismatches).
-- **Strict LIFO growth & cycle opening (no origin shifts, no renumbering, no splits):**
-  - **Join = `rels.push(r)`** at the single end (`rels.last().end_b`). A relation may close a cycle **only** by landing back on `phase 0` (putting every relation on the cycle); closing onto an interior node is forbidden (expressibility rule—no synthetic history splits).
-  - **Leave = `rels.pop()`** from the single end only—for **both** chains and cycles! A cycle opens **only** by popping its closing relation (`rels.last()`). Therefore `phase 0` (origin) never changes, `rels` never rotates/reverses, and phases never renumber.
+- **Origin-free continuous (unbranched) threads & pure loops (no branching trees inside a function):**
+  - A function is strictly a **single continuous, unbranched thread** (`is_cycle = false`, stored as `VecDeque`) or a **pure loop** (`is_cycle = true`)—never a branching tree and never a tail hanging off a loop. (Each relation in the thread can still point in *any* direction across all activation dimensions `{-1, 0, +1}^d`; branching shapes like `T`/`E` and lollipop patterns like `6` or `a b (c d e)+` compose hierarchically across levels.)
+  - **No fixed "origin" and no separate `nodes` array:** `rels[i]` flows directly into `rels[i + 1]` with the exact invariant **`rels[i].end_b.top.neuron == rels[i + 1].end_a.top.neuron`** (sharing the same Call activation on the board, even if entered at one step/phase and exited at another, e.g. a square's 4 bars). Fitting can anchor on **any** matched relation anywhere along the thread/loop and walk outward in both directions—no origin needed.
+  - **Decision 4 (Canonical 2D ordering) solved automatically:** the continuous thread order *is* the canonical activation order, even in space. No `direction` flag needed on nodes because the stack already preserves each child call's own phase/step.
+- **Monotonic `PhaseId`s & `RelId`s (immune to renumbering or phase-meaning drift):**
+  - Each bead slot in `FuncDef` holds a permanent, never-reused `phase_id: u32` (`phases: VecDeque<PhaseId>`, `next_phase_id: u32`), and each relation holds a permanent local `RelId`.
+  - `RelStackFrame` stores **`(neuron, phase_id, lap)`** for Static relations (rather than raw `step`). For open threads and closed spatial shapes, `lap` is always `0`—so adding or dropping beads at either end, or cutting a loop at any failing relation, **never renumbers any `phase_id` or `RelId`** and breaks zero parent relations, connections (`D25`), or `inner_index` entries.
+- **Both-ends `Join` & `Leave` (open threads) + any-relation `Leave` (loops):**
+  - **Join (open thread):** `rels.push_front(r)` onto `phases.front()` OR `rels.push_back(r)` onto `phases.back()`, identically in space and time (no forward-vs-backward temporal asymmetry). A relation may close a loop **only** by connecting the two ends (`phases.back()` ↔ `phases.front()`), putting every relation on the loop.
+  - **Leave (open thread):** `rels.pop_front()` OR `rels.pop_back()` from either end when its worth `<= 0` (or strength `< 2`, or `< 3` if sole relation).
+  - **Leave (loop):** **any** failing relation `rels[i]` may leave (lowest-worth first), rotating `rels` & `phases` so the cut sits at the ends (`is_cycle = false`) without renumbering a single `phase_id` or `RelId`.
 - **Complete Schema (`Board` + `Neuron`):**
   ```text
   // ── Board (ephemeral, spans S frames) ──
   Activation { id: ActId, neuron: NeuronId, pos: Pos, strong: bool, covers: Vec<ActId> } // stretch = covers.len().max(1)
   Edge { id: EdgeId, offset: Offset, end_a: Vec<EdgeStackFrame>, end_b: Vec<EdgeStackFrame> } // Unique: {base_a, base_b}
-  EdgeStackFrame { act: ActId, phase_id: PhaseId, lap: u32, step: u32, proportion: Option<(u32, u32)> }
+  EdgeStackFrame { act: ActId, phase_id: PhaseId, lap: u32, step: u32, proportion: Option<f32> }
   // Board indexes: edge_by_base, edges_by_act (top of stack), edges_by_neuron_level (both ends, every level), unactivated
 
   // ── Neuron (durable, partitioned across Region / Column) ──
   Neuron {
-      def:         Option<FuncDef>,                                         // Interneurons only (or Vec for R43 reuse)
-      listeners:   HashMap<(NeuronId, Offset), Vec<NeuronId>>,              // Outgoing axons (Finding R53 & D36 uniqueness)
-      used_by:     Vec<(NeuronId, u32 /* stack_level */)>,                  // R38 cascade & stack queries
-      history:     VecDeque<HistoryRow>,                                    // D18 bounded ring of H rows
-      hist_index:  HashMap<(NeuronId, Offset), Vec<RowSeq>>,                // D47 outside edge counts
-      inner_index: HashMap<RelId, Vec<(RowSeq, f32)>>,                      // Calls only: inside relation hit/miss index
-      connections: HashMap<(PhaseId, NeuronId, PhaseId, Offset), Conn>,     // D25 future connections
+      defs:          Vec<FuncDef>,                                          // Interneurons only (1 normally, >1 under R43 reuse)
+      next_phase_id: u32,                                                   // monotonic per Neuron (disambiguates across R43 defs)
+      next_rel_id:   u32,                                                   // monotonic per Neuron (unique across R43 defs)
+      listeners:     HashMap<(NeuronId, Offset), Vec<NeuronId>>,            // Outgoing axons (Finding R53 & D36 uniqueness)
+      used_by:       Vec<(NeuronId, u32 /* stack_level */)>,                // R38 cascade & stack queries
+      history:       VecDeque<HistoryRow>,                                  // D18 bounded ring of H rows
+      hist_index:    HashMap<(NeuronId, Offset), Vec<RowSeq>>,              // D47 outside edge counts
+      inner_index:   HashMap<RelId, Vec<(RowSeq, f32)>>,                    // Calls only: inside relation hit/miss index
+      connections:   HashMap<(PhaseId, NeuronId, PhaseId, Offset), Conn>,   // D25 future connections
   }
 
   FuncDef {
-      rels:          Vec<FuncRelation>,  // continuous chain; Join = push, Leave = pop
-      phases:        Vec<PhaseId>,       // monotonic phase_id per node slot (never reused)
-      next_phase_id: u32,
-      is_cycle:      bool,               // if true: rels.last().end_b closes back onto phase 0
+      rels:     VecDeque<FuncRelation>,  // continuous thread; Join/Leave at either end, or cut loop anywhere
+      phases:   VecDeque<PhaseId>,       // monotonic phase_id per bead (unique across Neuron's defs, never reused)
+      is_cycle: bool,                    // if true: rels.back().end_b closes back onto phases.front()
   }
 
   FuncRelation {
@@ -187,11 +189,12 @@ All three types can coexist in the dictionary (when the world has genuinely diff
   RelStackFrame { neuron: NeuronId, phase_id: PhaseId, lap: u32 } // Static-only baseline (extends to RelSpec later)
 
   HistoryRow {
-      act:      ActId,
-      phase:    PhaseId,                 // phase of N that fired (0 for base)
-      edges:    Vec<EdgeSnapshot>,       // outside active Edges touching this activation (full stacks)
-      absorbed: Vec<EdgeSnapshot>,       // Calls only: active Edges whose both ends were covered by this Call (removed from board)
-      inner:    Vec<(RelId, f32)>,       // Calls only: inside relations of N -> observed score (1.0 hit / 0.0 fail / 1-err)
+      act:        ActId,
+      phase:      PhaseId,               // phase of N that fired (0 for base)
+      covered_by: Option<NeuronId>,      // parent interneuron that covered this activation (None if standalone)
+      edges:      Vec<EdgeSnapshot>,     // outside active Edges touching this activation (full stacks)
+      absorbed:   Vec<EdgeSnapshot>,     // Calls only: active Edges whose both ends were covered by this Call (removed from board)
+      inner:      Vec<(RelId, f32)>,     // Calls only: inside relations of N -> observed score (1.0 hit / 0.0 fail / 1-err)
   }
   ```
 
@@ -221,6 +224,7 @@ All three types can coexist in the dictionary (when the world has genuinely diff
   - Overall error across both ends combined:
     $$\text{error} = \frac{\sum \text{unit\_errors}}{\text{matched} + \text{missing} + \text{extra}}$$
     *(Everything fits → `0.0`; nothing fits → `1.0`; symmetric for missing vs. extra stack levels.)*
+  - **Per-edge `D54` match threshold (`error < 0.5`):** Derived directly from `D54` (`1 - error > error`, strictly more hit than miss—zero free parameters). An edge with `error >= 0.5` is refused as a miss and stays uncovered on the board rather than being swallowed by a multi-relation fit.
 - **Coverage exclusivity & Cartoonization:**
   - Edges covered via error fit leave the active board and cannot be claimed by another function.
   - **Structural cartoonization** (distilling a shape like digit `4` down to its core lines) already occurs naturally via `Join` (adding consistent core lines) and `Leave` (pruning inconsistent noisy strokes) over `H` partial-fit calls.
@@ -238,44 +242,61 @@ All three types can coexist in the dictionary (when the world has genuinely diff
     - Redundant clique chords (like `{A, C}` inside an association `A —(0)— B —(0)— C`) are cleanly removed from the active board with zero special cases during covering/lifting.
     - Genuine closing edges on open shapes (like the 4th corner `e3` of a Hollow Square once `F` already covers 3 corners `e0, e1, e2` across `H1, V1, H2, V2`) are absorbed off the board *and* preserved in `C`'s history—so Pass 2 still observes that `e3` consistently came true with `F` and can join `e3` to close the cycle (`is_cycle = true`).
 - **Pass-2 Cycle-Closing Guards (for absorbed internal edges only):**
-  - An absorbed internal edge connecting `phase K-1` back to `phase 0` of the **same** Call `C` may join `F` to close a cycle (`rels.push(e)`, `is_cycle = true`) **only** if both guards hold:
+  - An absorbed internal edge connecting `phases.back()` back to `phases.front()` of the **same** Call `C` may join `F` to close a cycle (`rels.push_back(e)`, `is_cycle = true`) **only** if both guards hold:
     1. **`offset != 0` (must move in space or time):** Association edges (`offset == 0`) between simultaneous activations at the same spacetime point (e.g. stock channels `A, B, C` at frame `t`) can **never** close a cycle. `{A, C}` stays absorbed and ignored as a cycle candidate, allowing `D, E, …` to keep joining cleanly into one flat chain `A — B — C — D — …`.
-    2. **`phase K-1` and `phase 0` are not already joined by a relation in `F` (i.e., `K >= 3`):** Prevents a second parallel edge between two already-connected nodes (e.g., multiple touching pixels between two adjacent bars `H1` and `H2`) from sealing a fake 2-node loop.
-  - **Outside edges are unaffected by Guard 2:** Advancing cycles in space or time (`K = 1` such as `W — W`, or `K = 2` such as `x → y → x`) close from **outside** edges connecting `phase K-1` of `C` to a *distinct* activation outside `C` whose neuron matches `phase 0`, so they still close freely.
+    2. **`phases.back()` and `phases.front()` are not already joined by a relation in `F` (i.e., `K >= 3`):** Prevents a second parallel edge between two already-connected nodes (e.g., multiple touching pixels between two adjacent bars `H1` and `H2`) from sealing a fake 2-node loop.
+  - **Outside edges are unaffected by Guard 2:** Advancing cycles in space or time (`K = 1` such as `W — W`, or `K = 2` such as `x → y → x`) close from **outside** edges connecting an end of `C` to a *distinct* activation outside `C` whose neuron matches the other end, so they still close freely.
 - **Stocks / multi-channel priority (already resolved by Section 4.1):**
   - Because Space and Time run in one unified pass with **inside-channel before cross-channel** (`R50`) as tie-breaker, a single stock's temporal pattern (`offset = -1`) naturally beats a tied cross-channel coincidence (`offset = 0`), while stronger cross-channel associations (`offset = 0`) still win whenever they achieve higher compression efficiency.
 
 ---
 
-## 7. Decision 5 — Static Function Lifecycle (`Join`, No Stealing, Unified LIFO `Leave` & `Decommission`)
+## 7. Decision 5 — Static Function Lifecycle (`Join`, `Leave`, Symmetric `D13` Cut-Split & Inline-Merge, `Decommission`)
 
 **Status:** Locked! (Entire Static baseline architecture is now complete.)
 
 - **No `exact_rels` map:**
   - `listeners: HashMap<(NeuronId, Offset), Vec<NeuronId>>` is the single reverse index for both Pass 1 Finding (`R53`) and `D36` uniqueness checks (just inspect the few interneurons in `listeners` rather than maintaining a duplicate `exact_rels` map).
 - **`Join` — No retroactive `cover_by_join`:**
-  - When a relation `r` joins `F` in Pass 2, update `F.def` (`rels.push(r)`, updating `listeners`), and **never** retroactively mutate already-activated Pass 1 Calls or their `HistoryRow`s.
+  - When a relation `r` joins `F` in Pass 2 (at either `phases.front()` or `phases.back()`), update `F.def` and `listeners`, and **never** retroactively mutate already-activated Pass 1 Calls or their `HistoryRow`s.
   - Because `listeners` now exposes `r` on `F`, `Create` won't spawn a duplicate function for `r` on the same frame; from the next frame on, Pass 1 naturally fits and covers `r` as part of `F`.
-- **Drop `R54` neuron-stealing / merging (hierarchy-only composition):**
+- **Drop `R54` leaf-stealing (replace with symmetric `D13` Cut-Split ↔ Inline-Merge):**
   - `Join` absorbs only **uncovered** outside edges (or absorbed cycle-closing edges per Section 6), never ripping a covered node out of another function `F2`.
-  - When two functions `F1` and `F2` consistently occur adjacent to each other, their lifted edge `[B, F1] — [C, F2]` simply forms a parent interneuron `F3 = F1 — F2`, preserving reusable building blocks with zero destructive cascades or multi-function stealing graphs.
-- **Unified LIFO `Leave` & `Decommission` (`R38`) — zero Space-vs-Time special cases:**
-  - **Only the single LIFO end (`rels.last()`) can leave** — for both chains and cycles (a cycle opens strictly by popping its closing relation, preserving `phase 0`).
-  - **Universal `with` / `without` rule across chains, closed spatial shapes, AND advancing temporal cycles:**
-    - In each Call `C`'s `inner` record: every hit of relation `r` inside `C` adds `(1 - error)` to **`with`** (multi-lap calls accumulate hits per lap; ending cleanly after ≥1 lap is *not* a miss).
-    - If a Call `C` finishes with **0 hits** of `r` (e.g., a partial-fit Hollow Square missing its 4th corner, or a 3-relation temporal chain `a → b → c → d` that landed at `2/3` on `a → b → c` and saw `z` instead of `d`), that Call adds `1` to **`without`**.
-  - **Multi-relation function (`K >= 2`):** `rels.last()` leaves when `with - without - 1 <= 0` over `F`'s `H` calls, or when its raw strength drops below `2`.
-  - **Sole-relation function (`K == 1`, chain or 1-node cycle like `W — W`):** a Call only starts when that relation hits (`without == 0`), so it leaves when raw strength drops below `3` (cannot pay for 1 relation + 1 interneuron entry).
-  - **Empty `FuncDef` → Decommission (`R38`):** once `rels` is empty, the interneuron is decommissioned (after Connect/Infer for the frame) and cleanly scrubbed from all `used_by` parents' `FuncDef`s, `history`, `hist_index`, and `inner_index`.
+  - Adjacent functions `F1` and `F2` compose hierarchically (`F3 = F1 — F2`), and collapse back into one flat thread via **Inline-Merge** whenever `F1` has no standalone value outside `F3` (exact `D13` dual of Cut-Split below).
+- **Unified Thread `Leave` & `Decommission` (`R38`) — zero Space-vs-Time special cases:**
+  - **Who gets checked in Step 2a:** Every interneuron that fired in Pass 1 (for `with`/`without` `Leave` & `Join`), **plus** every interneuron in `used_by` of any neuron that activated on this frame (so non-firing zombie functions are caught as soon as their constituent neurons' histories change!).
+  - **Open thread (`is_cycle == false`):** either end (`rels.front()` or `rels.back()`) leaves when its worth `<= 0` (or raw strength `< 2`, or `< 3` if sole relation).
+  - **Loop (`is_cycle == true`):** **any** failing relation `rels[i]` leaves (lowest-worth first), rotating `rels`/`phases` so the cut sits at the ends (`is_cycle = false`) while keeping every `phase_id` and `RelId` intact.
+  - **Universal `inside + beside` `with` / `without` rule across threads, closed spatial shapes, AND advancing temporal cycles:**
+    - Over `F`'s last `H` calls: each call counts relation `r` whether `r` hit **inside** (`C.inner`, calls after join — multi-lap calls accumulate hits per lap; ending cleanly after ≥1 lap is *not* a miss) **or stood beside** (`C.edges` / `C.absorbed`, calls before join, matching `algorithm.md` L1771 so a newly joined relation seamlessly keeps its pre-join `with` count instead of resetting to `1`!).
+    - If a Call `C` finishes with **0 hits** of `r` (neither inside nor beside), that Call adds `1` to **`without`**.
+  - **Raw strength check respects `covered_by`:** An edge on neuron `N`'s `HistoryRow` counts toward raw strength for function `F` only when `N`'s row was not already covered by a different parent (`covered_by == None` or `covered_by == Some(F)`).
+  - **Multi-relation function (`K >= 2`):** an eligible end/loop relation leaves when `with - without - 1 <= 0` over `F`'s `H` calls, or when its raw strength drops below `2`.
+  - **Sole-relation function (`K == 1`, thread or 1-node cycle like `W — W`):** a Call only starts when that relation hits (`without == 0`), so it leaves when raw strength drops below `3` (cannot pay for 1 relation + 1 interneuron entry).
+  - **Empty `FuncDef` → Decommission (`R38`):** once `rels` is empty, the interneuron is decommissioned (after Connect/Infer for the frame) and cleanly scrubbed from all `used_by` parents:
+    - *Top-level references:* remove relations naming the dead neuron (via end-pop, loop-open, or Cut-Split if interior; cascading decommission if a parent's `rels` becomes empty).
+    - *Lower-stack references* (e.g., `[W, HBar, Digit2]` if `Digit2` survives): strip the dead `NeuronId` frame from the stack (`[W, Digit2]`) in both `FuncDef` and `H` history rows so no ghost dead ID ever lingers.
+- **Symmetric `D13` Cut-Split ↔ Inline-Merge (zero magic constants, exact mirror-image twins):**
+  - **Cut-Split (open thread interior relation `r_mid`):** Fires when **either**:
+    1. `r_mid` is dead (`raw strength < 2` in its constituent neurons' histories), **OR**
+    2. Splitting strictly beats the extra dictionary entries in `D13`: total failure cost without `r_mid` in `H` (**bare uncovered edges + misses paid by `F`**) strictly exceeds `2` (the 2 extra entries of hierarchy `F1, F2, F3`).
+    - **Action (exact mirror of Inline-Merge, reusing the same carry-over + stack-rewrite helper):** Cut `F` at `r_mid` into `left` and `right`. The **longer** half (tie-break: higher total raw strength, then front half) stays on `F` (keeping its exact `phase_id`s, `RelId`s, and real history). For the split-off half: if alive (`strength >= 3`), allocate `F2` directly, carry over the split-off half's real `inner` records from `F`'s calls, and rewrite `[…, F@p_i, …] → […, F2@p_i, …]` in higher `used_by` definitions and `H` history rows (if a parent thread bridges *across* both halves `F` and `F2` with no link between them, cut that parent at the seam too so the continuous-thread invariant is never violated); if dead (`strength < 3`), simply release it.
+  - **Inline-Merge (exact `D13` dual — collapsing a redundant child thread `F1` into parent `F3`):** Fires when:
+    1. `F1` is an open thread (`!F1.is_cycle`),
+    2. **100% of `F1`'s `H` calls** have `covered_by == Some(F3)` (`0` standalone calls → keeping `F1` saves `0 < 1` entry),
+    3. `F3` is `F1`'s **only top-level parent** in `used_by` (higher parents like `Digit` that only see `F1` *underneath `F3`* do not block Inline-Merge), and
+    4. `F3` only touches `F1`'s ends (`front()`/`back()`), so splicing preserves the unbranched thread invariant.
+    - **Action:** Splice `F1.rels` into `F3.rels`, carry over `F1`'s real `inner` hit/miss records onto `F3`'s matching `H` calls (1-to-1 real data), rewrite `[…, F1@p_i, F3@p_F1, …] → […, F3@p_new_i, …]` in higher `used_by` definitions and `H` history rows (same bounded `H`-row maintenance as `R38` `forget neuron`), and decommission `F1` via `R38`.
+  - **Symmetry check:** Both operations share one carry-over + stack-rewrite pass in opposite directions without breaking higher parents (`Digit`). For any failure rate `b` of `r_mid` in `H` on `A — B — C — D`: `b = 0` converges to **Flat `F`** from both sides; `b >= 2` converges to **Hierarchy `F1, F2, F3`** from both sides; `b = 1` is an exact `D13` tie (`2 == 2`) with zero oscillation.
 
 ### 7.1 Static Edge Cases (Locked)
 1. **Strict `D54` (`matches > misses`) everywhere in Space & Time:** No half-lap cycle exception. A new Call starts only once `Σ(1 - error) > Σ(missed)`; once started, it extends step-by-step in time via the edge stack.
-2. **Per-activation `HistoryRow` live updates:** Strictly 1 `HistoryRow` per activation/Call. While a Call is still live/unfolding, new observations update its existing row in place (`inner` + `inner_index` when extended; `edges` + `hist_index` when new outside edges arrive on later frames; no-op if already evicted from `H`).
-3. **Canonical `Edge` orientation & bidirectional lookup:** Each base pair `{base_a, base_b}` spawns one `Edge` ordered deterministically (`t_a < t_b`, then `pos_a < pos_b`, then `neuron_a < neuron_b` for `offset == 0`) to prevent duplicate mirror functions in `Create`; Finding/Fitting/Join check `listeners` from both ends (`+offset` and `-offset`) so chains can walk in any direction.
-4. **Uniform Space = Time chain growth (forward in time):** Both space and time grow identically by pushing onto `rels.last()` (no special "grows toward past" rule for time, resolving the legacy `algorithm-xy.md` contradiction). `R28` expansion works in either direction along `FuncDef.rels` from any `phase_id` (walking backward from a future anchor by negating offsets, or extrapolating forward from a present prefix).
-5. **Election scoring & tie-breaking:** Greedy Election ranks eligible fits (`matches > misses`) by: (1) highest net savings `matches - misses`, (2) fewest misses/errors, (3) inside-channel before cross-channel (`R50` — flagged to benchmark with vs. without since it may be unnecessary once Space/Time are unified), (4) deterministic (`NeuronId`, `ActId`). Winning fits cover `fit.covers` immediately, absorb internal edges, lift outside edges in place, and invalidate overlapping fits.
+2. **Per-activation `HistoryRow` live updates & `R38` maintenance:** Strictly 1 `HistoryRow` per activation/Call. While a Call is still live/unfolding, new observations update its existing row in place (`inner` + `inner_index` when extended; `edges` + `hist_index` when new outside edges arrive on later frames; `covered_by` when covered by a parent Call; no-op if already evicted from `H`). Once finished, no new observations are fabricated; only bounded `H`-row schema maintenance (`R38` `forget neuron` / Inline-Merge stack rewrite) updates decommissioned neuron references.
+3. **Canonical `Edge` orientation & bidirectional lookup:** Each base pair `{base_a, base_b}` spawns one `Edge` ordered deterministically (`t_a < t_b`, then `pos_a < pos_b`, then `neuron_a < neuron_b` for `offset == 0`) to prevent duplicate mirror functions in `Create`; Finding/Fitting/Join check `listeners` from both ends (`+offset` and `-offset`) so threads can walk in any direction.
+4. **Origin-Free Both-Ends Thread Growth (Space = Time):** Open threads grow on **either end** (`push_front` / `push_back`) identically in space and time (past & future, left & right), and drop from either end (`pop_front` / `pop_back`); loops drop any failing relation cleanly. Fitting anchors on any matched link and walks outward in both directions; `R28` expansion likewise walks in either direction from any `phase_id`.
+5. **Election scoring & tie-breaking:** Greedy Election ranks eligible fits (`matches > misses`) by: (1) highest net savings `matches - misses`, (2) fewest misses/errors, (3) deterministic (`NeuronId`, `ActId`). *(Same-channel tie-breaker `R50` kept out of core rules; flagged as an A/B benchmark toggle on `stock-demos`.)* Winning fits cover `fit.covers` immediately, absorb internal edges, lift outside edges in place, and invalidate overlapping fits.
 6. **Pass 2 wave order (`Update` → `Create` waves, never re-entering Pass 1):**
-   - **Step 2a (`Update`):** Run LIFO `Leave` and `Join` on Pass 1's activated interneurons (no retroactive `cover_by_join`).
+   - **Step 2a (`Update`):** On Pass 1's activated interneurons + `used_by` of this frame's activated neurons: run Thread `Leave` (inside+beside worth, ends of open thread or any relation of a loop), `Cut-Split` (dead or `D13`-wasteful interior relation), `Inline-Merge` (`0` standalone calls under sole top-level parent), and `Join` (uncovered outside edges touching `phases.front()` / `phases.back()`, plus absorbed internal cycle-closing edges passing both Section 6 guards; cycle-closing wins ties). No retroactive `cover_by_join`.
    - **Step 2b (`Create` waves):** Repeatedly pick the single best uncovered standing `Edge` between already-activated nodes (strength `>= 3`, not already held by any listener's `FuncDef.rels`; `is_cycle = true` immediately if `end_a == end_b` and `offset != 0`, e.g. `W — W`) → allocate 1 new interneuron → immediately Fit & Elect it on the remaining board. When no more edges between already-activated nodes qualify, activate that wave's newly created Calls together in batch (so peer calls see each other's lifted edges symmetrically when writing `HistoryRow`s), then repeat `Create` only if edges between those newly activated Calls now reach strength `>= 3` (strictly new functions, e.g., 4 `#WhiteRow`s → `#WhiteBlock`). Stop when a wave creates nothing.
 
 ---
@@ -288,9 +309,7 @@ Held until the Static core is updated in `algorithm.md`, rebuilt cleanly in `bra
    - **Key insight to explore:** `Periodic` relations may reduce cleanly to static relations on cycles + a **lap variable** (`any lap` on `phase_id`), avoiding separate periodic machinery altogether.
    - `Scaling` (spatial proportion + geometric cartoonization via median) may likewise unify with neuron/lap/phase variables under one **variable refactoring** mechanism rather than ad-hoc relation types.
    - Until then, `RelStackFrame` stays strictly `Static { neuron, phase_id, lap }` (and `EdgeStackFrame` keeps `proportion: Option<f32>` ready for future use without adding relation-type branching).
-2. **Both-Ends Chain Growth (Future Experiment):**
-   - Extending `FuncDef.rels` from single-end `Vec` to double-ended `VecDeque` so chains can grow on both ends while `phase 0` stays fixed (monotonic `phase_id`s already support this cleanly; `step`/`lap` become signed `i32` going negative before origin).
-3. **Expansion (`R28`) with Touch-Point Offsets:**
+2. **Expansion (`R28`) with Touch-Point Offsets:**
    - Revisit spatial/temporal expansion once recognition and the core policies need multi-level expansion.
 
 ---

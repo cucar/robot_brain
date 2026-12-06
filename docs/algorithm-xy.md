@@ -1,143 +1,123 @@
 # An alternating pair
 
 A worked case for [algorithm.md](algorithm.md): how `x, y, x, y, …` is seen by the two neurons in it, the
-function it becomes, a cycle of two nodes entered at either letter, and what the stretch costs at every frame.
-Then the same for other pairs, and why nothing general is made of them. Nothing here is normative. It
-follows the letters through grouping, the call at the present, the worth, and generalizing.
+origin-free thread that becomes a 2-bead advancing cycle, how 1-call temporal coverage and the Self-Stripping Rule
+extend a single Call lap after lap, and how strict `D54` (`matches > misses`) works after a break. Nothing here
+is normative.
 
 ---
 
 # 1. The stream
 
-One channel, `letters`, laid out over time alone (D1): a letter sees the letter before it (D4), and its row
-takes the letter after it a frame later (D18). The stream runs `x, y, x, y, …` for a stretch, then is silent
-for longer than any reach, then runs `a, b, a, b, …`, then `m, n, m, n, …`, and so on. A pair's stretch may be
-long or short, and a pair may come once or often. Nothing follows a stretch but silence, so what a pass teaches
-is the alternation itself.
+One channel, `letters`, laid out over time alone (D1). Each adjacent pair of frames spawns one canonical board
+`Edge` oriented past → future (`offset_t = +1`, D6): `x` at frame 1 and `y` at frame 2 share the board `Edge`
+`[x1] —(+1)— [y1]`, recorded in both neurons' `HistoryRow.edges` (D18: `y1` records it on frame 2; `x1`'s live row
+appends it when frame 2 arrives).
 
-An activation stands on the board for the board span, the longest reach in time among the neurons the
-machine holds (D9): while the dictionary holds pairs and cycles of offset 1, that is two frames, so at any frame the board
-holds that frame and the two before it. Before any function is in the dictionary it holds that frame and the
-one before.
+The stream runs `x, y, x, y, …` for a stretch, then falls silent for longer than the board span `S`, then runs
+`a, b, a, b, …`, then `m, n, m, n, …`, and so on. An activation stands on the board through `f + S` (D9): with
+only base neurons and 2-relation cycles, the board holds the current frame and the two frames before it.
 
 # 2. What the letters build
 
-**The two relations.** `y` at frame 2 sees `x` one back: the relation `(y, x, −1)`, from the later neuron to
-the earlier (D34). `x` at frame 3 sees `y` one back: `(x, y, −1)`. Each neuron counts its own (D47), and each
-row holds the letter on both sides: `x` at 3 holds `y` at `−1` and, from frame 4, `y` at `+1`.
+**Frames 1–5 (counting up to strength 3).**
+- Frame 1 (`x1`): bare `x1` activates (`HistoryRow` written).
+- Frame 2 (`y1`): edge `[x1] —(+1)— [y1]` spawns; `x —(+1)— y` has strength 1.
+- Frame 3 (`x2`): edge `[y1] —(+1)— [x2]` spawns; `y —(+1)— x` has strength 1.
+- Frame 4 (`y2`): `x —(+1)— y` reaches strength 2 (`worth = 2 - 2 = 0`; nothing built, D57).
+- Frame 5 (`x3`): `y —(+1)— x` reaches strength 2 (`worth = 0`; nothing built).
 
-**The first function.** At frame 4 `(y, x, −1)` has strength 2, and at frame 5 so has `(x, y, −1)`. Neither
-starts a function: a function of one relation is worth its occasions less two, one for its relation and one
-for its entry, and that is nothing at two (D57, D13). The letters stand bare. At frame 6 `(y, x, −1)` has
-strength 3, is worth 1, and grouping starts a function for it: two nodes, `x` and `y`, one relation, origin
-`y` (R50, D15). Fit before the second election, it covers that one relation for nothing and is taken (R24):
-its interneuron, `XY`, fires at the `y` at 6, at age 0, in the pose from `y` back to `x` (D53). Nothing joins
-it in this frame: candidates are counted before grouping, when it was not yet a function.
+**Frame 6 — The first function (`XY`) is created and immediately elected.**
+At frame 6 (`y3`), `x —(+1)— y` reaches **strength 3** (`worth = 3 - 2 = +1`, R50).
+In Pass 2 (`Step 2b — Create`):
+- The machine allocates interneuron **`XY`** (`R16`), owning `FuncDef { rels: [x —(+1)— y], phases: [p0(x), p1(y)],
+  is_cycle: false }`, and registers `listeners` and `used_by` (D56).
+- `XY` is **immediately Fit & Elected** on the active board (`1 > 0`, strict D54): Call **`C1`** covers `x3` and
+  `y3` **immediately (1-call-per-activation, Time = Space, D24)**!
+- The matched edge `[x3] — [y3]` leaves the board. The outside edge `[y2] — [x3]` is **lifted in place** onto
+  `C1`: `[y2] — [x3, C1(XY, p0, lap=0)]` (D55).
+- `C1` activates, writing its `HistoryRow` (`inner = [(rel0, 1.0)]`).
 
-**The cycle closes at the next frame.** At frame 7 `x` fires and sees the call one back and the `y` under
-it, as itself (D5). `(x, y, −1)` is returned at strength 3, and it shares `x` with the function,
-so it is a candidate; its other end, `y`, is a node the function has, so it would close the cycle (R50, D15).
-With it the function is a cycle and nothing else, so each of its relations is counted at every occurrence:
-the cycle's call covers it wherever it holds, on part of a lap as on a whole one (D57, D54). At frame 7 each
-of the two relations has occurred three times:
+**Frames 7–9 — Closing the cycle through the edge stack (Self-Stripping).**
+- **Frame 7 (`x4`):** Because `y3` is already covered by `C1`, the new edge touching `y3` carries `C1` at the top
+  of `end_a`: **`[y3, C1(XY, p1, lap=0)] —(+1)— [x4]`**. `C1`'s live `HistoryRow.edges` appends this outside edge
+  (D18).
+  - In Pass 2 (`Step 2a — Join`), `XY` inspects `C1`'s outside edge touching `phases.back() = p1(y)` and applies
+    the **Self-Stripping Rule (D34)**—stripping `C1` off `end_a` to expose `[y3] —(+1)— [x4]`.
+  - `XY` has only 1 call so far (`with = 1, without = 0` → `gain = 1 - 0 - 1 = 0`, not `> 0`), so it waits.
+  - In `Step 2b (Create)`, the lifted standing edge `XY — x` has strength only `1 < 3`, so no spurious parent is
+    created.
+- **Frame 8 (`y4`):** `[x4] —(+1)— [y4]` matches `XY` in Pass 1 (`1 > 0`) → **Call `C2`** covers `x4` and `y4`,
+  activating with `inner = [(rel0, 1.0)]`.
+- **Frame 9 (`x5`):** New edge `[y4, C2(XY, p1, lap=0)] —(+1)— [x5]` appends to `C2`'s live `HistoryRow.edges`.
+  - In Pass 2 (`Step 2a — Join`), `XY` strips its own Call off `end_a` across its 2 calls (`C1` and `C2`): both
+    held `y —(+1)— x` beside `p1(y)` (`with = 2, without = 0` → **`gain = 2 - 0 - 1 = +1 > 0`**)!
+  - Because the far end (`x`) matches `phases.front() = p0(x)` across an **outside** edge (Guard 2 only restricts
+    absorbed internal edges, R50), `y —(+1)— x` joins `XY` and closes it into a **pure 2-bead advancing cycle**:
+    `FuncDef { rels: [x —(+1)— y, y —(+1)— x], phases: [p0(x), p1(y)], is_cycle: true }`!
+  - **No retroactive `cover_by_join`:** `C2` is not mutated mid-frame on Frame 9; `[y4, C2(XY, p1)] — [x5]` stays
+    on the active board.
 
-| at frame 7 | saved | relations in the dictionary | entries | worth |
-|---|---|---|---|---|
-| apart: the function of `y` after `x` | 3 | 1 | 1 | 1 |
-| apart: `x` after `y` in a function of its own | 3 | 1 | 1 | 1 |
-| joined: one function of both | 6 | 2 | 1 | 3 |
+**Frame 10 onward — Every letter extends the single Call via Self-Stripping.**
+- **Frame 10 (`y5`):** Active board holds `[y4, C2(XY, p1, lap=0)] — [x5]` and `[x5] — [y5]`.
+  - Pass 1 Finding sees `C2` (a live Call of `XY`) at the top of `end_a` and directly notifies **`XY`** via the
+    **Self-Stripping Rule (D34)**: stripping `C2` exposes `y4 —(+1)— x5` (matching `rels[1]`, advancing `C2` to
+    `p0(x), lap = 1`), and then `x5 —(+1)— y5` extends `C2` to `p1(y), lap = 1`!
+  - `C2` covers `x5` and `y5` in place, incrementing `stretch` and appending the new `rels[1]` and `rels[0]` hits
+    to `C2`'s single existing `HistoryRow.inner` (D18).
+- **Frame 11 (`x6`), Frame 12 (`y6`), …:** Each arriving letter creates one edge touching `C2`'s tip
+  (`[y, C2(XY, p1)] — [x]` or `[x, C2(XY, p0)] — [y]`). Pass 1 strips `C2`, matches the next relation of the loop,
+  and extends `C2` in place (`lap = 1, 2, 3, …`)—one Call on the apex for the entire stretch at zero cost per
+  letter.
 
-Its gain in the function is 2 and alone it is worth 1, so it joins (R54). What it gains is the entry a second
-function would have paid (D13). The function is `y` after `x` and `x` after `y`, two nodes, two relations, a
-cycle. Its latest node is in the cycle, so it has no fixed origin: a fit enters at either letter (D15, D54).
+**After a break (Strict `D54` — no half-lap cycle exception).**
+The stream falls silent (past board span `S`) and `x, y, x, y, …` starts again:
+- **Letter 1 (`x`):** bare on the board.
+- **Letter 2 (`y`):** edge `[x] —(+1)— [y]` matches only `1` of `XY`'s `2` relations (`1` match vs `1` miss).
+  Under **strict `D54` (`matches > misses`)**, `1` is not `> 1`—so `XY` **waits** (never stealing `x → y` on Frame
+  2 if a competing function `x → y → z` also exists!).
+- **Letter 3 (`x`):** both `[x] — [y]` and `[y] — [x]` stand on the board (`2 > 0`, 1 full lap!). Call **`C3`**
+  of `XY` is elected, immediately covering `x, y, x` (`phase = p0(x), lap = 1`).
+- **Letter 4 (`y`) onward:** `C3` extends step by step via Self-Stripping, exactly as above.
 
-**The call takes the lap.** A function that changed is fit again before the second election (R50). At frame 7
-it enters at the `x` and reads `x` after `y` onto the `y` at 6, through the pair's call (D5). That call is a
-call of this same function, and the relation is the function going round its cycle, so the call takes the lap
-and no new call is made (D53).
-
-| the fit at frame 7 | relations |
-|---|---|
-| A: the relation from `x` to the `y` under the call | 1 |
-| B: nothing | 0 |
-
-It is taken. `XY` stands at the `x` at 7, at age 0, the same call, in the pose from `x` round to `x`: one lap
-(D53).
-
-**Each letter from then on is a lap of the one call.** At frame 8 `y` fires and sees the call at `−1`, and
-through it the `x` at 7 (D5). `y` after `x` is the call's own function going round, so the call takes it, and
-`y` relates to nothing else there (R50).
-
-| the fit at frame 8 | relations |
-|---|---|
-| A: the relation from `y` to the `x` under the call | 1 |
-| B: nothing | 0 |
-
-It is taken. `XY` stands at the `y` at 8, in the pose from `y` back to `x`, a lap and a half (D53). At frame 9
-the same happens at `x`, two laps, and so on: the apex holds one call for the stretch, in a pose
-that starts at `x` at `x` frames and at `y` at `y` frames and grows by half a lap each frame. From frame 7
-each letter costs nothing: the standing call has no failure and no binding. The function costs 3 in the
-dictionary, two relations and its entry (D56, D13).
-
-**After a break.** The stream falls silent and `x, y` comes again. At the first `y` the fit reads `y` after
-`x` and reaches silence: one relation for nothing, taken, and the call fires from `y` to `x`, half a lap. From
-the next `x` on the call takes each letter as a lap, as above.
-
-**Other pairs.** `a, b, a, b, …` builds `AB` the same way, and `m, n, m, n, …` builds `MN`. Each is a function
-of two nodes and two relations with its own interneuron, and none of them shares a node with another.
+**Other pairs.** `a, b, a, b, …` builds `AB` and `m, n, m, n, …` builds `MN` the same way—each a 2-bead advancing
+cycle owned by its own interneuron.
 
 # 3. The call at the present
 
-Each letter of the stretch the call stands at the present, at age 0, and infers from its connections what
-follows (R36). Its connections are keyed by its pose less its laps (D25): the node it started at and the node
-it stands at. Standing at `x` it stood uncovered through the next frame and connected to what stood on the
-apex there, itself standing at `y`, at `+1`; standing at `y`, to itself standing at `x`. Each is learned once
-and strengthened at every letter after, whatever the length of the stretch.
+At every frame of the stretch, the live Call stands uncovered on the apex and infers from its connections (R36).
+Its connections are keyed by **`phase_id`** alone—independent of `lap` (D25): standing at `p0(x)` it connects to
+`(XY, p1(y))` at `offset_t = +1`; standing at `p1(y)` it connects to `(XY, p0(x))` at `offset_t = +1`. Each is
+learned once and strengthened on every lap regardless of how long the stretch runs.
 
-So from its third letter on the call continues the stretch itself. The call it names at `+1` expands from the
-node it stands at, the letter at the frame ahead, back over the letters that stand (R28), and the letter is
-proposed (R49). Before that the call has nothing for the frame ahead, and speaking falls through the cover
-(R48): the letter it stands at speaks, and a base letter holds the other letter at `+1` from the frames it
-stood bare. What the call adds is one voter for the whole stretch where a letter knows only its neighbor.
+# 4. Worth and leaving (Unified `inside + beside` rule)
 
-# 4. The worth
+`XY`'s worth is evaluated over `XY`'s last `H` calls using the single universal **`inside + beside`** rule (D57,
+R18):
+- While `x, y, x, y, …` runs, every multi-lap Call accumulates hits for both `x → y` and `y → x` in `inner` (and
+  ending cleanly after `>= 1` lap is not a miss), and `C1`/`C2`'s pre-join `beside` hits seamlessly carry across
+  Frame 9's join.
+- If the stream changes permanently to `x, y, z, x, y, z, …`: under strict `D54`, `XY` stops landing on `x → y`
+  (`1 < 2`), while `x` and `y` keep activating and flushing `y → x` out of their `H` histories. Because Pass 2
+  `Step 2a` checks `Leave` on `used_by` of activated neurons (`x` and `y`), as soon as `y → x`'s raw strength
+  drops below `2`, `y → x` leaves (`R18`), cleanly opening `XY` back into the 1-relation thread `x → y` without
+  blocking `x → y` or leaving a zombie function!
+- If both `x → y` and `y → x` stop coming, the sole remaining relation's raw strength drops below `3` and `XY` is
+  decommissioned (`R38`).
 
-Nothing is kept for the function: its worth is read from the neurons at every level it fits at (R50,
-D57). Each relation of the cycle is counted at every occurrence: `y` after `x` at every `y`, and `x` after `y`
-at every `x` but the first of each stretch, where it did not occur. Neither has a `without`, since where one
-of them does not land the lap ends, which is no failure (D54). Each relation is worth its strength less one,
-and the function the two together less one for its entry; a call costs nothing of its own (D13). A pair that
-stops coming sees its strengths slide out of the two histories, the worth falls, and the function leaves
-(R18).
+# 5. Generalizing (Post-Static Note)
 
-# 5. Generalizing
-
-`XY`, `AB` and `MN` have the same shape: two nodes, two relations, offset 1 each way. Compared as graphs with
-the names ignored, they pair from any node, since none has a fixed origin, and the pairing that lands every
-relation is taken (R52): `y` with `b`, then along the relations `x` with `a`. At each node the two functions
-hold different neurons, so each node would be a variable: two open nodes, `P` and `P′`, with `P′` after `P`
-and `P` after `P′` (D44). Its call would cover two relations and pay two bindings, so it saves nothing at any
-activation, where each pair's own function saves two. Over any history it saves less than the pairs'
-functions save together, so it is not made, and each pair keeps its own function (R52, D57).
-
-A pair never seen shows the same at the election. A call of two open nodes would pay two bindings, and a fit
-is taken only while it covers more than it costs (R24). On `u, v, u, v, …` the board holds three frames:
-
-| two open nodes on `u, v, u, v, …` | covers | for |
-|---|---|---|
-| at the third letter | 2 | 2 |
-| at the fourth, over the three on the board | 2 | 2 |
-
-It would never be taken over bare letters: the board never holds more than two of its relations at once, and
-two bindings cost as much. The pair's own function, `{v, u@−1}`, is in the dictionary from the sixth letter
-and taken there, 1 for nothing, and at the seventh its cycle closes as `XY`'s did. So a new pair is learned as
-`x, y` was, from its own letters.
+`XY`, `AB`, and `MN` have the same shape: two beads, two relations, `offset_t = +1` each way. Under `R52`
+(deferred until after the Static proof-of-concept), generalizing them into a 2-parameter cycle `P → P′ → P` would
+pay 2 bindings per call to cover 2 relations (saving `0` per call), so it is never preferred over the concrete
+pair functions.
 
 # 6. The same thing as code
 
 | in the code | in the machine |
 |---|---|
-| a loop that alternates two things | a function of two nodes with a cycle, one call on the apex for the loop |
-| the loop body | the two relations |
-| how many times it ran | the laps in the call's pose |
-| the same loop over different things | a function per pair: one function over two open nodes would pay two bindings for two relations and save nothing (R52) |
+| a loop that alternates two things | a 2-bead advancing cycle (`is_cycle = true`), one live Call on the apex |
+| the loop body | the two `FuncRelation`s (`x → y`, `y → x`) |
+| where in the loop we are | `phase_id` (`p0(x)` or `p1(y)`) |
+| how many times it ran | `lap` and `stretch` on the Call |
+| extending the loop on the next frame | Self-Stripping Rule (D34) stripping `XY`'s own Call off the edge stack |
