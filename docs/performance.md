@@ -2,7 +2,7 @@
 
 This document tracks **correctness-preserving runtime performance bottlenecks** in the current working-directory `brain/brain-core` implementation, ordered by real profiled impact.
 
-- **Design / spec questions** live in [docs/algorithm-updates.md](algorithm-updates.md) §10.
+- **Design / spec questions** live in [docs/algorithm-updates.md](algorithm-updates.md) §1.
 - **Correctness bugs** live in [docs/bugs.md](bugs.md).
 - **Rule:** Land correctness fixes first; then apply and benchmark these optimizations with zero behavior change.
 

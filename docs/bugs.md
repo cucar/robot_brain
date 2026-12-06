@@ -2,7 +2,7 @@
 
 This document tracks **concrete coding bugs and invariant defects** in the current working-directory Static Wavefront implementation of `brain/brain-core`.
 
-- **Design / spec questions** (where the code matches `docs/algorithm.md` or where the spec itself is silent/ambiguous) are tracked separately in [docs/algorithm-updates.md](algorithm-updates.md) §10.
+- **Design / spec questions** (where the code matches `docs/algorithm.md` or where the spec itself is silent/ambiguous) are tracked separately in [docs/algorithm-updates.md](algorithm-updates.md) §1.
 - **Performance bottlenecks** (correctness-preserving speedups) are tracked separately in [docs/performance.md](performance.md).
 - **Rule:** Do not modify Rust code without explicit user approval for each specific bug fix.
 
@@ -101,7 +101,7 @@ This document tracks **concrete coding bugs and invariant defects** in the curre
 - **Observed on live build:**
   - In `six-bar-lap`, `#7` at frame `764` covers two `#5` Calls with tips `758` and `764` (spanning 12 frames total, `753..=764`), yet gets `reach_t = 764 - 758 + 1 = 7`.
   - On any hierarchical parent covering child A (`f1..f6`, tip `f6`) and child B (`f7..f12`, tip `f12`), `reach_t` is `7` instead of `12`, so its connections cannot even reach across its own 12-frame span.
-- **Proposed fix:** Compute `reach_t` from `lo[0]..=hi[0]` (capping an advancing cycle's own `reach_t` to 1 lap per `D4`, while letting non-advancing parents span the full `lo[0]..=hi[0]` of their covered children). *(Depends on confirming Question 1 in [docs/algorithm-updates.md](algorithm-updates.md) §10 that `reach_t` remains in `D4`/`D9`/`D25`.)*
+- **Proposed fix:** Compute `reach_t` from `lo[0]..=hi[0]` (capping an advancing cycle's own `reach_t` to 1 lap per `D4`, while letting non-advancing parents span the full `lo[0]..=hi[0]` of their covered children). *(Depends on confirming Question 1 in [docs/algorithm-updates.md](algorithm-updates.md) §1 that `reach_t` remains in `D4`/`D9`/`D25`.)*
 
 ---
 
@@ -150,7 +150,7 @@ This document tracks **concrete coding bugs and invariant defects** in the curre
 - **Why this is a bug:** When a live temporal Call `C` spans several frames (e.g., `f1..f7`, tip at `f7 >= min_frame`), its earliest covered base activation (`base_b = f1`) ages off (`f1 < min_frame`) while `C` itself is **still alive on the board**. Checking `dead_acts.contains(&e.base_a) || dead_acts.contains(&e.base_b)` destroys active lifted edges connecting two **living** top Calls (`top_a` and `top_b`), severing the lifted graph prematurely!
 - **Proposed fix:** Prune active edges strictly when either **top** activation is dead:
   `dead_acts.contains(&e.top_a().act) || dead_acts.contains(&e.top_b().act)`.
-  (Do **not** add Gemini's 1-hop uncovered peer rescue — that violates `D9` and is tracked separately in [docs/algorithm-updates.md](algorithm-updates.md) §10 Question 5.)
+  (Do **not** add Gemini's 1-hop uncovered peer rescue — that violates `D9` and is tracked separately in [docs/algorithm-updates.md](algorithm-updates.md) §1 Question 5.)
 
 ---
 
@@ -168,7 +168,7 @@ This document tracks **concrete coding bugs and invariant defects** in the curre
 - **What goes wrong:** Whenever a Call is created or extended during frame `fno` onto a child whose tip is `fno - 1`:
   - A **brand-new** Call is skipped and has `inferences = []` for its entire lifetime.
   - An **extended** Call is skipped and keeps its **stale `inferences`** from its *previous* `phase_id`, now evaluated relative to its *new* `pos[0]` — shifting old predictions onto the wrong future bars!
-- **Spec cross-reference:** See [docs/algorithm-updates.md](algorithm-updates.md) §10 Question 7 (`algorithm.md:1553` is currently silent on Calls created/extended after their latest covered frame).
+- **Spec cross-reference:** See [docs/algorithm-updates.md](algorithm-updates.md) §1 Question 7 (`algorithm.md:1553` is currently silent on Calls created/extended after their latest covered frame).
 - **Proposed fix (once Question 7 is confirmed):** Add `needs_infer: bool` on `Activation` (set `true` on base creation, `cover_new_call`, `extend_live_call`, and any phase-changing rewrite; cleared in `infer_board()` after reading connections).
 
 ---
@@ -190,9 +190,9 @@ This document tracks **concrete coding bugs and invariant defects** in the curre
   2. **Orphaned `connections` on `parent` and higher neurons (`recognize.rs:901-905, 979-1034`):**
      `try_inline_merge_child` allocates brand-new `PhaseId`s (`mapped_p_i`) on `parent` to replace `parent_child_phase`, but **never** updates `parent.connections` keyed on `holder_phase == parent_child_phase` or other neurons' connections targeting `(parent, parent_child_phase)`. All learned reward estimates attached to `parent_child_phase` are silently orphaned!
   3. **Bare `[..., child@p_i]` history rows (`neuron.rs:737-761`):**
-     `rewrite_snap_stack_inline` only collapses adjacent pairs `[child@p_i, parent@p_child]`. Base-neuron history rows holding bare `[..., child@p_i]` are left referencing `child` and later stripped by `reap()` → `forget_neuron(child)`. *(Spec decision required first — see [docs/algorithm-updates.md](algorithm-updates.md) §10 Question 3.)*
+     `rewrite_snap_stack_inline` only collapses adjacent pairs `[child@p_i, parent@p_child]`. Base-neuron history rows holding bare `[..., child@p_i]` are left referencing `child` and later stripped by `reap()` → `forget_neuron(child)`. *(Spec decision required first — see [docs/algorithm-updates.md](algorithm-updates.md) §1 Question 3.)*
   4. **Live `Board` `Activation`s and active `Edge` stacks out of sync (`recognize.rs:979-1034`):**
-     `try_inline_merge_child` rewrites `FuncDef`s and `Neuron.history` immediately, leaving live `Board` Calls and active `Edge` stacks carrying `child` and `parent`'s old `parent_child_phase`. *(Spec decision required first — see [docs/algorithm-updates.md](algorithm-updates.md) §10 Question 3.)*
+     `try_inline_merge_child` rewrites `FuncDef`s and `Neuron.history` immediately, leaving live `Board` Calls and active `Edge` stacks carrying `child` and `parent`'s old `parent_child_phase`. *(Spec decision required first — see [docs/algorithm-updates.md](algorithm-updates.md) §1 Question 3.)*
 
 ---
 
@@ -238,4 +238,4 @@ This document tracks **concrete coding bugs and invariant defects** in the curre
 ### Multi-Level Spatial Expansion Composes Direction-Only Touch-Point Offsets Directly
 - **Location:** [brain/brain-core/src/expansion.rs](../brain/brain-core/src/expansion.rs#L60-L106)
 - **What happens:** `expand_once` adds `def.rels[i].offset` (now direction-only base touch-point offsets `{-1, 0, +1}^d`) directly onto child Call positions. This is exact for 1D time-only streams (where consecutive steps touch at `+1`), but misplaces child Calls on multi-level 2D/3D spatial shapes (e.g., bars of length > 1 meeting at corners).
-- **Status:** Intentionally deferred in [docs/algorithm-updates.md](algorithm-updates.md) §8.2 until the Static recognition core is proven.
+- **Status:** Intentionally deferred in [docs/algorithm-updates.md](algorithm-updates.md) §2 until the Static recognition core is proven.
