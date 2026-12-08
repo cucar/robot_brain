@@ -1,19 +1,32 @@
-# UCAR Algorithm Updates (Open Design Questions & Deferred Spec)
+# UCAR Algorithm Updates (Resolved Design Decisions & Deferred Spec)
 
-This document tracks **open algorithm/spec design questions** that must be decided and written into [algorithm.md](algorithm.md) before changing rules in code, plus **deferred post-Static features** whose spec definitions come next.
+This document records the **7 resolved algorithm/spec design decisions** (now written into [algorithm.md](algorithm.md), ready for code implementation), plus **deferred post-Static features** whose spec definitions come next.
 
 - **Implementation bugs & invariant defects** → [docs/bugs.md](bugs.md)
 - **Runtime performance bottlenecks** → [docs/performance.md](performance.md)
 
 ---
 
-## 1. Open Design Questions to Resolve (Full Details)
+## 1. Design Decisions (All 7 Resolved & Written into [docs/algorithm.md](algorithm.md))
 
-No code should be changed for any of the 7 items below until each design rule is explicitly decided and written into [docs/algorithm.md](algorithm.md).
+All 7 items below have been decided and written into [docs/algorithm.md](algorithm.md). Ready for code implementation in `brain/brain-core` and `brain/brain-napi`.
 
 ---
 
-### Question 1 — `reach_t`: Keep on Future/Board (`D4`, `D9`, `D25`, `R33`, `R45`), or Drop / Rethink?
+### Question 1 — `reach_t`: Keep on Future/Board (`D4`, `D9`, `D25`, `R33`, `R45`), or Drop / Rethink? — **DECIDED**
+
+- **Decision:**
+  - **Drop `reach_t` completely** (`D4`, `D9`, `D25`, `R33`, `R45`; old Bug #4 is eliminated).
+  - **Declare board window `(T, X, Y, …)` uniformly across all activation dimensions (sliding coordinate shift):**
+    - Every activation dimension has a declared board window (`T` for time with **default `T = 10`**, `X, Y` for space), forming `[-(T-1)..=0] × [0..X) × [0..Y)`.
+    - Each arriving frame carries a per-axis shift `(Δt, Δx, Δy)`: `Δt = +1` always, while spatial shifts `(Δx, Δy)` default to `0` for static sensors and report the actual shift when a motor action moves a sensor.
+    - On each frame, live board coordinates shift by `(-Δt, -Δx, -Δy)`. All relative offsets `b.pos - a.pos ∈ {-1, 0, +1}^d` stay invariant.
+    - **Unified Space = Time Call liveness (`D9`):** A Call is active across every position it covers, each at its own phase. Covered positions that shift outside the board window scroll off the board; **a Call stays alive as long as at least one covered position remains inside the board window** (with [Bug 5](bugs.md) fixed so active edges survive while both `top_a` and `top_b` stay alive).
+    - **Future reward recording & voting:** Every alive uncovered activation records reward outcomes at `age = 1..=T` and votes on `f + 1` at `offset_t = age + 1` (`0 <= age < T`).
+    - **Unscoped reward span (`R33`):** Defaults to `T` (`10`) when `frames` is omitted.
+  - **Rename `HistoryRow` → `Observation` (neighborhoods + rewards) & temporary 1-frame base-action voting milestone:**
+    - Rename `HistoryRow` to **`Observation`**. A neuron's `History` is an `H`-bounded ring of `Observation`s, each holding its **neighborhood** (`edges`, `absorbed`, `inner` — gated by `past` policy) and its **rewards** (`Observation.rewards`, gated by `future` policy).
+    - As a temporary code milestone while proving the Static compression core (matching `main`'s capability), replace separate unbounded `connections`, `infer_board()`, standing inferences (`R45`), inference expansion (`R28`/`R30`), and plan matching (`R49`) with live 1-frame base-action/event voting from `Observation.rewards`. Higher-level interneuron inference and expansion remain part of [docs/algorithm.md](algorithm.md) (marked under construction).
 
 - **What was already removed:** Recognition reach (`D4`, `D6`, `D55`). Base activations only spawn radius-1 edges (`offset ∈ {-1, 0, +1}^d`), and Calls above the base never scan the board out to a radius — they only see active edges lifted in place onto them from their covered children.
 - **Why `reach_t` is still in `algorithm.md` and the code** (`algorithm.md` D4 lines 367–371):
@@ -33,7 +46,7 @@ No code should be changed for any of the 7 items below until each design rule is
 
 ---
 
-### Question 2 — Multiple Un-Nested Voters on the Apex, `R47` Share-Weighting Self-Muting, Coarse-Magnitude Override, & `R37` Deadlock (`A1` + `B6`)
+### Question 2 — Multiple Un-Nested Voters on the Apex, `R47` Share-Weighting Self-Muting, Coarse-Magnitude Override, & `R37` Deadlock (`A1` + `B6`) — **DECIDED**
 
 This single voting mechanism causes persistent misses across **all three** temporal stock tests on the current build, and the build is doing **exactly what `algorithm.md` currently specifies** (`R46` line 1963: *"the open activations … less every inhibited activation"*; `R47` line 1979: *"the mean of the estimates its voters named it with, each weighted by that voter's share"*, computed in `selection.rs:152-159`):
 
@@ -69,70 +82,53 @@ This single voting mechanism causes persistent misses across **all three** tempo
    - a coarse voter's large-magnitude marginal (`+2.25%` or `-2.45%`) to override a specific voter's exact smaller-magnitude reward (`±1.00%` or `±0.05%`), and
    - a coarse voter's negative marginal (`-2.45%`) to pull a specific voter's `R37` untried trial (`0.00%`) below the negative consensus on the losing action, permanently blocking exploration.
 
-#### Decision Needed
-This is a **spec-level design choice** in `R46` / `R47` / `R48` / `R37` (do not silently hack `selection.rs`):
-- **Direction A (Compression/Coverage side):** Should periodic patterns flatten into a single stepping cycle so the Call covers the base activation on every frame and only 1 voter stands on the apex? *(Helps `six-bar-lap`, but does NOT eliminate un-nested multi-voter collisions in general multi-channel or partial-fit worlds like `KGC` and `KGC+GLD`.)*
-- **Direction B (Fix `R47` voting rule):** How should `R47` combine estimates across voters without self-muting avoided actions, without letting a coarse marginal swamp a sharp specific estimate, and without introducing arbitrary rank/threshold constants (`R4`)?
-- **Direction C (Protect `R37` exploration):** When a voter has wired an untried action (`0.00%` at `strength = 1` via `R37`) because its known action turned negative, how should `R47` prevent another voter's negative marginal from permanently preventing that trial from ever running once?
+#### Decision — **DECIDED**
+1. **Per-voter reward normalization (`max |r|`):** For each voter `v` and action dimension, let `S_v = max |r|` be the largest single reward magnitude across `v`'s `H` observations in that dimension. Normalize each action's average reward as `e_norm(v, a) = mean(r_{v,a}) / S_v ∈ [-1, +1]`. This preserves reward ratios within one voter, prevents noisy/unrelated voters from being amplified, and stops coarse voters with large swings from drowning out specific voters with smaller exact rewards.
+2. **Equal weight per voter (no `share` weighting on action rewards):** Each candidate action's combined estimate is the **unweighted mean** of `e_norm(v, a)` across all voters that have observations for `a` (eliminating share-weighting self-muting). `share` remains for event resolution and tie-breaking.
+3. **Dynamic vote-time `R37` exploration (no fake observations written to `History`):**
+   - Pick the candidate with the highest combined estimate if it is `>= 0.0`.
+   - If **every** candidate has a combined estimate `< 0.0` and any voter still has an untried base action in that dimension, select the first untried base action in declared order.
+   - Otherwise (all actions tried by all voters and all `< 0.0`), fall back to `D51` (`LeastBad` or `Nothing`).
 
 ---
 
-### Question 3 — `Inline-Merge` (`R54`) Semantics: Bare `child@p_i` History Rows, Live Board Calls, & Connection Migration (`A3a/A3b`)
+### Question 3 — `Inline-Merge` (`R54`) Semantics: Bare `child@p_i` History Rows, Live Board Calls, & Reward Migration (`A3a/A3b`) — **DECIDED**
 
-#### What Actually Happens at Frame 782 of 150-Lap `six-bar-lap` (Baseline Build)
-- At Frame 782 (determined by `H = 256`; with `H = 128` it happens at Frame 398), `Inline-Merge` (`R54`, `recognize.rs:792-1034`) satisfies all 4 spec conditions (`algorithm.md:1341-1348`): `#4` (`1 → 0`, open thread) has 100% of its `H` calls covered by sole top-level parent `#6` (`#4 → #4`).
-- `Inline-Merge` splices `#4` into `#6`, turning `#6` into the 2-relation advancing cycle `1 → 0 ; 0 → 1`, and queues `#4` for decommissioning (`R38`).
-- At Frame 783, `#6` immediately loses `0 → 1` and collapses into thread `1 → 0`. 15 wrong actions follow in frames 787–816; `#8` forms at frame 804; last 10 laps recover to `59/60`.
-
-#### Three Spec Gaps Exposed by `Inline-Merge`
-1. **Bare `[..., child@p_i]` history rows:** `algorithm.md:1350` specifies rewriting `[…, F1@p_i, F3@p_F1, …] → […, F3@p_new_i, …]`. `rewrite_snap_stack_inline` (`neuron.rs:737-761`) implements exactly that pair-collapse. The spec says **nothing** about base-neuron history rows that hold bare `[base, child@p_i]` without `parent` on top (captured before `parent` lifted onto `child`, or on an edge whose other end hadn't lifted yet).
-   - If left untouched, `reap()` later calls `forget_neuron(child)` and strips/deletes those edges.
-   - Rewriting them to `[base, parent@mapped_p_i]` conflicts with `algorithm.md:1080` (*"never fabricate observations that did not occur"*), since `parent` had not stood on that row at the time.
-   - **Spec needs one explicit sentence:** Should bare `[..., child@p_i]` rows be (a) stripped/left for `R38` `forget_neuron`, (b) rewritten to `[..., parent@mapped_p_i]` (justified because 100% of `child`'s `H` calls were covered by `parent`), or (c) prevented earlier when `append_live_edge` lifts them?
-2. **Live Calls on the Board during `Inline-Merge`:** `algorithm.md` currently says nothing about live `Activation`s and active `Edge` stacks sitting on the `Board` when `Inline-Merge` mutates `parent.defs` in place.
-   - **Options:** (a) Rewrite live board `Activation`s and active `Edge` stacks in `Board::rewrite_inline_merge`, (b) defer `Inline-Merge` until `child` has no live activations on the board (mirroring `R38` `reap()`), or (c) let live board calls mismatch/age off for one cycle.
-3. **Migrating `connections` (`D25`) across `Inline-Merge`:** `Inline-Merge` replaces `parent_child_phase` on `parent` with newly allocated `PhaseId`s (`mapped_p_i`), but `algorithm.md` does not specify what happens to `parent.connections` keyed by `holder_phase = parent_child_phase` or higher neurons' connections targeting `(parent, parent_child_phase)`. Without a migration rule, all reward history learned on `parent` under `parent_child_phase` is silently orphaned.
+- **Decision:** When `Inline-Merge` splices open-thread child `F1` into sole top-level parent `F3` (note: `F1` must be `!is_cycle`, so cycles are never inline-merged), apply the rename cleanly and immediately everywhere so the merge is seamless:
+  1. **`History` (`Observation`) stacks:** Rewrite **both** stacked pairs `[…, F1@p_i, F3@p_F1, …] → […, F3@p_new_i, …]` **and** bare `[…, F1@p_i] → […, F3@p_new_i]` (justified because 100% of `F1`'s `H` calls were covered by `F3`), setting `hist_changed = true` whenever `covered_by` or stacks change (fixing [Bug 6](bugs.md)).
+  2. **Live `Board` Calls & active `Edge`s:** Rewrite live `Board` Calls and active `Edge` stacks immediately in place during `Inline-Merge` (absorb live `F1` Calls' `covers` into `F3`, update `F3`'s `phase_id` / `covered_slot` to `mapped_p_i`, and rewrite active `Edge` stacks to match) so `F3` continues matching/extending without a 1-cycle glitch.
+  3. **Rewards on `Observation`s:** Remap `holder_phase` (`parent_child_phase → mapped_p_i`) on carried-over/rewritten `Observation` reward outcomes alongside `edges`/`inner` (no separate `connections` table remains per Q1).
 
 ---
 
-### Question 4 — Covering an Unfolding Advancing Temporal Cycle Mid-Streak (`A3c` — `D24` / `D54` / `R24`)
+### Question 4 — Covering an Unfolding Advancing Temporal Cycle Mid-Streak (`A3c` — `D24` / `D54` / `R24`) — **DECIDED**
 
-- **The Space vs. Time causality asymmetry:**
-  - In **Space**, a 5-pixel `HBar` arrives completely in one frame, so `fit_advancing_cycle` walks all 5 pixels in Pass 1 *before* `Square` tries to cover `HBar`.
-  - In **Time**, an advancing cycle unfolds one frame at a time. When `#6` becomes the 2-relation advancing cycle `1 → 0 ; 0 → 1`, strict `D54` (`matches > misses`) fires `#6` on **Bar 1** (`1, 0, 1`: `2 > 0`) — one frame *before* the 4-bar streak finishes on **Bar 2** (`0`).
-  - Because `#5` (`0 → 1 → #6`) touches `#6` at `#6`'s *entry* (`1` at Bar 5), `#5` immediately covers `#6` on Bar 1 (`covered_by = Some(#5)`).
-  - Because `fit_extend_live_call` (`election.rs:487`) requires `call.covered_by.is_none()`, covering `#6` **freezes `#6` mid-streak**! On Bar 2 (`0`), `#6` cannot extend, Bar 2 is orphaned outside both `#6` and `#5`, and `#5`'s tip and learned action offsets shift by 1 frame.
-- **Current spec stance:** `algorithm.md:771` states *"A call is inhibited where a parent call covers it, identically to a base activation."*
-- **Decision needed:**
-  - **Option A (Keep current spec):** Parents may cover an advancing cycle as soon as `D54` passes; accept that any cycle covered at its entry freezes there.
-  - **Option B (Explicit causal completion rule in `algorithm.md`):** Formally specify in `D28`/`D54` that an advancing temporal cycle Call is **open** while its tip stands at `frame_no` (still eligible to extend) and only becomes eligible to be covered by a parent once a frame passes without extending it (proving the streak ended). *(Requires cleanly specifying Question 7 for `fno - 1` calls and Wave-0 probing in Pass 1.)*
-  - **Option C (Allow covered advancing cycle to continue extending inside its parent):** Complex — would mutate an already-covered child's `pos`/`stretch`/`lo`/`hi` inside a parent Call.
+- **Decision: Option C — Allow covered advancing cycles to keep extending inside their covering parent(s)** so higher-level patterns can recognize developing situations in real time without freezing lower cycles mid-streak:
+  1. **Extend under cover:** Remove the `call.covered_by.is_none()` blocker on advancing-cycle extension (`fit_extend_live_call` / Finding Self-Stripping). When a new active edge touches a live advancing cycle Call `#6`'s tip — even if `#6` is covered by an ancestor `#5` in the edge's stack — `#6` may still extend onto the new activation.
+  2. **Propagate upward through ancestors:** When `#6` extends onto a new activation while covered by `#5` (and any higher ancestors), `#6` covers the new activation (updating `covers`, `phase_id`, `lap`, `step`, `stretch`, and its bounds `lo..=hi`), each covering ancestor's bounds `lo..=hi` expand to include the new position (preserving board-window liveness from Q1/Q5), and new outside edges touching the newly covered activation lift through `#6` up onto `#5` (carrying `#6`'s updated exit `(phase_id, lap)` underneath `#5` so `#5` can extend onto whatever follows `#6`).
+  3. **Preserve ancestor reward offsets:** While `#6` extends inside `#5`, `#5` keeps its anchor `pos` where its bead phase `p_#6` matched (only expanding its bounds `lo..=hi`), so `#5`'s reward recording/voting keeps distinct `age` offsets (`+1`, `+2`, …) across each step of `#6`.
 
 ---
 
-### Question 5 — Board Retention Span (`D9`) vs. Multi-Lap Temporal Streaks (`B2`)
+### Question 5 — Board Retention Span (`D9`) vs. Multi-Lap Temporal Streaks (`B2`) — **DECIDED**
 
-- **The problem:** Under `D4` and `D9` (`algorithm.md:283-290, 369-371`), an advancing cycle's `reach_t` is capped at 1 lap (e.g., `reach_t = 3` for `KGC`'s `D ↔ U` cycle `#4`), and the board prunes everything older than `fno - max_reach_t.max(span_s) - 1`.
-  - When a temporal stream alternates multi-lap streaks longer than 1 lap (e.g., `KGC`'s 7-frame `UDUDUDU` followed by a 5-frame `UDUDU`), by the time streak #2 finishes, streak #1's tip is already older than `S = 3` and has been pruned off the board.
-- **Separate plain coding bugs already tracked in [docs/bugs.md](bugs.md):** `prune_before` killing active edges on dead `base_a`/`base_b` even while `top_a`/`top_b` are alive (Bug #6), and `create_pass_2b` sealing `#4(lap=3) → #4(lap=0)` into a dead-end 1-bead self-cycle (Bug #3).
-- **Decision needed:**
-  - **Option A:** Keep `D9` strictly tied to `max_reach_t` capped at 1 lap (accepting that streaks longer than `S` cannot directly link across consecutive streaks unless intermediate functions grow `S`).
-  - **Option B:** Let board retention span `S` (`D9`) track the longest *actual* temporal span (`hi[0] - lo[0] + 1`) of any living Call on the board, while keeping `reach_t` for *connections* (`D25`) capped at 1 lap.
+- **Decision:** Resolved by **Q1** — drop `reach_t` and use the declared board window `(T, X, Y, …)` (default `T = 10`) with per-frame coordinate shift `(-Δt, -Δx, -Δy)` and unified Space = Time Call liveness:
+  - A Call stays alive on the board as long as **at least one covered position remains inside the board window** `[-(T-1)..=0] × [0..X) × [0..Y)` (even as earlier covered constituents or old laps scroll off).
+  - Combined with fixing [Bug 5](bugs.md) (prune active edges only when `top_a` or `top_b` dies, never when `base_a`/`base_b` scrolls off), multi-lap streaks like `KGC` (`7-bar → 5-bar`) stay alive and linked cleanly whenever the gap fits inside `T`.
 
 ---
 
-### Question 6 — Multi-Channel Space = Time Priority (`B1` — `R26` / `R50` on `KGC+GLD`)
+### Question 6 — Multi-Channel Space = Time Priority (`B1` — `R26` / `R50` on `KGC+GLD`) — **DECIDED**
 
-- **Empirical contrast:**
-  - **Old Space-before-Time build** ([docs/benchmarks/output/kgc-gld.out](benchmarks/output/kgc-gld.out) in previous commit): built the 4 same-frame `(KGC, GLD)` combination calls (`offset = 0`) first (`111111111111` from Cycle 2 onward), turning 2 channels into 1 synchronized stream of 4 symbols → reached **100% on both KGC and GLD from Cycle 5** (`KGC 107/118`, `GLD 106/118`).
-  - **Current Unified Space=Time build** (`algorithm.md:1226`, `R26`): `GLD↓ → GLD↓[+1]` hits strength 3 on Frame 5 (one frame before `KGC↑ + GLD↓[0]` hits strength 3 on Frame 6). Under 1-call exclusive coverage (`D24`), `GLD`'s temporal cycle (`f8`) claims `GLD↓` and `KGC`'s `D↔U` (`f9`) claims `KGC`, producing **zero** same-frame combinations (`000000000000` on all 10 cycles), 14 cross-channel temporal functions, and stalling at `KGC 94/118`, `GLD 93/118` (never reaching sustained 100%). The same lack of same-frame channel sync also affects `three-stocks`, `four-stocks`, and `three-stocks-5-laps`.
-- **Decision needed:**
-  - **Option A (Keep strictly unified Space = Time):** Keep `R26` as written (no priority for `offset_t == 0`), accepting that multi-channel streams with single-channel streaks compress per-channel temporal cycles first and align them hierarchically via lifted cross-channel edges (depends heavily on resolving Questions 2, 4, and 5).
-  - **Option B (Prioritize simultaneous `offset_t == 0` over temporal `offset_t != 0` on the unified board):** Keep the single unified `Board` (no `level` buckets, no `inside: bool` shadow maps), but settle simultaneous (`offset_t == 0`, spatial + cross-channel associations) fits/creations before temporal (`offset_t != 0`) ones within each frame. That restores same-frame `(KGC, GLD)` combinations while keeping all of the new `Edge`/stack/1-call architecture intact.
+- **Decision: Option A — Keep strictly unified Space = Time (`R26` unchanged; no special priority for `offset_t == 0`).**
+  - Pure compression efficiency decides whether a channel compresses temporally first or associates across channels first, preserving full Space = Time symmetry and avoiding combinatorial pairing of independent channels.
+  - Cross-channel alignment over per-channel cycles will be re-evaluated empirically once the resolved Q1–Q5 changes and [docs/bugs.md](bugs.md) fixes land.
 
 ---
 
-### Question 7 — `infer` (`R36`) Semantics for Calls Created or Extended After Their Latest Frame (`B4`)
+### Question 7 — `infer` (`R36`) Semantics for Calls Created or Extended After Their Latest Frame (`B4`) — **DECIDED (Eliminated)**
+
+- **Decision:** **Eliminated by Q1's `Observation`-based live voting decision.** Because voters read reward outcomes directly from their neuron's `History` (`H` `Observation`s) at selection time instead of freezing age-0 snapshots in `infer_board()` (`R36`/`R45`), `Activation.inferences`, `infer_board()`, and old Bug #7 are removed completely. *(Revisit only if/when standing multi-frame inferences are added back in §2.)*
 
 - **The spec gap:** `algorithm.md:1553` says `infer` runs **at age 0, and only then** (`connect.rs:343` implements this literally as `(a.pos[0] as FrameNumber) == fno`). The spec is currently **silent** on what happens if a Call is created or extended during frame `fno` whose latest covered activation stands at `fno - 1` (age 1 at creation/extension):
   - Currently, `infer_board()` skips it completely: brand-new `fno - 1` Calls get empty `inferences`, and extended `fno - 1` Calls keep stale `inferences` read under their *previous* `phase_id`, now offset from their *new* `pos[0]`.
@@ -152,3 +148,5 @@ Held until the Static core bugs ([docs/bugs.md](bugs.md)), Open Design Questions
    - Until then, `RelStackFrame` stays strictly `Static { neuron, phase_id, lap }` (and `EdgeStackFrame` keeps `proportion: Option<f32>` ready for future use).
 2. **Multi-Level Spatial Expansion (`R28`) with Touch-Point Offsets:**
    - Currently `expansion.rs` adds direction-only `{-1, 0, +1}` touch-point offsets directly onto child Call positions (exact for 1D time-only streams, off for multi-level 2D/3D spatial shapes). Revisit once multi-level spatial expansion is needed.
+3. **Standing Inferences, Multi-Frame Program Launching, & Inference Expansion (`R28`, `R36`, `R45`, `R49`):**
+   - Deferred in favor of direct 1-frame-ahead base-action inference backed by `Observation` rewards (see Q1 decision above) until the Static compression core is proven.
