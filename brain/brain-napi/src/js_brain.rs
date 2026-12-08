@@ -1,0 +1,356 @@
+/// The `Brain` class exposed to Node.js.
+
+use std::cell::RefCell;
+use std::path::Path;
+
+use napi::bindgen_prelude::*;
+use napi_derive::napi;
+
+use brain_core::brain::{Brain as CoreBrain, DictionaryEntry};
+use brain_core::core::Offset;
+use brain_core::types::*;
+
+use crate::convert::*;
+use crate::types::*;
+
+#[napi(js_name = "Brain")]
+pub struct JsBrain {
+    inner: RefCell<CoreBrain>,
+}
+
+#[napi]
+impl JsBrain {
+    #[napi(constructor)]
+    pub fn new(options: Option<BrainOptions>) -> Result<Self> {
+        let options = options.unwrap_or(BrainOptions {
+            h: None,
+            policy: None,
+            action_policy: None,
+            regions: None,
+            columns: None,
+            learning: None,
+        });
+        let policy = make_policy(&options)?;
+        let h = options.h.unwrap_or(256) as usize;
+        let regions = options.regions.unwrap_or(1) as usize;
+        let columns = options.columns.unwrap_or(1) as usize;
+        let brain = CoreBrain::new(h, policy, regions, columns, options.learning.unwrap_or(true));
+        Ok(JsBrain { inner: RefCell::new(brain) })
+    }
+
+    #[napi]
+    pub fn declare_axis(&self, name: String) -> u32 {
+        self.inner.borrow_mut().declare_axis(&name, 1) as u32
+    }
+
+    #[napi]
+    pub fn declare_channel(&self, spec: ChannelSpec) -> ChannelIds {
+        let mut brain = self.inner.borrow_mut();
+        let axes: Vec<usize> = spec.axes.iter().flatten().map(|a| *a as usize).collect();
+        let event = spec.event.as_ref().map(|d| (d.name.as_str(), d.resolution));
+        let action = spec.action.as_ref().map(|d| (d.name.as_str(), d.resolution));
+        let id = brain.declare_channel(&spec.name, event, action, &axes);
+        let channel = &brain.channels[id as usize];
+        ChannelIds {
+            channel_id: id,
+            event_dim: channel.event,
+            action_dim: channel.action,
+        }
+    }
+
+    #[napi]
+    pub fn list_axes(&self) -> Vec<String> {
+        self.inner
+            .borrow()
+            .act_dims
+            .iter()
+            .skip(1)
+            .map(|d| d.name.clone())
+            .collect()
+    }
+
+    #[napi]
+    pub fn list_channels(&self) -> Vec<ChannelOut> {
+        self.inner
+            .borrow()
+            .channels
+            .iter()
+            .map(describe_channel)
+            .collect()
+    }
+
+    #[napi]
+    pub fn process_frame(&self, inputs: Vec<InputSpec>, rewards: Vec<RewardSpec>) -> Vec<WinnerOut> {
+        let inputs: Vec<Input> = inputs.iter().map(make_input).collect();
+        let rewards: Vec<Reward> = rewards.iter().map(make_reward).collect();
+        let mut brain = self.inner.borrow_mut();
+        let winners = brain.process_frame(&inputs, rewards);
+        let dims = brain.act_dims.len();
+        winners.iter().map(|w| describe_winner(w, dims)).collect()
+    }
+
+    #[napi]
+    pub fn reset_context(&self) {
+        self.inner.borrow_mut().reset_context();
+    }
+
+    #[napi]
+    pub fn get_stats(&self) -> StatsOut {
+        describe_stats(&self.inner.borrow().last_stats)
+    }
+
+    #[napi]
+    pub fn get_frame_number(&self) -> i64 {
+        self.inner.borrow().frame_no
+    }
+
+    #[napi]
+    pub fn count_living_neurons(&self) -> u32 {
+        self.inner.borrow().alive as u32
+    }
+
+    #[napi]
+    pub fn count_neurons(&self) -> u32 {
+        self.inner.borrow().get_registry().len() as u32
+    }
+
+    #[napi]
+    pub fn get_longest_reach(&self) -> i32 {
+        self.inner.borrow().max_reach_t
+    }
+
+    #[napi]
+    pub fn find_base_neuron(&self, dim: u32, bucket: u32) -> u32 {
+        self.inner.borrow().find_base_neuron(dim, bucket)
+    }
+
+    #[napi]
+    pub fn read_neurons(&self, ids: Vec<u32>) -> Result<Vec<NeuronOut>> {
+        let brain = self.inner.borrow();
+        let registry = brain.get_registry();
+        ids.iter()
+            .map(|&id| {
+                registry
+                    .get(id)
+                    .map(|f| describe_neuron(id, f))
+                    .ok_or_else(|| to_error(format!("no neuron {}", id)))
+            })
+            .collect()
+    }
+
+    #[napi]
+    pub fn describe_neurons(&self, ids: Vec<u32>) -> Vec<String> {
+        self.inner.borrow_mut().describe_neurons(&ids)
+    }
+
+    #[napi]
+    pub fn count_heights(&self) -> Vec<u32> {
+        self.inner
+            .borrow()
+            .count_heights()
+            .into_iter()
+            .map(|n| n as u32)
+            .collect()
+    }
+
+    #[napi]
+    pub fn count_functions_never_called(&self) -> u32 {
+        self.inner.borrow().count_functions_never_called() as u32
+    }
+
+    #[napi]
+    pub fn get_dictionary(&self) -> Vec<FunctionOut> {
+        let brain = self.inner.borrow();
+        let dims = brain.act_dims.len();
+        brain
+            .get_dictionary_entries()
+            .iter()
+            .map(|e| describe_function_entry(e, dims))
+            .collect()
+    }
+
+    #[napi]
+    pub fn read_dictionary_fingerprint(&self) -> String {
+        let brain = self.inner.borrow();
+        let mut descriptions: Vec<String> = brain
+            .get_dictionary_entries()
+            .into_iter()
+            .map(|e| e.description)
+            .collect();
+        descriptions.sort();
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        std::hash::Hash::hash(&descriptions, &mut hasher);
+        format!("{:016x}", std::hash::Hasher::finish(&hasher))
+    }
+
+    #[napi]
+    pub fn read_function_stamps(&self) -> Vec<f64> {
+        let brain = self.inner.borrow();
+        brain
+            .get_dictionary_entries()
+            .iter()
+            .flat_map(|e| [encode_func_id(e.inter, e.def_idx) as f64, stamp_def(e.inter, &e.def)])
+            .collect()
+    }
+
+    #[napi]
+    pub fn describe_functions(&self, ids: Vec<u32>) -> Vec<FunctionOut> {
+        let brain = self.inner.borrow();
+        let dims = brain.act_dims.len();
+        ids.into_iter()
+            .filter_map(|fid| {
+                let (inter, def_idx) = decode_func_id(fid);
+                let def = brain.defs_of(inter).get(def_idx)?;
+                let entry = DictionaryEntry {
+                    inter,
+                    def_idx,
+                    description: def.describe(inter, dims),
+                    def: def.clone(),
+                };
+                Some(describe_function_entry(&entry, dims))
+            })
+            .collect()
+    }
+
+    #[napi]
+    pub fn count_functions(&self) -> u32 {
+        self.inner.borrow().count_functions() as u32
+    }
+
+    #[napi]
+    pub fn describe_pose(&self, pose: u32) -> String {
+        format!("#{}", pose)
+    }
+
+    #[napi]
+    pub fn read_pose(&self, _pose: u32) -> Option<PoseOut> {
+        None
+    }
+
+    #[napi]
+    pub fn list_functions_of(&self, interneuron: u32) -> Vec<u32> {
+        let brain = self.inner.borrow();
+        (0..brain.defs_of(interneuron).len())
+            .map(|idx| encode_func_id(interneuron, idx))
+            .collect()
+    }
+
+    #[napi]
+    pub fn canon_relation(
+        &self,
+        from: u32,
+        to: u32,
+        offset: Vec<i32>,
+        diff: Option<Vec<i32>>,
+    ) -> RelationOut {
+        let dims = self.inner.borrow().act_dims.len();
+        let off = Offset::from_slice(&offset);
+        let flip = off[0] < 0 || (off[0] == 0 && (from > to || (from == to && off < off.negated())));
+        if flip {
+            RelationOut {
+                from: to,
+                to: from,
+                offset: off.negated().to_vec(dims.max(off.len())),
+                diff: diff.unwrap_or_default(),
+            }
+        } else {
+            RelationOut {
+                from,
+                to,
+                offset: off.to_vec(dims.max(off.len())),
+                diff: diff.unwrap_or_default(),
+            }
+        }
+    }
+
+    #[napi]
+    pub fn find_holder(&self, relation: RelationOut) -> Option<u32> {
+        let brain = self.inner.borrow();
+        let off = Offset::from_slice(&relation.offset);
+        brain.find_holder(relation.from, relation.to, &off)
+    }
+
+    #[napi]
+    pub fn get_board(&self, with_relations: Option<bool>) -> Vec<FrameOut> {
+        let with_relations = with_relations.unwrap_or(false);
+        let brain = self.inner.borrow();
+        let board = brain.get_board();
+        let dims = brain.act_dims.len();
+        let ref_map = build_ref_map(board);
+        board
+            .frames
+            .iter()
+            .map(|f| describe_frame(f, board, &ref_map, with_relations, dims))
+            .collect()
+    }
+
+    #[napi]
+    pub fn count_apex(&self) -> ApexCounts {
+        let brain = self.inner.borrow();
+        let board = brain.get_board();
+        let mut counts = ApexCounts { calls: 0, events: 0, actions: 0 };
+        if let Some(last) = board.frames.back() {
+            for &aid in &last.acts {
+                if let Some(a) = board.act(aid) {
+                    if a.on_apex() {
+                        match a.kind {
+                            Kind::Inter => counts.calls += 1,
+                            Kind::Event => counts.events += 1,
+                            Kind::Action => counts.actions += 1,
+                        }
+                    }
+                }
+            }
+        }
+        counts
+    }
+
+    #[napi]
+    pub fn get_last_frame(&self, with_relations: Option<bool>) -> Option<FrameOut> {
+        let with_relations = with_relations.unwrap_or(false);
+        let brain = self.inner.borrow();
+        let board = brain.get_board();
+        let dims = brain.act_dims.len();
+        let ref_map = build_ref_map(board);
+        board
+            .frames
+            .back()
+            .map(|f| describe_frame(f, board, &ref_map, with_relations, dims))
+    }
+
+    #[napi]
+    pub fn save(&self, job_dir: String, label: String) -> Result<String> {
+        let folder = self
+            .inner
+            .borrow_mut()
+            .save(Path::new(&job_dir), &label)
+            .map_err(to_error)?;
+        Ok(folder.display().to_string())
+    }
+
+    #[napi]
+    pub fn load(&self, job_dir: String, label: String) -> Result<()> {
+        self.inner
+            .borrow_mut()
+            .load(Path::new(&job_dir), &label)
+            .map_err(to_error)
+    }
+
+    #[napi]
+    pub fn save_context(&self, job_dir: String, label: String) -> Result<String> {
+        let folder = self
+            .inner
+            .borrow()
+            .save_context(Path::new(&job_dir), &label)
+            .map_err(to_error)?;
+        Ok(folder.display().to_string())
+    }
+
+    #[napi]
+    pub fn load_context(&self, job_dir: String, label: String) -> Result<()> {
+        self.inner
+            .borrow_mut()
+            .load_context(Path::new(&job_dir), &label)
+            .map_err(to_error)
+    }
+}

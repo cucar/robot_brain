@@ -1,4 +1,5 @@
 use crate::brain::Brain;
+use crate::core::{Offset, Policy, Position, SnapFrame};
 use crate::dictionary::{match_oriented, FuncRelation};
 use crate::types::*;
 
@@ -36,7 +37,7 @@ fn grid_inputs(dim: DimensionId, rows: &[&str]) -> Vec<Input> {
             out.push(Input {
                 dim,
                 bucket,
-                pos: Pos::from_slice(&[0, x as i32, y as i32]),
+                pos: Position::from_slice(&[0, x as i32, y as i32]),
             });
         }
     }
@@ -47,7 +48,7 @@ fn grid_inputs(dim: DimensionId, rows: &[&str]) -> Vec<Input> {
 fn test_symmetric_stack_error_and_half_threshold() {
     let rel = FuncRelation {
         rel_id: 0,
-        offset: Pos::from_slice(&[0, 1, 0]),
+        offset: Offset::from_slice(&[0, 1, 0]),
         end_a: vec![
             RelStackFrame { neuron: 1, phase_id: 0, lap: 0 },
             RelStackFrame { neuron: 10, phase_id: 1, lap: 0 },
@@ -65,24 +66,24 @@ fn test_symmetric_stack_error_and_half_threshold() {
     // 1. Exact match -> 0.0 error
     let ea = vec![sf(1, 0, 0), sf(10, 1, 0), sf(20, 2, 0)];
     let eb = vec![sf(2, 0, 0), sf(11, 1, 0), sf(21, 2, 0)];
-    let err = match_oriented(&rel, &ea, &eb, &Pos::from_slice(&[0, 1, 0])).expect("exact match");
+    let err = match_oriented(&rel, &ea, &eb, &Offset::from_slice(&[0, 1, 0])).expect("exact match");
     assert!(err.abs() < 1e-6);
 
     // 2. One lower-stack phase mismatch out of 6 units -> error = 1/6 ≈ 0.1667 < 0.5 (accepted!)
     let ea_minor = vec![sf(1, 0, 0), sf(10, 99, 0), sf(20, 2, 0)];
-    let err = match_oriented(&rel, &ea_minor, &eb, &Pos::from_slice(&[0, 1, 0]))
+    let err = match_oriented(&rel, &ea_minor, &eb, &Offset::from_slice(&[0, 1, 0]))
         .expect("1/6 error passes < 0.5");
     assert!((err - (1.0 / 6.0)).abs() < 1e-5, "got err = {}", err);
 
     // 3. Top-of-stack hard gate failure (phase_id mismatch) -> None!
     let ea_bad_top = vec![sf(1, 0, 0), sf(10, 1, 0), sf(20, 99, 0)];
-    assert!(match_oriented(&rel, &ea_bad_top, &eb, &Pos::from_slice(&[0, 1, 0])).is_none());
+    assert!(match_oriented(&rel, &ea_bad_top, &eb, &Offset::from_slice(&[0, 1, 0])).is_none());
 
     // 4. Per-edge D54 threshold: 3/6 = 0.5 -> refused (>= 0.5)!
     let ea_half = vec![sf(99, 0, 0), sf(10, 99, 0), sf(20, 2, 0)];
     let eb_half = vec![sf(2, 0, 0), sf(11, 99, 0), sf(21, 2, 0)];
     assert!(
-        match_oriented(&rel, &ea_half, &eb_half, &Pos::from_slice(&[0, 1, 0])).is_none(),
+        match_oriented(&rel, &ea_half, &eb_half, &Offset::from_slice(&[0, 1, 0])).is_none(),
         "error >= 0.5 must be refused by per-edge D54"
     );
 }
@@ -107,7 +108,7 @@ fn test_xy_alternation_full_lifecycle() {
             }
         }
         let winners = brain.process_frame(
-            &[Input { dim, bucket: cur, pos: Pos::zero() }],
+            &[Input { dim, bucket: cur, pos: Position::zero() }],
             Vec::new(),
         );
         last_pred = winners.iter().find(|w| w.dim == dim).map(|w| w.bucket);
@@ -137,8 +138,8 @@ fn test_xy_alternation_full_lifecycle() {
 
     // ── After a break: strict D54 (1 match vs 1 miss waits; 2 matches > 0 fires on letter 3) ──
     brain.reset_context();
-    brain.process_frame(&[Input { dim, bucket: x, pos: Pos::zero() }], Vec::new());
-    brain.process_frame(&[Input { dim, bucket: y, pos: Pos::zero() }], Vec::new());
+    brain.process_frame(&[Input { dim, bucket: x, pos: Position::zero() }], Vec::new());
+    brain.process_frame(&[Input { dim, bucket: y, pos: Position::zero() }], Vec::new());
     let inters_at_2 = brain
         .get_board()
         .activations
@@ -150,7 +151,7 @@ fn test_xy_alternation_full_lifecycle() {
         "Strict D54: after break, x->y alone is 1 vs 1 (not >), so 2-rel cycle XY must wait!"
     );
 
-    brain.process_frame(&[Input { dim, bucket: x, pos: Pos::zero() }], Vec::new());
+    brain.process_frame(&[Input { dim, bucket: x, pos: Position::zero() }], Vec::new());
     let inters_at_3 = brain
         .get_board()
         .activations
@@ -171,7 +172,7 @@ fn test_xy_alternation_full_lifecycle() {
             1 => y,
             _ => z,
         };
-        brain.process_frame(&[Input { dim, bucket: cur, pos: Pos::zero() }], Vec::new());
+        brain.process_frame(&[Input { dim, bucket: cur, pos: Position::zero() }], Vec::new());
         let dict = brain.get_dictionary_entries();
         if dict.iter().any(|e| !e.def.is_cycle && e.def.rels.len() == 1) {
             xy_opened = true;
@@ -230,7 +231,7 @@ fn test_hollow_square_absorbs_and_closes_then_opens_on_break() {
     ];
     let full_ring: Vec<Input> = coords
         .iter()
-        .map(|&(x, y, b)| Input { dim, bucket: b, pos: Pos::from_slice(&[0, x, y]) })
+        .map(|&(x, y, b)| Input { dim, bucket: b, pos: Position::from_slice(&[0, x, y]) })
         .collect();
 
     for _ in 0..40 {
@@ -254,7 +255,7 @@ fn test_hollow_square_absorbs_and_closes_then_opens_on_break() {
     let broken_ring: Vec<Input> = coords
         .iter()
         .filter(|&&(_, _, b)| b != 1)
-        .map(|&(x, y, b)| Input { dim, bucket: b, pos: Pos::from_slice(&[0, x, y]) })
+        .map(|&(x, y, b)| Input { dim, bucket: b, pos: Position::from_slice(&[0, x, y]) })
         .collect();
     for _ in 0..25 {
         brain.reset_context();
@@ -294,7 +295,7 @@ fn test_stock_associations_no_fake_cycle() {
         brain.reset_context();
         let inputs: Vec<Input> = dims
             .iter()
-            .map(|&d| Input { dim: d, bucket: 1, pos: Pos::zero() })
+            .map(|&d| Input { dim: d, bucket: 1, pos: Position::zero() })
             .collect();
         brain.process_frame(&inputs, Vec::new());
     }
@@ -320,7 +321,7 @@ fn test_cut_split_on_broken_interior_relation() {
     for _ in 0..24 {
         brain.reset_context();
         for b in seq("abcd") {
-            brain.process_frame(&[Input { dim, bucket: b, pos: Pos::zero() }], Vec::new());
+            brain.process_frame(&[Input { dim, bucket: b, pos: Position::zero() }], Vec::new());
         }
     }
     let dict_flat = brain.get_dictionary_entries();
@@ -334,11 +335,11 @@ fn test_cut_split_on_broken_interior_relation() {
     for _ in 0..15 {
         brain.reset_context();
         for b in seq("ab") {
-            brain.process_frame(&[Input { dim, bucket: b, pos: Pos::zero() }], Vec::new());
+            brain.process_frame(&[Input { dim, bucket: b, pos: Position::zero() }], Vec::new());
         }
         brain.reset_context();
         for b in seq("cd") {
-            brain.process_frame(&[Input { dim, bucket: b, pos: Pos::zero() }], Vec::new());
+            brain.process_frame(&[Input { dim, bucket: b, pos: Position::zero() }], Vec::new());
         }
     }
     let dict_split = brain.get_dictionary_entries();
@@ -364,7 +365,7 @@ fn test_r38_decommission_and_backup_roundtrip() {
     // Train XY for 12 frames
     for f in 1..=12 {
         let cur = if f % 2 == 1 { x } else { y };
-        brain.process_frame(&[Input { dim, bucket: cur, pos: Pos::zero() }], Vec::new());
+        brain.process_frame(&[Input { dim, bucket: cur, pos: Position::zero() }], Vec::new());
     }
     let expected_dict: Vec<String> = brain
         .get_dictionary_entries()
@@ -393,8 +394,8 @@ fn test_r38_decommission_and_backup_roundtrip() {
     assert_eq!(restored.frame_no, brain.frame_no);
 
     // Next frame prediction (`x` at frame 13 -> predicts `y` for frame 14) matches live brain!
-    let w_orig = brain.process_frame(&[Input { dim, bucket: x, pos: Pos::zero() }], Vec::new());
-    let w_rest = restored.process_frame(&[Input { dim, bucket: x, pos: Pos::zero() }], Vec::new());
+    let w_orig = brain.process_frame(&[Input { dim, bucket: x, pos: Position::zero() }], Vec::new());
+    let w_rest = restored.process_frame(&[Input { dim, bucket: x, pos: Position::zero() }], Vec::new());
     assert_eq!(
         w_rest.iter().find(|w| w.dim == dim).map(|w| w.bucket),
         Some(y),

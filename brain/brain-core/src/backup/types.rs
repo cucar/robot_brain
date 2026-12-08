@@ -1,0 +1,38 @@
+/// JSON-safe DTOs (maps converted to Vec pairs so non-string keys serialize cleanly).
+
+use serde::{Deserialize, Serialize};
+
+use super::neuron_dump::NeuronDump;
+use crate::board::{Activation, Edge, FrameRec};
+use crate::core::{Policy, Position};
+use crate::storage::NeuronFacts;
+use crate::types::*;
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct BrainDump {
+    pub(super) h: usize,
+    pub(super) policy: Policy,
+    pub(super) same_channel_tiebreak: bool,
+    pub(super) frame_no: FrameNumber,
+    pub(super) alive: usize,
+    pub(super) base_count: u32,
+    pub(super) max_reach_t: i32,
+    pub(super) span_s: i32,
+    pub(super) act_dims: Vec<ActDim>,
+    pub(super) dims: Vec<NeuronDim>,
+    pub(super) channels: Vec<Channel>,
+    pub(super) facts: Vec<NeuronFacts>,
+    pub(super) neurons: Vec<NeuronDump>,
+    pub(super) ledger: Vec<NeuronId>,
+    pub(super) reach_of: Vec<(NeuronId, i32)>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct ContextDump {
+    pub(super) next_act_id: ActId,
+    pub(super) next_edge_id: EdgeId,
+    pub(super) activations: Vec<Activation>,
+    pub(super) frames: Vec<FrameRec>,
+    pub(super) edges: Vec<Edge>,
+    pub(super) pending_weak: Vec<(NeuronId, Position)>,
+}

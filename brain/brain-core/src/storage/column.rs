@@ -4,7 +4,7 @@
 
 use rustc_hash::FxHashMap;
 
-use crate::neuron::Neuron;
+use crate::storage::Neuron;
 use crate::types::NeuronId;
 
 #[derive(Default)]

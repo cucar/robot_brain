@@ -9,20 +9,12 @@ use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 
+use super::types::ApexEntry;
 use crate::board::Activation;
 use crate::brain::Brain;
-use crate::neuron::ConnectionWrite;
+use crate::core::{Axes, Offset, Position};
+use crate::storage::ConnectionWrite;
 use crate::types::*;
-
-/// Snapshot of one strong apex activation standing at a frame.
-#[derive(Clone)]
-struct ApexEntry {
-    neuron: NeuronId,
-    phase: PhaseId,
-    kind: Kind,
-    axes: Axes,
-    pos: Pos,
-}
 
 impl Brain {
     /// Share of this frame's rewards a connection targeting `target` takes (R33):
@@ -45,9 +37,9 @@ impl Brain {
     fn make_connection_offset(
         &self,
         h: &Activation,
-        holder_pos: &Pos,
+        holder_pos: &Position,
         target_axes: &Axes,
-        target_pos: &Pos,
+        target_pos: &Position,
         age: u32,
     ) -> Option<Offset> {
         for &d in h.axes.space() {
@@ -57,7 +49,7 @@ impl Brain {
             }
         }
         let dims = holder_pos.len().max(target_pos.len()).max(1);
-        Some(Pos::make(dims, |d| {
+        Some(Offset::make(dims, |d| {
             if d == 0 {
                 age as i32
             } else if h.axes.has(d) && target_axes.has(d) {
@@ -160,7 +152,7 @@ impl Brain {
 
             // Collect all open stance points of `a`: its current tip (if age >= 1) plus any prior tips
             // of an in-place extended temporal Call still within `reach_t`.
-            let mut stances: Vec<(FrameNumber, PhaseId, Pos, bool /* is_current_tip */)> = Vec::new();
+            let mut stances: Vec<(FrameNumber, PhaseId, Position, bool /* is_current_tip */)> = Vec::new();
             let tip_f = a.pos[0] as FrameNumber;
             if fno - tip_f >= 1 && fno - tip_f <= a.reach_t as i64 {
                 stances.push((tip_f, a.phase_id, a.pos.clone(), true));
@@ -310,7 +302,7 @@ impl Brain {
                 dims.push(d);
             }
         } else if t.kind == Kind::Inter {
-            let expanded = self.expand_from(target_neuron, target_phase, Pos::zero(), FrameNumber::MIN);
+            let expanded = self.expand_from(target_neuron, target_phase, Position::zero(), FrameNumber::MIN);
             for (n, _) in expanded {
                 if let Some(nn) = self.thalamus.registry.get(n) {
                     if nn.kind == Kind::Action {

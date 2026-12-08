@@ -1,0 +1,23 @@
+/// First-class `Board`, `Activation`, and `Edge` (D8, D9, D24, D55).
+///
+/// Key invariants:
+/// - Each adjacent base activation pair `{base_a, base_b}` spawns strictly ONE `Edge` with fixed
+///   direction-only base touch-point `offset ∈ {-1, 0, +1}^d`.
+/// - No lifecycle enum on `Edge`: on the board = active; covered or absorbed = leaves the board.
+/// - Time = Space 1-call coverage: covering 1 relation immediately covers an activation (at most 1 Call).
+/// - Lifting happens strictly IN PLACE (pushing the covering Call frame onto that end's stack).
+/// - Internal Edge Absorption: any active `Edge` whose both ends are covered by the same Call is
+///   immediately removed from the board (never a self-edge) and returned as an `EdgeSnapshot` for
+///   `HistoryRow.absorbed`.
+/// - `stretch = covers.len().max(1)` lives ONLY on the Call `Activation`, never on edges or history.
+mod activation;
+mod board;
+mod edge;
+mod edge_stack_frame;
+mod types;
+
+pub use activation::Activation;
+pub use board::Board;
+pub use edge::Edge;
+pub use edge_stack_frame::EdgeStackFrame;
+pub use types::{CoveredSlot, FrameRec, Inference};

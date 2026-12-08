@@ -1,199 +1,12 @@
-/// First-class `Board`, `Activation`, and `Edge` (D8, D9, D24, D55).
-///
-/// Key invariants:
-/// - Each adjacent base activation pair `{base_a, base_b}` spawns strictly ONE `Edge` with fixed
-///   direction-only base touch-point `offset ∈ {-1, 0, +1}^d`.
-/// - No lifecycle enum on `Edge`: on the board = active; covered or absorbed = leaves the board.
-/// - Time = Space 1-call coverage: covering 1 relation immediately covers an activation (at most 1 Call).
-/// - Lifting happens strictly IN PLACE (pushing the covering Call frame onto that end's stack).
-/// - Internal Edge Absorption: any active `Edge` whose both ends are covered by the same Call is
-///   immediately removed from the board (never a self-edge) and returned as an `EdgeSnapshot` for
-///   `HistoryRow.absorbed`.
-/// - `stretch = covers.len().max(1)` lives ONLY on the Call `Activation`, never on edges or history.
-
 use std::collections::VecDeque;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 
+use super::types::AxesBucket;
+use crate::board::{Activation, CoveredSlot, Edge, EdgeStackFrame, FrameRec};
+use crate::core::{Axes, EdgeSnapshot, Offset, Policy, Position};
 use crate::types::*;
-
-/// One standing inference held on an open activation (R45).
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Inference {
-    pub target_neuron: NeuronId,
-    pub target_phase: PhaseId,
-    pub offset: Offset,
-    pub strength: f64,
-    pub estimate: f64,
-    pub struck: bool,
-}
-
-/// Slot metadata saved on a child activation when covered by a Call,
-/// so newly arriving temporal edges in later frames can build the child's full lifted stack.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub struct CoveredSlot {
-    pub phase_id: PhaseId,
-    pub lap: u32,
-    pub step: u32,
-    pub proportion: Option<f32>,
-}
-
-/// One activation on the board: either a base symbol or an interneuron Call (D8, D37).
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Activation {
-    pub id: ActId,
-    pub neuron: NeuronId,
-    pub kind: Kind,
-    pub axes: Axes,
-    /// Latest covered frame's spacetime position (matches `phase_id`, used for board retention D9 & connections D25).
-    pub pos: Pos,
-    /// Bounding box across all covered children (used for spatial reach in connections D25).
-    pub lo: Pos,
-    pub hi: Pos,
-    pub opened_at: FrameNumber,
-    pub reach_t: i32,
-    pub strong: bool,
-    /// Hierarchy height (`0` for base, `1 + max(child.height)` for Calls).
-    pub height: u32,
-    /// Current tip `phase_id` (`0` for base; monotonic `PhaseId` for Calls, disambiguating `R43` defs).
-    pub phase_id: PhaseId,
-    /// Which `FuncDef` index on `neuron.defs` fired this Call (`0` for base).
-    pub def_idx: usize,
-    /// Current tip `lap` (`0` for base, open threads, and closed shapes; `0, 1, 2, ...` for advancing cycles).
-    pub lap: u32,
-    /// Current tip `step` (`0..stretch - 1`).
-    pub step: u32,
-    /// Total covered steps across this Call's lifetime (`>= 1`; survives pruning of older covered children).
-    pub stretch_count: u32,
-    /// Ordered child `ActId`s covered by this Call (empty for base).
-    pub covers: Vec<ActId>,
-    /// Prior `(frame, phase_id, pos)` tips held by an in-place extended temporal Call on recent frames,
-    /// so `connect_board` writes exact `(prev_phase -> next_phase)` transitions and reward attribution.
-    pub past_tips: Vec<(FrameNumber, PhaseId, Pos)>,
-    /// Covering parent Call `ActId` (`None` iff uncovered / on apex).
-    pub covered_by: Option<ActId>,
-    /// Covering parent Call's interneuron `NeuronId`.
-    pub covered_by_neuron: Option<NeuronId>,
-    /// Age (in frames) at which this activation was covered (`None` until covered).
-    pub covered_at: Option<u32>,
-    /// Slot of this activation inside its covering parent Call (for building lifted stacks on future frames).
-    pub covered_slot: Option<CoveredSlot>,
-    /// `RowSeq` of this activation's `HistoryRow` on its neuron (`None` until activated).
-    pub row_seq: Option<RowSeq>,
-    pub activated: bool,
-    pub inferences: Vec<Inference>,
-}
-
-impl Activation {
-    /// Total steps covered by this activation (`stretch_count.max(1)`).
-    /// Owned ONLY by the Call activation on the board — never stored on edges or history.
-    #[inline]
-    pub fn stretch(&self) -> u32 {
-        self.stretch_count.max(1)
-    }
-
-    #[inline]
-    pub fn on_apex(&self) -> bool {
-        self.covered_by.is_none()
-    }
-
-    /// Whether another activation at `other_pos` on spatial axis `d >= 1` falls within this activation's reach.
-    #[inline]
-    pub fn sees_spatial(&self, d: usize, other_coord: i32) -> bool {
-        other_coord >= self.lo[d] - 1 && other_coord <= self.hi[d] + 1
-    }
-}
-
-/// One frame in an active board `Edge`'s lifted stack (bottom = base activation -> top = active frontier).
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub struct EdgeStackFrame {
-    pub act: ActId,
-    pub neuron: NeuronId,
-    pub phase_id: PhaseId,
-    pub lap: u32,
-    pub step: u32,
-    pub proportion: Option<f32>,
-}
-
-impl EdgeStackFrame {
-    #[inline]
-    pub fn to_snap(&self) -> SnapFrame {
-        SnapFrame {
-            neuron: self.neuron,
-            phase_id: self.phase_id,
-            lap: self.lap,
-            step: self.step,
-            proportion: self.proportion,
-        }
-    }
-}
-
-/// First-class active `Edge` on the `Board` (D34, D55).
-///
-/// Born once per adjacent base pair `{base_a, base_b}` with fixed direction-only `offset ∈ {-1, 0, +1}^d`.
-/// Lifted in place as Calls cover its ends; leaves the board immediately when covered or absorbed.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Edge {
-    pub id: EdgeId,
-    pub base_a: ActId,
-    pub base_b: ActId,
-    pub offset: Offset,
-    pub end_a: Vec<EdgeStackFrame>,
-    pub end_b: Vec<EdgeStackFrame>,
-}
-
-impl Edge {
-    #[inline]
-    pub fn top_a(&self) -> &EdgeStackFrame {
-        self.end_a.last().expect("Edge.end_a non-empty")
-    }
-
-    #[inline]
-    pub fn top_b(&self) -> &EdgeStackFrame {
-        self.end_b.last().expect("Edge.end_b non-empty")
-    }
-
-    /// Snapshot oriented as stored (`end_a -> end_b`, `+offset`).
-    pub fn snapshot(&self) -> EdgeSnapshot {
-        EdgeSnapshot {
-            edge_id: self.id,
-            offset: self.offset.clone(),
-            end_a: self.end_a.iter().map(EdgeStackFrame::to_snap).collect(),
-            end_b: self.end_b.iter().map(EdgeStackFrame::to_snap).collect(),
-        }
-    }
-
-    /// Snapshot oriented outward from `act` (`end_a.top.act == act`).
-    /// Returns `None` if neither top end is `act`.
-    pub fn snapshot_from(&self, act: ActId) -> Option<EdgeSnapshot> {
-        if self.top_a().act == act {
-            Some(self.snapshot())
-        } else if self.top_b().act == act {
-            Some(self.snapshot().reversed())
-        } else {
-            None
-        }
-    }
-}
-
-/// Per-frame record retained on the board for retention pruning and reward attribution.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct FrameRec {
-    pub no: FrameNumber,
-    pub acts: Vec<ActId>,
-    pub base_acts: Vec<ActId>,
-    pub rewards: Vec<Reward>,
-    pub actions_ran: Vec<(ChannelId, ActId)>,
-}
-
-/// Spatial bucket for O(1) radius-1 base neighbor lookup per `(FrameNumber, Axes)`.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-struct AxesBucket {
-    /// If `axes.space().is_empty()`, all acts sit under `Pos::zero()`;
-    /// otherwise keyed by `pos.spatial_only()`.
-    by_spatial: FxHashMap<Pos, Vec<ActId>>,
-}
 
 /// Ephemeral active board spanning `S` frames (D9, D55).
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -261,7 +74,7 @@ impl Board {
         neuron: NeuronId,
         kind: Kind,
         axes: Axes,
-        pos: Pos,
+        pos: Position,
         frame_no: FrameNumber,
         strong: bool,
         channel: Option<ChannelId>,
@@ -401,18 +214,18 @@ impl Board {
                 if *cand_axes == b_axes && !b_axes.space().is_empty() && b_axes.space().len() <= 3 {
                     // Fast O(3^d) spatial grid probe!
                     let sp_axes = b_axes.space();
-                    let mut offsets = vec![Pos::zero()];
+                    let mut spatial_keys = vec![Position::zero()];
                     for &d in sp_axes {
                         let base_v = b_pos[d];
-                        let mut next = Vec::with_capacity(offsets.len() * 3);
-                        for o in &offsets {
+                        let mut next = Vec::with_capacity(spatial_keys.len() * 3);
+                        for key in &spatial_keys {
                             for delta in -1..=1 {
-                                next.push(o.with(d, base_v + delta));
+                                next.push(key.with(d, base_v + delta));
                             }
                         }
-                        offsets = next;
+                        spatial_keys = next;
                     }
-                    for sp_key in offsets {
+                    for sp_key in spatial_keys {
                         if let Some(ids) = bucket.by_spatial.get(&sp_key) {
                             for &a_id in ids {
                                 if a_id == b_id {
@@ -484,7 +297,7 @@ impl Board {
                 let a = &self.activations[&base_a];
                 let b = &self.activations[&base_b];
                 let dims = a.axes.count().max(b.axes.count());
-                Pos::make(dims, |d| {
+                Offset::make(dims, |d| {
                     if d == 0 || (a.axes.has(d) && b.axes.has(d)) {
                         b.pos[d] - a.pos[d]
                     } else {
@@ -551,8 +364,8 @@ impl Board {
         // Compute stretch, axes, bounding box, tip pos/phase/lap, height, strength, reach_t
         let stretch = covered_slots.len().max(1) as u32;
         let mut axes = Axes::time();
-        let mut lo = Pos::zero();
-        let mut hi = Pos::zero();
+        let mut lo = Position::zero();
+        let mut hi = Position::zero();
         let mut min_t = i32::MAX;
         let mut max_t = i32::MIN;
         let mut strong = false;
@@ -569,8 +382,8 @@ impl Board {
                 hi = c.hi.clone();
             } else {
                 let dlen = lo.len().max(c.lo.len()).max(hi.len()).max(c.hi.len());
-                lo = Pos::make(dlen, |d| lo[d].min(c.lo[d]));
-                hi = Pos::make(dlen, |d| hi[d].max(c.hi[d]));
+                lo = Position::make(dlen, |d| lo[d].min(c.lo[d]));
+                hi = Position::make(dlen, |d| hi[d].max(c.hi[d]));
             }
             if c.pos[0] >= tip_t {
                 tip_t = c.pos[0];
@@ -757,7 +570,7 @@ impl Board {
         let mut extra_axes = self.activations[&call_id].axes.clone();
         let mut any_strong = self.activations[&call_id].strong;
         let mut max_h = self.activations[&call_id].height;
-        let mut tip_new: Option<(Pos, PhaseId, u32, u32)> = None;
+        let mut tip_new: Option<(Position, PhaseId, u32, u32)> = None;
         for (k, &(cid, phase_id, lap)) in new_slots.iter().enumerate() {
             let step = base_step + k as u32;
             let slot = CoveredSlot { phase_id, lap, step, proportion: None };
@@ -769,8 +582,8 @@ impl Board {
                 child.covered_at = Some(age);
                 child.covered_slot = Some(slot);
                 let dlen = lo.len().max(child.lo.len()).max(hi.len()).max(child.hi.len());
-                lo = Pos::make(dlen, |d| lo[d].min(child.lo[d]));
-                hi = Pos::make(dlen, |d| hi[d].max(child.hi[d]));
+                lo = Position::make(dlen, |d| lo[d].min(child.lo[d]));
+                hi = Position::make(dlen, |d| hi[d].max(child.hi[d]));
                 if tip_new.as_ref().map_or(true, |(p, _, _, _)| child.pos[0] >= p[0]) {
                     tip_new = Some((child.pos.clone(), phase_id, lap, step));
                 }

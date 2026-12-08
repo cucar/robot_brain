@@ -13,47 +13,11 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::board::Board;
+use crate::brain::{DictionaryEntry, FrameStats, Winner};
+use crate::core::{Axes, Offset, Policy, Position};
 use crate::dictionary::FuncDef;
-use crate::thalamus::{NeuronFacts, Registry, Thalamus};
+use crate::storage::{NeuronFacts, Registry, Thalamus};
 use crate::types::*;
-
-/// One resolved prediction / action output for the frame ahead (§8.4, R47).
-#[derive(Clone, Debug)]
-pub struct Winner {
-    pub dim: DimensionId,
-    pub bucket: u32,
-    pub pos: Pos,
-    pub kind: Kind,
-    pub estimate: f64,
-    pub share: f64,
-    pub voters: usize,
-}
-
-/// Summary counters for the most recently processed frame.
-#[derive(Clone, Debug, Default)]
-pub struct FrameStats {
-    pub frame: FrameNumber,
-    pub base_acts: usize,
-    pub apex_acts: usize,
-    pub levels: usize,
-    pub added: usize,
-    pub retired: usize,
-    pub neurons: usize,
-    pub patterns: usize,
-    pub connections: usize,
-    pub voters: usize,
-    pub voters_above_base: usize,
-    pub elapsed_ms: f64,
-}
-
-/// One living function entry exported for inspection & N-API serialization.
-#[derive(Clone, Debug)]
-pub struct DictionaryEntry {
-    pub inter: NeuronId,
-    pub def_idx: usize,
-    pub def: FuncDef,
-    pub description: String,
-}
 
 pub struct Brain {
     pub h: usize,
@@ -69,7 +33,7 @@ pub struct Brain {
     pub max_neurons: usize,
     pub base_count: u32,
     pub frame_no: FrameNumber,
-    pub(crate) pending_weak: Vec<(NeuronId, Pos)>,
+    pub(crate) pending_weak: Vec<(NeuronId, Position)>,
     pub max_reach_t: i32,
     pub span_s: i32,
     pub(crate) ledger: Vec<NeuronId>,
@@ -209,7 +173,7 @@ impl Brain {
 
         // 1. Open frame and admit strong inputs + weak predictions (D40, R40)
         self.thalamus.board.open_frame(fno, rewards);
-        let mut reported: FxHashSet<(DimensionId, Pos)> = FxHashSet::default();
+        let mut reported: FxHashSet<(DimensionId, Position)> = FxHashSet::default();
         let mut base_count = 0usize;
         for inp in inputs {
             let dim = &self.dims[inp.dim as usize];

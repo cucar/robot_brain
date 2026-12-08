@@ -2,8 +2,8 @@
 
 use rayon::prelude::*;
 
-use crate::column::Column;
-use crate::neuron::Neuron;
+use super::column::Column;
+use crate::storage::Neuron;
 use crate::types::NeuronId;
 
 pub struct Region {

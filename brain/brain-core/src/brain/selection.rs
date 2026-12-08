@@ -5,22 +5,24 @@
 /// 2. Electorate (`R46`, `R48`): under strict 1-to-1 coverage (`D24`), an activation's covering
 ///    ancestors form a single linear `covered_by` chain. A covered activation is silenced in every
 ///    dimension where any covering ancestor has an inference for `ahead`, and heard otherwise.
-/// 3. Resolution (`R47`): share-weighted vote accumulation per `(DimensionId, Pos)`.
+/// 3. Resolution (`R47`): share-weighted vote accumulation per `(DimensionId, Position)`.
 
 use rustc_hash::FxHashMap;
 
+use super::types::Cand;
 use crate::brain::{Brain, Winner};
+use crate::core::{Axes, Position};
 use crate::types::*;
 
 impl Brain {
-    /// Expand every non-struck inference on activation `aid` into base `(NeuronId, Pos, strength, estimate)`
+    /// Expand every non-struck inference on activation `aid` into base `(NeuronId, Position, strength, estimate)`
     /// predictions landing at `ahead = fno + 1` (R46).
     fn infer_ahead(
         &self,
         aid: ActId,
         ahead: FrameNumber,
-        memo: &mut FxHashMap<(NeuronId, PhaseId, Pos), Vec<(NeuronId, Pos)>>,
-    ) -> Vec<(NeuronId, Pos, f64, f64)> {
+        memo: &mut FxHashMap<(NeuronId, PhaseId, Position), Vec<(NeuronId, Position)>>,
+    ) -> Vec<(NeuronId, Position, f64, f64)> {
         let Some(a) = self.thalamus.board.act(aid) else {
             return Vec::new();
         };
@@ -29,7 +31,7 @@ impl Brain {
             if inf.struck || !self.thalamus.registry.is_alive(inf.target_neuron) {
                 continue;
             }
-            let at = a.pos.plus(&inf.offset);
+            let at = a.pos.plus_offset(&inf.offset);
             if (at[0] as FrameNumber) < ahead {
                 continue;
             }
@@ -42,7 +44,7 @@ impl Brain {
                     continue;
                 }
                 let nn = &self.thalamus.registry[n];
-                let pp = Pos::make(p.len(), |d| if nn.axes.has(d) { p[d] } else { 0 });
+                let pp = Position::make(p.len(), |d| if nn.axes.has(d) { p[d] } else { 0 });
                 out.push((n, pp, inf.strength, inf.estimate));
             }
         }
@@ -66,9 +68,9 @@ impl Brain {
             .collect();
         cands.sort_unstable();
 
-        let mut memo: FxHashMap<(NeuronId, PhaseId, Pos), Vec<(NeuronId, Pos)>> = FxHashMap::default();
+        let mut memo: FxHashMap<(NeuronId, PhaseId, Position), Vec<(NeuronId, Position)>> = FxHashMap::default();
         let mut dims_of: FxHashMap<ActId, Vec<DimensionId>> = FxHashMap::default();
-        let mut voters: Vec<(ActId, Vec<(NeuronId, Pos, f64, f64)>)> = Vec::new();
+        let mut voters: Vec<(ActId, Vec<(NeuronId, Position, f64, f64)>)> = Vec::new();
 
         for aid in cands {
             let preds = self.infer_ahead(aid, ahead, &mut memo);
@@ -102,7 +104,7 @@ impl Brain {
                 cur = self.thalamus.board.act(parent_id).and_then(|a| a.covered_by);
             }
 
-            let kept: Vec<(NeuronId, Pos, f64, f64)> = preds
+            let kept: Vec<(NeuronId, Position, f64, f64)> = preds
                 .into_iter()
                 .filter(|(n, _, _, _)| {
                     self.thalamus.registry[*n]
@@ -122,15 +124,11 @@ impl Brain {
             .count();
 
         // Resolution (R47): share-weighted estimate for actions, share sum for events
-        struct Cand {
-            share: f64,
-            weighted: f64,
-        }
-        let mut table: FxHashMap<(DimensionId, Pos), FxHashMap<u32, Cand>> = FxHashMap::default();
-        let mut voters_at: FxHashMap<(DimensionId, Pos), usize> = FxHashMap::default();
+        let mut table: FxHashMap<(DimensionId, Position), FxHashMap<u32, Cand>> = FxHashMap::default();
+        let mut voters_at: FxHashMap<(DimensionId, Position), usize> = FxHashMap::default();
 
         for (_, named) in &voters {
-            let mut totals: FxHashMap<(DimensionId, Pos), f64> = FxHashMap::default();
+            let mut totals: FxHashMap<(DimensionId, Position), f64> = FxHashMap::default();
             for (n, p, s, _) in named {
                 let Some(d) = self.thalamus.registry[*n].dim else {
                     continue;
@@ -161,7 +159,7 @@ impl Brain {
         }
 
         let mut winners = Vec::new();
-        let mut keys: Vec<(DimensionId, Pos)> = table.keys().cloned().collect();
+        let mut keys: Vec<(DimensionId, Position)> = table.keys().cloned().collect();
         keys.sort();
         for key in keys {
             let cands_map = &table[&key];
@@ -211,7 +209,7 @@ impl Brain {
     fn match_board(&mut self) {
         let fno = self.frame_no;
         // Build fast lookup by frame of `(neuron, phase_id, axes, pos)` that actually stood
-        let mut stood_by_frame: FxHashMap<FrameNumber, Vec<(NeuronId, PhaseId, Axes, Pos)>> =
+        let mut stood_by_frame: FxHashMap<FrameNumber, Vec<(NeuronId, PhaseId, Axes, Position)>> =
             FxHashMap::default();
         for a in self.thalamus.board.activations.values() {
             stood_by_frame
@@ -226,7 +224,7 @@ impl Brain {
             }
         }
 
-        let has_stood = |neuron: NeuronId, phase: PhaseId, q: &Pos| -> bool {
+        let has_stood = |neuron: NeuronId, phase: PhaseId, q: &Position| -> bool {
             let Some(list) = stood_by_frame.get(&(q[0] as FrameNumber)) else {
                 return false;
             };
@@ -244,7 +242,7 @@ impl Brain {
         };
 
         let mut strikes: Vec<(ActId, usize)> = Vec::new();
-        let mut memo: FxHashMap<(NeuronId, PhaseId, Pos), bool> = FxHashMap::default();
+        let mut memo: FxHashMap<(NeuronId, PhaseId, Position), bool> = FxHashMap::default();
 
         for (&aid, a) in &self.thalamus.board.activations {
             for (k, inf) in a.inferences.iter().enumerate() {
@@ -259,7 +257,7 @@ impl Brain {
                 if !is_inter {
                     continue;
                 }
-                let at = a.pos.plus(&inf.offset);
+                let at = a.pos.plus_offset(&inf.offset);
                 let ok = *memo
                     .entry((inf.target_neuron, inf.target_phase, at.clone()))
                     .or_insert_with(|| {

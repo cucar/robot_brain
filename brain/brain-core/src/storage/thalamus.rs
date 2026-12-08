@@ -6,62 +6,14 @@
 /// - `Registry`: fixed `NeuronFacts` (`kind`, `dim`, `bucket`, `channel`, `axes`, `alive`)
 /// - `Board`: ephemeral active activations and first-class `Edge`s spanning `S` frames.
 
-use std::ops::Index;
-
 use rayon::prelude::*;
-use serde::{Deserialize, Serialize};
 
+use super::region::Region;
 use crate::board::Board;
+use crate::core::Offset;
 use crate::dictionary::FuncDef;
-use crate::neuron::{ActivateItem, Conn, ConnectionWrite, Neuron};
-use crate::region::Region;
+use crate::storage::{ActivateItem, Conn, ConnectionWrite, Neuron, NeuronFacts, Registry};
 use crate::types::*;
-
-/// Fixed neuron metadata (`alive` flips to `false` on `R38` decommissioning).
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct NeuronFacts {
-    pub kind: Kind,
-    pub dim: Option<DimensionId>,
-    pub bucket: u32,
-    pub channel: Option<ChannelId>,
-    pub axes: Axes,
-    pub alive: bool,
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct Registry {
-    pub facts: Vec<NeuronFacts>,
-}
-
-impl Registry {
-    pub fn len(&self) -> usize {
-        self.facts.len()
-    }
-    pub fn is_empty(&self) -> bool {
-        self.facts.is_empty()
-    }
-    pub fn get(&self, id: NeuronId) -> Option<&NeuronFacts> {
-        self.facts.get(id as usize)
-    }
-    pub fn is_alive(&self, id: NeuronId) -> bool {
-        self.get(id).map_or(false, |f| f.alive)
-    }
-    pub fn mark_dead(&mut self, id: NeuronId) {
-        if let Some(f) = self.facts.get_mut(id as usize) {
-            f.alive = false;
-        }
-    }
-    pub fn iter(&self) -> impl Iterator<Item = (NeuronId, &NeuronFacts)> + '_ {
-        self.facts.iter().enumerate().map(|(i, f)| (i as NeuronId, f))
-    }
-}
-
-impl Index<NeuronId> for Registry {
-    type Output = NeuronFacts;
-    fn index(&self, id: NeuronId) -> &NeuronFacts {
-        self.get(id).expect("no such neuron")
-    }
-}
 
 pub struct Thalamus {
     regions: Vec<Region>,

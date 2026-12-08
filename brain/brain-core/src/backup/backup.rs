@@ -1,22 +1,15 @@
-/// Lossless JSON backup / restore for `Brain` durable state and ephemeral `Board` context.
-///
-/// Backups are written to `<job_dir>/backups/<label>/brain.json` and contexts to
-/// `<job_dir>/contexts/<label>/context.json`. When `label == "latest"`, timestamped folders are
-/// created and pruned to the newest `MAX_BACKUPS` entries.
-
 use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 
 use rustc_hash::FxHashMap;
-use serde::{Deserialize, Serialize};
 
-use crate::board::{Activation, Board, Edge, FrameRec};
+use super::neuron_dump::NeuronDump;
+use super::types::{BrainDump, ContextDump};
+use crate::board::Board;
 use crate::brain::{Brain, FrameStats};
-use crate::dictionary::FuncDef;
-use crate::neuron::{Conn, HistoryRow, Neuron};
-use crate::thalamus::NeuronFacts;
+use crate::storage::Neuron;
 use crate::types::*;
 
 const MAX_BACKUPS: usize = 10;
@@ -106,85 +99,6 @@ fn format_timestamp() -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
     format!("{:04}-{:02}-{:02}_{:02}-{:02}-{:02}", y, m, d, tod / 3600, (tod % 3600) / 60, tod % 60)
-}
-
-// ── JSON-safe DTOs (maps converted to Vec pairs so non-string keys serialize cleanly) ──
-
-#[derive(Serialize, Deserialize)]
-struct NeuronDump {
-    id: NeuronId,
-    h: usize,
-    alive: bool,
-    defs: Vec<FuncDef>,
-    next_phase_id: PhaseId,
-    next_rel_id: RelId,
-    listeners: Vec<((NeuronId, Offset), Vec<NeuronId>)>,
-    used_by: Vec<(NeuronId, u32)>,
-    history: Vec<HistoryRow>,
-    next_row_seq: RowSeq,
-    connections: Vec<((PhaseId, NeuronId, PhaseId, Offset), Conn)>,
-}
-
-impl NeuronDump {
-    fn from_neuron(n: &Neuron) -> Self {
-        NeuronDump {
-            id: n.id,
-            h: n.h,
-            alive: n.alive,
-            defs: n.defs.clone(),
-            next_phase_id: n.next_phase_id,
-            next_rel_id: n.next_rel_id,
-            listeners: n.listeners.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
-            used_by: n.used_by.clone(),
-            history: n.history.iter().cloned().collect(),
-            next_row_seq: n.next_row_seq,
-            connections: n.connections.iter().map(|(k, v)| (k.clone(), *v)).collect(),
-        }
-    }
-
-    fn into_neuron(self) -> Neuron {
-        let mut n = Neuron::new(self.id, self.h);
-        n.alive = self.alive;
-        n.defs = self.defs;
-        n.next_phase_id = self.next_phase_id;
-        n.next_rel_id = self.next_rel_id;
-        n.listeners = self.listeners.into_iter().collect();
-        n.used_by = self.used_by;
-        n.history = VecDeque::from(self.history);
-        n.next_row_seq = self.next_row_seq;
-        n.connections = self.connections.into_iter().collect();
-        n.rebuild_indexes();
-        n
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-struct BrainDump {
-    h: usize,
-    policy: Policy,
-    same_channel_tiebreak: bool,
-    frame_no: FrameNumber,
-    alive: usize,
-    base_count: u32,
-    max_reach_t: i32,
-    span_s: i32,
-    act_dims: Vec<ActDim>,
-    dims: Vec<NeuronDim>,
-    channels: Vec<Channel>,
-    facts: Vec<NeuronFacts>,
-    neurons: Vec<NeuronDump>,
-    ledger: Vec<NeuronId>,
-    reach_of: Vec<(NeuronId, i32)>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct ContextDump {
-    next_act_id: ActId,
-    next_edge_id: EdgeId,
-    activations: Vec<Activation>,
-    frames: Vec<FrameRec>,
-    edges: Vec<Edge>,
-    pending_weak: Vec<(NeuronId, Pos)>,
 }
 
 impl Brain {

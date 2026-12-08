@@ -1,6 +1,6 @@
 /// Origin-Free Expansion (R28):
 ///
-/// Expands an inferred `(neuron_id, phase_id)` standing at `at: Pos` down to base `(NeuronId, Pos)`
+/// Expands an inferred `(neuron_id, phase_id)` standing at `at: Position` down to base `(NeuronId, Position)`
 /// symbols. Because every `Neuron` owns a monotonic `next_phase_id` across all of its `FuncDef`s,
 /// `phase_id` uniquely identifies both the owning `FuncDef` and the exact anchor bead inside it.
 ///
@@ -11,6 +11,7 @@
 /// - Cycle guard stops descent if an interneuron is already on the current expansion path (`D36`).
 
 use crate::brain::Brain;
+use crate::core::Position;
 use crate::dictionary::FuncDef;
 use crate::types::*;
 
@@ -45,8 +46,8 @@ impl Brain {
         &self,
         neuron: NeuronId,
         phase_id: PhaseId,
-        at: &Pos,
-    ) -> Option<Vec<(NeuronId, PhaseId, Pos)>> {
+        at: &Position,
+    ) -> Option<Vec<(NeuronId, PhaseId, Position)>> {
         if self.thalamus.registry.get(neuron)?.kind != Kind::Inter {
             return None;
         }
@@ -56,16 +57,16 @@ impl Brain {
             return None;
         }
 
-        let mut out: Vec<(NeuronId, PhaseId, Pos)> = Vec::with_capacity(m + 1);
+        let mut out: Vec<(NeuronId, PhaseId, Position)> = Vec::with_capacity(m + 1);
         if !def.is_cycle {
             // Open thread: anchor_idx sits at `at`; walk backward and forward.
-            let mut positions: Vec<Pos> = vec![Pos::zero(); m];
+            let mut positions: Vec<Position> = vec![Position::zero(); m];
             positions[anchor_idx] = at.clone();
             for i in (0..anchor_idx).rev() {
-                positions[i] = positions[i + 1].minus(&def.rels[i].offset);
+                positions[i] = positions[i + 1].plus_offset(&def.rels[i].offset.negated());
             }
             for i in anchor_idx..(m - 1) {
-                positions[i + 1] = positions[i].plus(&def.rels[i].offset);
+                positions[i + 1] = positions[i].plus_offset(&def.rels[i].offset);
             }
             for i in 0..m {
                 let (cn, cp) = bead_symbol(def, i);
@@ -78,7 +79,7 @@ impl Brain {
             for _ in 0..m {
                 let (cn, cp) = bead_symbol(def, cur_idx);
                 out.push((cn, cp, cur_pos.clone()));
-                cur_pos = cur_pos.plus(&def.rels[cur_idx].offset);
+                cur_pos = cur_pos.plus_offset(&def.rels[cur_idx].offset);
                 cur_idx = (cur_idx + 1) % m;
             }
         } else {
@@ -89,14 +90,14 @@ impl Brain {
             out.push((an, ap, at.clone()));
             if m == 1 {
                 // 1-bead advancing loop (e.g., `W -> W`): include the immediately preceding bead.
-                let prev_pos = at.minus(&def.rels[0].offset);
+                let prev_pos = at.plus_offset(&def.rels[0].offset.negated());
                 out.push((an, ap, prev_pos));
             } else {
                 let mut cur_idx = anchor_idx;
                 let mut cur_pos = at.clone();
                 for _ in 0..(m - 1) {
                     let prev_idx = (cur_idx + m - 1) % m;
-                    cur_pos = cur_pos.minus(&def.rels[prev_idx].offset);
+                    cur_pos = cur_pos.plus_offset(&def.rels[prev_idx].offset.negated());
                     let (pn, pp) = bead_symbol(def, prev_idx);
                     out.push((pn, pp, cur_pos.clone()));
                     cur_idx = prev_idx;
@@ -106,16 +107,16 @@ impl Brain {
         Some(out)
     }
 
-    /// Expand `(neuron, phase_id)` standing at `at` recursively down to base symbols `(NeuronId, Pos)`,
+    /// Expand `(neuron, phase_id)` standing at `at` recursively down to base symbols `(NeuronId, Position)`,
     /// pruning any subtree before frame `from`.
     pub fn expand_from(
         &self,
         neuron: NeuronId,
         phase_id: PhaseId,
-        at: Pos,
+        at: Position,
         from: FrameNumber,
-    ) -> Vec<(NeuronId, Pos)> {
-        let mut out: Vec<(NeuronId, Pos)> = Vec::new();
+    ) -> Vec<(NeuronId, Position)> {
+        let mut out: Vec<(NeuronId, Position)> = Vec::new();
         if (at[0] as FrameNumber) < from {
             return out;
         }
@@ -138,10 +139,10 @@ impl Brain {
         &self,
         neuron: NeuronId,
         phase_id: PhaseId,
-        at: &Pos,
+        at: &Position,
         from: FrameNumber,
         path: &mut Vec<NeuronId>,
-        out: &mut Vec<(NeuronId, Pos)>,
+        out: &mut Vec<(NeuronId, Position)>,
     ) {
         if path.contains(&neuron) || path.len() >= MAX_CALL_DEPTH {
             return;
