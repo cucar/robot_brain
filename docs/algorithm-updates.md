@@ -21,7 +21,7 @@ All 7 items below have been decided and written into [docs/algorithm.md](algorit
     - Every activation dimension has a declared board window (`T` for time with **default `T = 10`**, `X, Y` for space), forming `[-(T-1)..=0] × [0..X) × [0..Y)`.
     - Each arriving frame carries a per-axis shift `(Δt, Δx, Δy)`: `Δt = +1` always, while spatial shifts `(Δx, Δy)` default to `0` for static sensors and report the actual shift when a motor action moves a sensor.
     - On each frame, live board coordinates shift by `(-Δt, -Δx, -Δy)`. All relative offsets `b.pos - a.pos ∈ {-1, 0, +1}^d` stay invariant.
-    - **Unified Space = Time Call liveness (`D9`):** A Call is active across every position it covers, each at its own phase. Covered positions that shift outside the board window scroll off the board; **a Call stays alive as long as at least one covered position remains inside the board window** (with [Bug 5](bugs.md) fixed so active edges survive while both `top_a` and `top_b` stay alive).
+    - **Unified Space = Time Call liveness (`D9`):** A Call is active across every position it covers, each at its own phase. Covered positions that shift outside the board window scroll off the board; **a Call stays alive as long as at least one covered position remains inside the board window**, while active edges prune once `base_a` or `base_b` scrolls off the window.
     - **Future reward recording & voting:** Every alive uncovered activation records reward outcomes at `age = 1..=T` and votes on `f + 1` at `offset_t = age + 1` (`0 <= age < T`).
     - **Unscoped reward span (`R33`):** Defaults to `T` (`10`) when `frames` is omitted.
   - **Rename `HistoryRow` → `Observation` (neighborhoods + rewards) & temporary 1-frame base-action voting milestone:**
@@ -114,7 +114,7 @@ This single voting mechanism causes persistent misses across **all three** tempo
 
 - **Decision:** Resolved by **Q1** — drop `reach_t` and use the declared board window `(T, X, Y, …)` (default `T = 10`) with per-frame coordinate shift `(-Δt, -Δx, -Δy)` and unified Space = Time Call liveness:
   - A Call stays alive on the board as long as **at least one covered position remains inside the board window** `[-(T-1)..=0] × [0..X) × [0..Y)` (even as earlier covered constituents or old laps scroll off).
-  - Combined with fixing [Bug 5](bugs.md) (prune active edges only when `top_a` or `top_b` dies, never when `base_a`/`base_b` scrolls off), multi-lap streaks like `KGC` (`7-bar → 5-bar`) stay alive and linked cleanly whenever the gap fits inside `T`.
+  - Active edges stay alive while their base touch-point (`base_a` and `base_b`) remains inside the board window (and prune once either base scrolls off so stale edges do not accumulate between parallel long cycles), keeping multi-lap streaks like `KGC` (`7-bar → 5-bar`) linked cleanly at the frontier whenever the gap fits inside `T`.
 
 ---
 

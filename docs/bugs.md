@@ -6,7 +6,7 @@ This document tracks **concrete coding bugs and invariant defects** in the curre
 - **Runtime performance bottlenecks** (correctness-preserving speedups) → [docs/performance.md](performance.md)
 - **Rule:** Do not modify Rust code without explicit user approval for each specific bug fix.
 
-*(Old Bugs #4 [`reach_t` miscomputation], #7 [`infer_board()` skipping `< fno`], and #10 [`expansion.rs` `find_def_and_anchor` fallback] were removed after dropping `reach_t` and moving `R28`/`R36`/`R45`/`R49` under construction.)*
+*(Old Bugs #4 [`reach_t` miscomputation], #7 [`infer_board()` skipping `< fno`], #10 [`expansion.rs` `find_def_and_anchor` fallback], and Bug 5 [pruning edges on `base_a`/`base_b` — confirmed intentional so stale touch-point edges do not accumulate between long-running cycles] were removed.)*
 
 ---
 
@@ -41,22 +41,9 @@ This document tracks **concrete coding bugs and invariant defects** in the curre
 
 ---
 
-## Bug 2 — `fit_extend_live_call` Computes `lap` from `call.covers.len()` Instead of `call.stretch_count`
+## Bug 2 — `fit_extend_live_call` Computes `lap` from `call.covers.len()` Instead of `call.stretch_count` *(FIXED)*
 
-- **Location:** [brain/brain-core/src/election.rs](../brain/brain-core/src/election.rs#L560) (compare with [board.rs](../brain/brain-core/src/board.rs#L68), [board.rs](../brain/brain-core/src/board.rs#L747), [board.rs](../brain/brain-core/src/board.rs#L953))
-- **What happens:**
-  - `Activation` explicitly keeps a separate `stretch_count: u32` field because board pruning trims aged-off child `ActId`s out of `call.covers` (`board.rs:953`: `act.covers.retain(|cid| !dead_acts.contains(cid))`).
-  - `extend_live_call()` properly uses `c.stretch_count` (`board.rs:747`).
-  - **However**, `fit_extend_live_call()` still computes:
-    ```rust
-    let base_step = call.covers.len(); // index of first new step
-    ...
-    let first_lap = if is_adv { (base_step / k) as u32 } else { 0 };
-    ...
-    let lap = if is_adv { (step_idx / k) as u32 } else { 0 };
-    ```
-- **Impact:** Once an advancing temporal cycle runs longer than the temporal board window `T` and pruning trims older children out of `call.covers`, `call.covers.len()` stops growing (stays bounded by `~T`). Every subsequent extension computes the wrong `lap` (frozen or oscillating), corrupting `call.lap`, `CoveredSlot.lap`, and lifted `EdgeStackFrame.lap`!
-- **Proposed fix:** Replace `let base_step = call.covers.len();` at `election.rs:560` with `let base_step = call.stretch_count as usize;`.
+- **Status:** Fixed in [`brain/brain-core/src/recognition/fitter.rs`](../brain/brain-core/src/recognition/fitter.rs#L484) (`let base_step = call.stretch_count as usize;`). Benchmarks verified unchanged.
 
 ---
 
@@ -111,31 +98,7 @@ This document tracks **concrete coding bugs and invariant defects** in the curre
 
 ---
 
-## Bug 5 — Board Pruning Deletes Active Lifted Edges When `base_a`/`base_b` Scrolls Off Even While `top_a` and `top_b` Are Alive (`B2`)
-
-- **Location:** [brain/brain-core/src/board.rs](../brain/brain-core/src/board.rs#L932-L945)
-- **What the spec says:** `docs/algorithm.md` (`D9`): a Call stays alive as long as at least one covered position remains inside the board window `(T, X, Y, …)`. Active board `Edge`s survive as long as both top activations (`top_a`, `top_b`) stay alive.
-- **What the code actually does:**
-  ```rust
-  let dead_edges: Vec<EdgeId> = self
-      .edges
-      .values()
-      .filter(|e| {
-          dead_acts.contains(&e.base_a)
-              || dead_acts.contains(&e.base_b)
-              || dead_acts.contains(&e.top_a().act)
-              || dead_acts.contains(&e.top_b().act)
-      })
-      .map(|e| e.id)
-      .collect();
-  ```
-- **Why this is a bug:** When a live Call `C` spans several frames or positions and its earliest covered base activation (`base_b`) scrolls off the board window while `C` stays alive, checking `dead_acts.contains(&e.base_a) || dead_acts.contains(&e.base_b)` destroys active lifted edges between two living top Calls (`top_a` and `top_b`).
-- **Proposed fix:** Prune active edges strictly when either **top** activation is dead:
-  `dead_acts.contains(&e.top_a().act) || dead_acts.contains(&e.top_b().act)`.
-
----
-
-## Bug 6 — Incomplete `Inline-Merge` Bookkeeping (`A3a/A3b`)
+## Bug 5 — Incomplete `Inline-Merge` Bookkeeping (`A3a/A3b`)
 
 - **Locations:**
   - [brain/brain-core/src/neuron.rs](../brain/brain-core/src/neuron.rs#L625-L650) (`Neuron::rewrite_inline_merge`)
@@ -158,7 +121,7 @@ This document tracks **concrete coding bugs and invariant defects** in the curre
 
 ---
 
-## Bug 7 — Silent Fallback to Parent Tip Phase When `covered_slot` Is Missing
+## Bug 6 — Silent Fallback to Parent Tip Phase When `covered_slot` Is Missing
 
 - **Location:** [brain/brain-core/src/board.rs](../brain/brain-core/src/board.rs#L343-L348)
 - **What the code does:**

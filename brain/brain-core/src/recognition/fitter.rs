@@ -478,7 +478,7 @@ pub(super) fn fit_extend_live_call(thalamus: &Thalamus, call_id: ActivationId) -
     }
 
     let (first_eid, mut cur_act, first_err) = best_first?;
-    let base_step = call.covers.len(); // index of first new step
+    let base_step = call.stretch_count as usize; // index of first new step (survives pruning of older children)
     let is_adv = def.is_advancing_cycle();
 
     let mut used: FxHashSet<ActivationId> = call.covers.iter().copied().collect();

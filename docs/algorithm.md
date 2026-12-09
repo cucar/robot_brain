@@ -300,8 +300,9 @@ that fires through it (D8), and expansion ends on base symbols read back through
 > Covered positions that shift outside the board window scroll off the board. **A call stays alive as long as at
 > least one covered position remains inside the board window** (`lo..=hi` intersects `[-(T-1)..=0] × [0..X) ×
 > [0..Y)`). This rule is identical in space and time, even after earlier covered constituents or old laps scroll off.
-> Active board `Edge`s survive as long as both top activations (`top_a`, `top_b`) stay alive on the board, never
-> pruned merely because `base_a` or `base_b` scrolled off.
+> An active board `Edge` survives while its base touch-point (`base_a` and `base_b`) remains inside the board window
+> (which guarantees `top_a`, `top_b`, and every stack level between them are alive); once `base_a` or `base_b` scrolls
+> off, the edge is pruned so ancient touch-point edges do not accumulate between long-running calls.
 >
 > **Reward & voting window.** At frame `f`, live activations stand at temporal ages `0 <= a < T` and vote on `f + 1`
 > at `offset_t = a + 1` (`1 <= offset_t <= T`). When frame `f + 1` shifts coordinates by `-1`, those activations
@@ -1247,7 +1248,7 @@ Time, no special priority for `offset_t == 0`).
 | **Pass 2 — Learn** *(strictly on what remains; never re-enters Pass 1)* | Step 2a — `Update` | On Pass 1's activated interneurons **plus** every interneuron in `used_by` of any neuron that activated this frame: run Thread `Leave` (R18), Symmetric `D13` `Cut-Split` & `Inline-Merge` (R54, updating observation stacks, live board Calls/edges, and `Observation.rewards` phases in place), and Thread `Join` (R50). **No retroactive `cover_by_join`**: Pass 1's already-activated Calls are never retroactively mutated. |
 | | Step 2b — `Create` waves | Repeatedly pick the single best uncovered standing `Edge` between already-activated nodes (strength `>= 3`, not already held by any listener's `FuncDef.rels`; `is_cycle = true` immediately if `end_a == end_b` and `offset != 0`) → allocate 1 interneuron (`R16`) → **immediately Fit & Elect it** on the remaining board (guaranteed `>= 1` Call, no unused interneurons). When no more edges between already-activated nodes qualify, activate that wave's newly created Calls together in batch (writing their `Observation`s), and repeat `Create` only if edges between those newly activated Calls now reach strength `>= 3` (strictly for new functions, e.g., 4 `#WhiteRow`s → `#WhiteBlock`). Stop when a wave creates nothing. |
 | **Post-frame** | record rewards & select | Record apex outcomes onto alive `Observation.rewards` (`age = 1..=T`, §7), then expand/match *(under construction)* and resolve winners for `f + 1` (§8: per-voter `max |r|` normalization, equal voter weight, dynamic `R37`). |
-| | prune & decommission | Prune activations whose bounds `lo..=hi` have shifted completely outside the board window `(T, X, Y, …)` (D9) and active edges whose `top_a` or `top_b` died. Decommission every interneuron whose `FuncDef` is empty and whose last activation has left the board (`R38`), scrubbing it cleanly from `used_by` parents and `H` observations. |
+| | prune & decommission | Prune activations whose bounds `lo..=hi` have shifted completely outside the board window `(T, X, Y, …)` (D9) and active edges whose `base_a`, `base_b`, `top_a`, or `top_b` left the board. Decommission every interneuron whose `FuncDef` is empty and whose last activation has left the board (`R38`), scrubbing it cleanly from `used_by` parents and `H` observations. |
 
 ## 6.1 Unified Frame Loop & Lifecycle Rules
 
