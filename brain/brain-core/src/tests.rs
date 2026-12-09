@@ -144,7 +144,7 @@ fn test_xy_alternation_full_lifecycle() {
         .get_board()
         .activations
         .values()
-        .filter(|a| a.kind == Kind::Inter)
+        .filter(|a| a.kind == NeuronKind::Inter)
         .count();
     assert_eq!(
         inters_at_2, 0,
@@ -156,7 +156,7 @@ fn test_xy_alternation_full_lifecycle() {
         .get_board()
         .activations
         .values()
-        .filter(|a| a.kind == Kind::Inter && a.on_apex())
+        .filter(|a| a.kind == NeuronKind::Inter && a.on_apex())
         .count();
     assert_eq!(
         inters_at_3, 1,

@@ -23,7 +23,7 @@ mod recognition;
 mod tests;
 
 pub use crate::board::{Activation, ActivationState, Board, CoveredSlot, Edge, FrameRec, Inference};
-pub use crate::brain::{Brain, DictionaryEntry, FrameStats, Winner};
+pub use crate::brain::{Brain, DictionaryEntry, FrameStats, Output};
 pub use crate::core::{Axes, EdgeSnapshot, Offset, Policy, Position};
 pub use crate::dictionary::{match_oriented, match_snap_either, FuncDef, FuncRelation};
 pub use crate::storage::{ActivateItem, Conn, ConnectionWrite, HistoryRow, Neuron, NeuronFacts, Registry, Thalamus};

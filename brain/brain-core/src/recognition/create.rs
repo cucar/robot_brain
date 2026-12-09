@@ -168,7 +168,7 @@ impl Brain {
     /// Helper to allocate one interneuron slot in `Thalamus` and bump `self.alive`.
     pub(crate) fn allocate_interneuron_slot(&mut self, axes: Axes) -> NeuronId {
         let facts = NeuronFacts {
-            kind: Kind::Inter,
+            kind: NeuronKind::Inter,
             dim: None,
             bucket: 0,
             channel: None,

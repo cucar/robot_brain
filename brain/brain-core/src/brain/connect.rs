@@ -25,7 +25,7 @@ impl Brain {
         for rw in rewards {
             if rw.channels.is_empty() {
                 total += rw.reward;
-            } else if t.kind == Kind::Action && t.channel.map_or(false, |ch| rw.channels.contains(&ch)) {
+            } else if t.kind == NeuronKind::Action && t.channel.map_or(false, |ch| rw.channels.contains(&ch)) {
                 total += rw.reward;
             }
         }
@@ -297,15 +297,15 @@ impl Brain {
         let Some(t) = self.thalamus.registry.get(target_neuron) else {
             return Vec::new();
         };
-        if t.kind == Kind::Action {
+        if t.kind == NeuronKind::Action {
             if let Some(d) = t.dim {
                 dims.push(d);
             }
-        } else if t.kind == Kind::Inter {
+        } else if t.kind == NeuronKind::Inter {
             let expanded = self.expand_from(target_neuron, target_phase, Position::zero(), FrameNumber::MIN);
             for (n, _) in expanded {
                 if let Some(nn) = self.thalamus.registry.get(n) {
-                    if nn.kind == Kind::Action {
+                    if nn.kind == NeuronKind::Action {
                         if let Some(d) = nn.dim {
                             if !dims.contains(&d) {
                                 dims.push(d);

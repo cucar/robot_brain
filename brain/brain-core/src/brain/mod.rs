@@ -7,4 +7,4 @@ mod selection;
 mod types;
 
 pub use brain::Brain;
-pub use types::{DictionaryEntry, FrameStats, Winner};
+pub use types::{DictionaryEntry, FrameStats, Output};

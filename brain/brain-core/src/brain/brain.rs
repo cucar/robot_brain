@@ -13,7 +13,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::board::Board;
-use crate::brain::{DictionaryEntry, FrameStats, Winner};
+use crate::brain::{DictionaryEntry, FrameStats, Output};
 use crate::core::{Axes, Offset, Policy, Position};
 use crate::dictionary::FuncDef;
 use crate::storage::{NeuronFacts, Registry, Thalamus};
@@ -39,7 +39,7 @@ pub struct Brain {
     pub(crate) ledger: Vec<NeuronId>,
     pub(crate) reach_of: FxHashMap<NeuronId, i32>,
     pub last_stats: FrameStats,
-    pub last_winners: Vec<Winner>,
+    pub last_winners: Vec<Output>,
 }
 
 impl Brain {
@@ -91,10 +91,10 @@ impl Brain {
         let mut ev = None;
         let mut ac = None;
         if let Some((n, res)) = event {
-            ev = Some(self.declare_dim(n, id, Kind::Event, res, mask.clone()));
+            ev = Some(self.declare_dim(n, id, NeuronKind::Event, res, mask.clone()));
         }
         if let Some((n, res)) = action {
-            ac = Some(self.declare_dim(n, id, Kind::Action, res, mask.clone()));
+            ac = Some(self.declare_dim(n, id, NeuronKind::Action, res, mask.clone()));
         }
         self.channels.push(Channel { id, name: name.into(), event: ev, action: ac, axes: mask });
         id
@@ -104,7 +104,7 @@ impl Brain {
         &mut self,
         name: &str,
         channel: ChannelId,
-        kind: Kind,
+        kind: NeuronKind,
         resolution: u32,
         axes: Axes,
     ) -> DimensionId {
@@ -166,7 +166,7 @@ impl Brain {
     // ───────────────────────────── Process Frame ─────────────────────────────
 
     /// Process one frame of world inputs and rewards; returns resolved winners for `frame_no + 1`.
-    pub fn process_frame(&mut self, inputs: &[Input], rewards: Vec<Reward>) -> Vec<Winner> {
+    pub fn process_frame(&mut self, inputs: &[Input], rewards: Vec<Reward>) -> Vec<Output> {
         let start = std::time::Instant::now();
         self.frame_no += 1;
         let fno = self.frame_no;
@@ -359,7 +359,7 @@ impl Brain {
                     return format!("#{} (missing)", id);
                 };
                 let mut s = match facts.kind {
-                    Kind::Inter => format!("#{} inter", id),
+                    NeuronKind::Inter => format!("#{} inter", id),
                     _ => format!("#{} {:?} dim{} b{}", id, facts.kind, facts.dim.unwrap_or(0), facts.bucket),
                 };
                 s.push_str(&format!(" H={} conns={}\n", rows, conns.len()));

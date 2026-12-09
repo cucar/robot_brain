@@ -72,7 +72,7 @@ impl Board {
     pub fn add_base_activation(
         &mut self,
         neuron: NeuronId,
-        kind: Kind,
+        kind: NeuronKind,
         axes: Axes,
         pos: Position,
         frame_no: FrameNumber,
@@ -113,7 +113,7 @@ impl Board {
         if let Some(fr) = self.frames.back_mut() {
             fr.acts.push(id);
             fr.base_acts.push(id);
-            if kind == Kind::Action && strong {
+            if kind == NeuronKind::Action && strong {
                 if let Some(ch) = channel {
                     fr.actions_ran.push((ch, id));
                 }
@@ -400,7 +400,7 @@ impl Board {
         let call_act = Activation {
             id: call_id,
             neuron,
-            kind: Kind::Inter,
+            kind: NeuronKind::Inter,
             axes,
             pos: tip_pos,
             lo,

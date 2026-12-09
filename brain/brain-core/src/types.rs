@@ -23,7 +23,7 @@ pub const MAX_WAVES: usize = 512;
 
 /// The three kinds the neighborhood policy distinguishes (D50).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
-pub enum Kind {
+pub enum NeuronKind {
     Event = 0,
     Action = 1,
     Inter = 2,
@@ -35,7 +35,7 @@ pub struct NeuronDim {
     pub id: DimensionId,
     pub name: String,
     pub channel: ChannelId,
-    pub kind: Kind,
+    pub kind: NeuronKind,
     pub resolution: u32,
     /// Id of the base neuron for bucket 0; bucket `b` is `first + b`.
     pub first: NeuronId,

@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::types::{ActionPolicy, Kind};
+use crate::types::{ActionPolicy, NeuronKind};
 
 /// The neighborhood policy (D50) and the action policy (D51).
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -22,12 +22,12 @@ impl Policy {
     pub fn events_to_actions() -> Self {
         let mut past = [[true; 3]; 3];
         for k in 0..3 {
-            past[k][Kind::Action as usize] = false;
-            past[Kind::Action as usize][k] = false;
+            past[k][NeuronKind::Action as usize] = false;
+            past[NeuronKind::Action as usize][k] = false;
         }
         let mut future = [[false; 3]; 3];
-        future[Kind::Event as usize][Kind::Action as usize] = true;
-        future[Kind::Inter as usize][Kind::Action as usize] = true;
+        future[NeuronKind::Event as usize][NeuronKind::Action as usize] = true;
+        future[NeuronKind::Inter as usize][NeuronKind::Action as usize] = true;
         Policy { past, future, action: ActionPolicy::LeastBad }
     }
 }

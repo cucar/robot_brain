@@ -290,9 +290,9 @@ impl JsBrain {
                 if let Some(a) = board.act(aid) {
                     if a.on_apex() {
                         match a.kind {
-                            Kind::Inter => counts.calls += 1,
-                            Kind::Event => counts.events += 1,
-                            Kind::Action => counts.actions += 1,
+                            NeuronKind::Inter => counts.calls += 1,
+                            NeuronKind::Event => counts.events += 1,
+                            NeuronKind::Action => counts.actions += 1,
                         }
                     }
                 }

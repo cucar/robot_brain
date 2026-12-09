@@ -9,7 +9,7 @@ use crate::types::*;
 pub struct Activation {
     pub id: ActivationId,
     pub neuron: NeuronId,
-    pub kind: Kind,
+    pub kind: NeuronKind,
     pub axes: Axes,
     /// Latest covered frame's spacetime position (matches `phase_id`, used for board retention D9 & connections D25).
     pub pos: Position,

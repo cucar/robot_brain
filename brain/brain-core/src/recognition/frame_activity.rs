@@ -10,9 +10,9 @@ pub(crate) struct FrameActivity {
 }
 
 impl FrameActivity {
-    pub(crate) fn record(&mut self, neuron: NeuronId, kind: Kind) {
+    pub(crate) fn record(&mut self, neuron: NeuronId, kind: NeuronKind) {
         self.all_neurons.insert(neuron);
-        if kind == Kind::Inter {
+        if kind == NeuronKind::Inter {
             self.pass1_inters.insert(neuron);
         }
     }

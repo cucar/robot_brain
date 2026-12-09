@@ -10,7 +10,7 @@
 use rustc_hash::FxHashMap;
 
 use super::types::Cand;
-use crate::brain::{Brain, Winner};
+use crate::brain::{Brain, Output};
 use crate::core::{Axes, Position};
 use crate::types::*;
 
@@ -52,7 +52,7 @@ impl Brain {
     }
 
     /// Run matching, electorate inhibition, and resolution for `ahead = frame_no + 1` (§8).
-    pub(crate) fn select(&mut self) -> Vec<Winner> {
+    pub(crate) fn select(&mut self) -> Vec<Output> {
         let fno = self.frame_no;
         let ahead = fno + 1;
         self.match_board();
@@ -170,7 +170,7 @@ impl Brain {
                 let better = match best {
                     None => true,
                     Some((bb, be, bs)) => match dim.kind {
-                        Kind::Action => {
+                        NeuronKind::Action => {
                             (est - be).abs() > 1e-12 && est > be
                                 || ((est - be).abs() <= 1e-12
                                     && (c.share > bs + 1e-12 || ((c.share - bs).abs() <= 1e-12 && bucket < bb)))
@@ -185,11 +185,11 @@ impl Brain {
             let Some((bucket, estimate, share)) = best else {
                 continue;
             };
-            if dim.kind == Kind::Action && estimate < 0.0 && self.policy.action == ActionPolicy::Nothing {
+            if dim.kind == NeuronKind::Action && estimate < 0.0 && self.policy.action == ActionPolicy::Nothing {
                 continue;
             }
             let pos = key.1.with(0, ahead as i32);
-            winners.push(Winner {
+            winners.push(Output {
                 dim: key.0,
                 bucket,
                 pos,
@@ -228,7 +228,7 @@ impl Brain {
             let Some(list) = stood_by_frame.get(&(q[0] as FrameNumber)) else {
                 return false;
             };
-            let is_inter = self.thalamus.registry.get(neuron).map_or(false, |f| f.kind == Kind::Inter);
+            let is_inter = self.thalamus.registry.get(neuron).map_or(false, |f| f.kind == NeuronKind::Inter);
             list.iter().any(|(n, p, axes, pos)| {
                 if *n != neuron {
                     return false;
@@ -253,7 +253,7 @@ impl Brain {
                     .thalamus
                     .registry
                     .get(inf.target_neuron)
-                    .map_or(false, |t| t.alive && t.kind == Kind::Inter);
+                    .map_or(false, |t| t.alive && t.kind == NeuronKind::Inter);
                 if !is_inter {
                     continue;
                 }

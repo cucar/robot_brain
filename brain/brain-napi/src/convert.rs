@@ -4,7 +4,7 @@ use napi::bindgen_prelude::*;
 use rustc_hash::FxHashMap;
 
 use brain_core::board::{Activation, Board, FrameRec};
-use brain_core::brain::{DictionaryEntry, FrameStats, Winner};
+use brain_core::brain::{DictionaryEntry, FrameStats, Output};
 use brain_core::core::{Policy, Position};
 use brain_core::dictionary::{FuncDef, FuncRelation};
 use brain_core::storage::NeuronFacts;
@@ -26,11 +26,11 @@ pub(crate) fn make_policy(options: &BrainOptions) -> Result<Policy> {
     Ok(policy)
 }
 
-pub(crate) fn describe_kind(kind: Kind) -> String {
+pub(crate) fn describe_kind(kind: NeuronKind) -> String {
     match kind {
-        Kind::Event => "event",
-        Kind::Action => "action",
-        Kind::Inter => "inter",
+        NeuronKind::Event => "event",
+        NeuronKind::Action => "action",
+        NeuronKind::Inter => "inter",
     }
     .to_string()
 }
@@ -56,7 +56,7 @@ pub(crate) fn make_reward(spec: &RewardSpec) -> Reward {
     }
 }
 
-pub(crate) fn describe_winner(w: &Winner, dims: usize) -> WinnerOut {
+pub(crate) fn describe_winner(w: &Output, dims: usize) -> WinnerOut {
     WinnerOut {
         dim: w.dim,
         bucket: w.bucket,
@@ -218,7 +218,7 @@ pub(crate) fn describe_activation(
         index: index as u32,
         neuron: a.neuron,
         pose: a.neuron,
-        phase: if a.kind == Kind::Inter {
+        phase: if a.kind == NeuronKind::Inter {
             Some(PoseOut {
                 neuron: a.neuron,
                 from: a.phase_id,
@@ -228,7 +228,7 @@ pub(crate) fn describe_activation(
         } else {
             None
         },
-        pose_text: if a.kind == Kind::Inter {
+        pose_text: if a.kind == NeuronKind::Inter {
             format!("#{}@p{}(lap={})", a.neuron, a.phase_id, a.lap)
         } else {
             format!("#{}", a.neuron)
@@ -250,7 +250,7 @@ pub(crate) fn describe_activation(
             .and_then(|cid| ref_map.get(&cid).cloned())
             .into_iter()
             .collect(),
-        fired_by: if a.kind == Kind::Inter {
+        fired_by: if a.kind == NeuronKind::Inter {
             Some(a.neuron)
         } else {
             None

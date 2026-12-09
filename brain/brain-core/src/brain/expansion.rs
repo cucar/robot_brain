@@ -45,7 +45,7 @@ impl Brain {
         phase_id: PhaseId,
         at: &Position,
     ) -> Option<Vec<(NeuronId, PhaseId, Position)>> {
-        if self.thalamus.registry.get(neuron)?.kind != Kind::Inter {
+        if self.thalamus.registry.get(neuron)?.kind != NeuronKind::Inter {
             return None;
         }
         let (def, anchor_idx) = self.find_def_and_anchor(neuron, phase_id)?;
@@ -123,7 +123,7 @@ impl Brain {
         if !facts.alive {
             return out;
         }
-        if facts.kind != Kind::Inter {
+        if facts.kind != NeuronKind::Inter {
             out.push((neuron, at));
             return out;
         }
@@ -158,7 +158,7 @@ impl Brain {
             if !facts.alive {
                 continue;
             }
-            if facts.kind != Kind::Inter {
+            if facts.kind != NeuronKind::Inter {
                 out.push((cn, cpos));
             } else {
                 self.expand_recursive(cn, cp, &cpos, from, path, out);

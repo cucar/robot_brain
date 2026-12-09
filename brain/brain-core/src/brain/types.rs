@@ -6,11 +6,11 @@ use crate::types::*;
 
 /// One resolved prediction / action output for the frame ahead (§8.4, R47).
 #[derive(Clone, Debug)]
-pub struct Winner {
+pub struct Output {
     pub dim: DimensionId,
     pub bucket: u32,
     pub pos: Position,
-    pub kind: Kind,
+    pub kind: NeuronKind,
     pub estimate: f64,
     pub share: f64,
     pub voters: usize,
@@ -46,7 +46,7 @@ pub struct DictionaryEntry {
 pub(crate) struct ApexEntry {
     pub(crate) neuron: NeuronId,
     pub(crate) phase: PhaseId,
-    pub(crate) kind: Kind,
+    pub(crate) kind: NeuronKind,
     pub(crate) axes: Axes,
     pub(crate) pos: Position,
 }

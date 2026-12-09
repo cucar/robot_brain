@@ -407,7 +407,7 @@ fn fit_advancing_cycle(
 pub(super) fn fit_extend_live_call(thalamus: &Thalamus, call_id: ActivationId) -> Option<CandidateFit> {
     let board = &thalamus.board;
     let call = board.act(call_id)?;
-    if call.kind != Kind::Inter || call.covered_by.is_some() {
+    if call.kind != NeuronKind::Inter || call.covered_by.is_some() {
         return None;
     }
     let inter = call.neuron;
@@ -814,7 +814,7 @@ pub fn find_and_fit(
         // 1. Self-Stripping live-Call notifications (D34)
         for end_top in [ta, tb] {
             if let Some(act) = board.act(end_top.activation_id) {
-                if act.kind == Kind::Inter && act.covered_by.is_none() {
+                if act.kind == NeuronKind::Inter && act.covered_by.is_none() {
                     if only_inter.map_or(true, |o| o == act.neuron)
                         && checked_live_calls.insert(end_top.activation_id)
                     {

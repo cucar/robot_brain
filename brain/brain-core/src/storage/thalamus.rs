@@ -123,7 +123,7 @@ impl Thalamus {
         self.registry
             .iter()
             .filter(|(id, f)| {
-                f.alive && f.kind == Kind::Inter && self.neuron(*id).map_or(false, |n| n.def.is_some())
+                f.alive && f.kind == NeuronKind::Inter && self.neuron(*id).map_or(false, |n| n.def.is_some())
             })
             .map(|(id, _)| id)
             .collect()
@@ -133,7 +133,7 @@ impl Thalamus {
     pub fn count_functions(&self) -> usize {
         self.registry
             .iter()
-            .filter(|(_, f)| f.alive && f.kind == Kind::Inter)
+            .filter(|(_, f)| f.alive && f.kind == NeuronKind::Inter)
             .filter(|(id, _)| self.neuron(*id).map_or(false, |n| n.def.is_some()))
             .count()
     }

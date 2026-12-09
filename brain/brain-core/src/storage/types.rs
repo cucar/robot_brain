@@ -50,7 +50,7 @@ pub struct ActivateItem {
 /// Fixed neuron metadata (`alive` flips to `false` on `R38` decommissioning).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct NeuronFacts {
-    pub kind: Kind,
+    pub kind: NeuronKind,
     pub dim: Option<DimensionId>,
     pub bucket: u32,
     pub channel: Option<ChannelId>,

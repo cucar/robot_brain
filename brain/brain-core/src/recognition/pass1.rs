@@ -239,7 +239,7 @@ impl Brain {
                     if let Some(n) = self.thalamus.neuron_mut(pn) {
                         n.append_live_edge(pseq, snap);
                     }
-                    if pkind == Kind::Inter {
+                    if pkind == NeuronKind::Inter {
                         touched_peer_inters.push(pn);
                     }
                 }
