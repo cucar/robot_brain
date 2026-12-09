@@ -330,7 +330,7 @@ impl Brain {
     /// its current `phase_id`.
     pub(crate) fn infer_board(&mut self) {
         let fno = self.frame_no;
-        let mut reads: Vec<(ActId, NeuronId, PhaseId)> = Vec::new();
+        let mut reads: Vec<(ActivationId, NeuronId, PhaseId)> = Vec::new();
         for (&aid, a) in &self.thalamus.board.activations {
             if (a.pos[0] as FrameNumber) == fno {
                 reads.push((aid, a.neuron, a.phase_id));

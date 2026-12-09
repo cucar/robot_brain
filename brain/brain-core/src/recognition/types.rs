@@ -7,7 +7,7 @@ use crate::types::*;
 /// Result of one elected Call in a round (for batch activation or live extension).
 #[derive(Clone, Debug)]
 pub struct ElectedCall {
-    pub call_id: ActId,
+    pub call_id: ActivationId,
     pub neuron: NeuronId,
     pub is_extension: bool,
     pub inner: Vec<(RelId, f32)>,
@@ -19,7 +19,7 @@ pub struct ElectedCall {
     /// Covered child `(child_neuron, child_row_seq)` pairs whose `covered_by` should be updated.
     pub covered_children: Vec<(NeuronId, RowSeq)>,
     /// Already-activated peer `(edge_id, peer_act_id)` pairs whose live `HistoryRow.edges` must be updated after lift.
-    pub lifted_peers: Vec<(EdgeId, ActId)>,
+    pub lifted_peers: Vec<(EdgeId, ActivationId)>,
 }
 
 /// Stashed Call metadata waiting for its round's batch activation.

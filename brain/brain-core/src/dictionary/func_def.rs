@@ -56,9 +56,9 @@ impl FuncDef {
     /// Top neuron of bead index `i` (`0..phases.len()`).
     pub fn bead_neuron(&self, bead_idx: usize) -> NeuronId {
         if bead_idx < self.rels.len() {
-            self.rels[bead_idx].top_a().neuron
+            self.rels[bead_idx].top_a().neuron_id
         } else {
-            self.rels.back().expect("non-empty FuncDef").top_b().neuron
+            self.rels.back().expect("non-empty FuncDef").top_b().neuron_id
         }
     }
 
@@ -100,11 +100,6 @@ impl FuncDef {
     /// True iff this is a closed spatial shape (`is_cycle` closed via `row.absorbed`).
     pub fn is_closed_shape(&self) -> bool {
         self.is_cycle && self.is_closed_shape
-    }
-
-    /// True iff any relation in this definition has a nonzero time offset.
-    pub fn is_temporal(&self) -> bool {
-        self.rels.iter().any(|r| r.offset[0] != 0)
     }
 
     /// Open a loop by removing `rels[cut_idx]`, rotating `rels` and `phases` so the cut sits at the ends.
@@ -156,7 +151,7 @@ impl FuncDef {
                 let n = stack.len();
                 for (i, frame) in stack.iter().enumerate() {
                     let depth = (n - 1 - i) as u32;
-                    map.entry(frame.neuron)
+                    map.entry(frame.neuron_id)
                         .and_modify(|d| {
                             if depth < *d {
                                 *d = depth;
@@ -181,10 +176,10 @@ impl FuncDef {
                 .collect();
             parts.push(format!(
                 "#{}@p{}(l{})→#{}@p{}(l{})[{}]",
-                a.neuron,
+                a.neuron_id,
                 pa,
                 a.lap,
-                b.neuron,
+                b.neuron_id,
                 pb,
                 b.lap,
                 off.join(",")

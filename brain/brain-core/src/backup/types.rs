@@ -18,7 +18,7 @@ pub(super) struct BrainDump {
     pub(super) base_count: u32,
     pub(super) max_reach_t: i32,
     pub(super) span_s: i32,
-    pub(super) act_dims: Vec<ActDim>,
+    pub(super) act_dims: Vec<ActivationDim>,
     pub(super) dims: Vec<NeuronDim>,
     pub(super) channels: Vec<Channel>,
     pub(super) facts: Vec<NeuronFacts>,
@@ -29,7 +29,7 @@ pub(super) struct BrainDump {
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct ContextDump {
-    pub(super) next_act_id: ActId,
+    pub(super) next_act_id: ActivationId,
     pub(super) next_edge_id: EdgeId,
     pub(super) activations: Vec<Activation>,
     pub(super) frames: Vec<FrameRec>,

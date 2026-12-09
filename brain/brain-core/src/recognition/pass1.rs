@@ -13,7 +13,7 @@ use crate::types::*;
 impl Brain {
     /// Entry point for compressing the current frame (Pass 1 + Pass 2).
     pub(crate) fn recognize_frame(&mut self) {
-        let mut pending: FxHashMap<ActId, PendingCallData> = FxHashMap::default();
+        let mut pending: FxHashMap<ActivationId, PendingCallData> = FxHashMap::default();
         let mut activity = FrameActivity::default();
 
         let extra_probe_edges = self.spawn_and_notify_base_edges(&mut activity);
@@ -65,12 +65,12 @@ impl Brain {
     fn run_pass1_waves(
         &mut self,
         extra_probe_edges: &[EdgeId],
-        pending: &mut FxHashMap<ActId, PendingCallData>,
+        pending: &mut FxHashMap<ActivationId, PendingCallData>,
         activity: &mut FrameActivity,
     ) -> usize {
         let fno = self.frame_no;
         let mut waves = 0usize;
-        let mut extended_acts: Vec<ActId> = Vec::new();
+        let mut extended_acts: Vec<ActivationId> = Vec::new();
 
         for wave in 0..MAX_WAVES {
             // Stop once no new activations or in-place Call extensions remain to probe.
@@ -129,8 +129,8 @@ impl Brain {
         &self,
         wave: usize,
         extra_probe_edges: &[EdgeId],
-        newly_act: &[ActId],
-        extended_acts: &[ActId],
+        newly_act: &[ActivationId],
+        extended_acts: &[ActivationId],
     ) -> Vec<EdgeId> {
         let mut probe_set: FxHashSet<EdgeId> = FxHashSet::default();
         if wave == 0 {
@@ -147,8 +147,8 @@ impl Brain {
     /// Batch-activate all activations currently queued in `board.unactivated` (R1, R20).
     pub(super) fn activate_unactivated_batch(
         &mut self,
-        pending: &mut FxHashMap<ActId, PendingCallData>,
-    ) -> Vec<ActId> {
+        pending: &mut FxHashMap<ActivationId, PendingCallData>,
+    ) -> Vec<ActivationId> {
         let batch = std::mem::take(&mut self.thalamus.board.unactivated);
         if batch.is_empty() {
             return Vec::new();
@@ -209,7 +209,7 @@ impl Brain {
     pub(super) fn apply_elected_calls(
         &mut self,
         elected: Vec<ElectedCall>,
-        pending: &mut FxHashMap<ActId, PendingCallData>,
+        pending: &mut FxHashMap<ActivationId, PendingCallData>,
     ) -> Vec<NeuronId> {
         let mut touched_peer_inters = Vec::new();
         for e in elected {

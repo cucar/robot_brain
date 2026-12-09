@@ -33,7 +33,7 @@ fn scrub_top_neuron_from_def(def: &FuncDef, dead: NeuronId) -> Vec<FuncDef> {
     let alive_rel: Vec<bool> = def
         .rels
         .iter()
-        .map(|r| r.top_a().neuron != dead && r.top_b().neuron != dead)
+        .map(|r| r.top_a().neuron_id != dead && r.top_b().neuron_id != dead)
         .collect();
     if alive_rel.iter().all(|&ok| ok) {
         return vec![def.clone()];
@@ -111,7 +111,7 @@ fn strip_lower_stack_neuron(def: &mut FuncDef, dead: NeuronId) {
             let top_idx = rel.end_a.len() - 1;
             let mut idx = 0;
             rel.end_a.retain(|f| {
-                let keep = idx == top_idx || f.neuron != dead;
+                let keep = idx == top_idx || f.neuron_id != dead;
                 idx += 1;
                 keep
             });
@@ -120,7 +120,7 @@ fn strip_lower_stack_neuron(def: &mut FuncDef, dead: NeuronId) {
             let top_idx = rel.end_b.len() - 1;
             let mut idx = 0;
             rel.end_b.retain(|f| {
-                let keep = idx == top_idx || f.neuron != dead;
+                let keep = idx == top_idx || f.neuron_id != dead;
                 idx += 1;
                 keep
             });

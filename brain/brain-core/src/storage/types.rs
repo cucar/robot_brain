@@ -11,7 +11,7 @@ use crate::types::*;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct HistoryRow {
     pub seq: RowSeq,
-    pub act: ActId,
+    pub act: ActivationId,
     pub phase: PhaseId,
     /// Parent interneuron that covered this activation (`None` if standalone).
     pub covered_by: Option<NeuronId>,
@@ -40,7 +40,7 @@ pub struct ConnectionWrite {
 /// Payload for admitting one newly activated node into its neuron's history (R20).
 #[derive(Clone, Debug)]
 pub struct ActivateItem {
-    pub act: ActId,
+    pub act: ActivationId,
     pub phase: PhaseId,
     pub edges: Vec<EdgeSnapshot>,
     pub absorbed: Vec<EdgeSnapshot>,

@@ -11,13 +11,13 @@
 ///   `HistoryRow.absorbed`.
 /// - `stretch = covers.len().max(1)` lives ONLY on the Call `Activation`, never on edges or history.
 mod activation;
+mod activation_state;
 mod board;
 mod edge;
-mod edge_stack_frame;
 mod types;
 
 pub use activation::Activation;
+pub use activation_state::ActivationState;
 pub use board::Board;
 pub use edge::Edge;
-pub use edge_stack_frame::EdgeStackFrame;
 pub use types::{CoveredSlot, FrameRec, Inference};

@@ -7,7 +7,7 @@ use crate::types::*;
 pub(super) struct RankedFit {
     pub(super) fit: CandidateFit,
     pub(super) same_channel_tiebreak: bool,
-    pub(super) min_act: ActId,
+    pub(super) min_act: ActivationId,
 }
 
 impl RankedFit {

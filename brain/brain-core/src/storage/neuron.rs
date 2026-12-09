@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 
-use crate::core::{EdgeSnapshot, Offset, SnapFrame};
+use crate::core::{EdgeSnapshot, Offset};
 use crate::dictionary::{match_oriented, match_snap_either, FuncDef, FuncRelation};
 use crate::storage::{ActivateItem, Conn, ConnectionWrite, HistoryRow};
 use crate::types::*;
@@ -139,7 +139,7 @@ impl Neuron {
 
     /// Admit a batch of newly activated items (evicting oldest rows if `len > H`),
     /// returning each item's assigned `(ActId, RowSeq)`.
-    pub fn activate_batch(&mut self, items: Vec<ActivateItem>, learning: bool) -> Vec<(ActId, RowSeq)> {
+    pub fn activate_batch(&mut self, items: Vec<ActivateItem>, learning: bool) -> Vec<(ActivationId, RowSeq)> {
         let mut out = Vec::with_capacity(items.len());
         if !learning {
             return out;
@@ -172,7 +172,7 @@ impl Neuron {
         let mut seen_keys: FxHashSet<(NeuronId, Offset)> = FxHashSet::default();
         for snap in &row.edges {
             if let Some(tb) = snap.top_b() {
-                let key = (tb.neuron, snap.offset.clone());
+                let key = (tb.neuron_id, snap.offset.clone());
                 if seen_keys.insert(key.clone()) {
                     self.hist_index.entry(key).or_default().push(row.seq);
                 }
@@ -187,7 +187,7 @@ impl Neuron {
         let mut seen_keys: FxHashSet<(NeuronId, Offset)> = FxHashSet::default();
         for snap in &row.edges {
             if let Some(tb) = snap.top_b() {
-                let key = (tb.neuron, snap.offset.clone());
+                let key = (tb.neuron_id, snap.offset.clone());
                 if seen_keys.insert(key.clone()) {
                     if let Some(list) = self.hist_index.get_mut(&key) {
                         list.retain(|&s| s != row.seq);
@@ -224,19 +224,19 @@ impl Neuron {
     /// Live causal update (Edge Case 2): append a newly arrived outside edge or replace a lifted
     /// edge in place on an activation's existing `HistoryRow`, keeping `hist_index` exact.
     pub fn append_live_edge(&mut self, seq: RowSeq, snap: EdgeSnapshot) {
-        let new_key = snap.top_b().map(|tb| (tb.neuron, snap.offset.clone()));
+        let new_key = snap.top_b().map(|tb| (tb.neuron_id, snap.offset.clone()));
         let mut stale_old_key: Option<(NeuronId, Offset)> = None;
         {
             let Some(row) = self.find_row_mut(seq) else {
                 return;
             };
             if let Some(existing) = row.edges.iter_mut().find(|e| e.edge_id == snap.edge_id) {
-                let old_key = existing.top_b().map(|tb| (tb.neuron, existing.offset.clone()));
+                let old_key = existing.top_b().map(|tb| (tb.neuron_id, existing.offset.clone()));
                 *existing = snap;
                 if old_key != new_key {
                     if let Some(ok) = old_key {
                         let still_has = row.edges.iter().any(|e| {
-                            e.top_b().map(|tb| (tb.neuron, e.offset.clone())).as_ref() == Some(&ok)
+                            e.top_b().map(|tb| (tb.neuron_id, e.offset.clone())).as_ref() == Some(&ok)
                         });
                         if !still_has {
                             stale_old_key = Some(ok);
@@ -283,7 +283,7 @@ impl Neuron {
                 row.edges.retain(|e| {
                     if consumed_edges.contains(&e.edge_id) {
                         if let Some(tb) = e.top_b() {
-                            removed_keys.push((tb.neuron, e.offset.clone()));
+                            removed_keys.push((tb.neuron_id, e.offset.clone()));
                         }
                         false
                     } else {
@@ -294,7 +294,7 @@ impl Neuron {
                     let still_has = row
                         .edges
                         .iter()
-                        .any(|e| e.top_b().map(|tb| (tb.neuron, e.offset.clone())).as_ref() == Some(&key));
+                        .any(|e| e.top_b().map(|tb| (tb.neuron_id, e.offset.clone())).as_ref() == Some(&key));
                     if !still_has && !stale_keys.contains(&key) {
                         stale_keys.push(key);
                     }
@@ -349,12 +349,12 @@ impl Neuron {
     /// Each row contributes `1.0 - best_error` for its best matching edge (`error < 0.5`).
     pub fn raw_strength_for(&self, rel: &FuncRelation, for_func: Option<NeuronId>) -> f32 {
         let mut seqs: Vec<RowSeq> = Vec::new();
-        let key_direct = (rel.top_b().neuron, rel.offset.clone());
+        let key_direct = (rel.top_b().neuron_id, rel.offset.clone());
         if let Some(list) = self.hist_index.get(&key_direct) {
             seqs.extend(list.iter().copied());
         }
         if let Some(f_id) = for_func {
-            if f_id != rel.top_b().neuron {
+            if f_id != rel.top_b().neuron_id {
                 let key_lifted = (f_id, rel.offset.clone());
                 if let Some(list) = self.hist_index.get(&key_lifted) {
                     for &s in list {
@@ -390,7 +390,7 @@ impl Neuron {
                     }
                 }
                 if let Some(f_id) = for_func {
-                    if snap.end_b.len() >= 2 && snap.end_b.last().map_or(false, |tb| tb.neuron == f_id) {
+                    if snap.end_b.len() >= 2 && snap.end_b.last().map_or(false, |tb| tb.neuron_id == f_id) {
                         let stripped_b = &snap.end_b[..snap.end_b.len() - 1];
                         if let Some(err) = match_oriented(rel, &snap.end_a, stripped_b, &snap.offset) {
                             let g = 1.0 - err;
@@ -479,12 +479,12 @@ impl Neuron {
             let Some(top_a) = snap.end_a.last() else {
                 continue;
             };
-            if top_a.neuron != self.id || snap.end_a.len() < 2 {
+            if top_a.neuron_id != self.id || snap.end_a.len() < 2 {
                 continue;
             }
             let stripped_a = &snap.end_a[..snap.end_a.len() - 1];
             let top_b = snap.end_b.last();
-            let b_is_self = top_b.map_or(false, |tb| tb.neuron == self.id && snap.end_b.len() >= 2);
+            let b_is_self = top_b.map_or(false, |tb| tb.neuron_id == self.id && snap.end_b.len() >= 2);
             let stripped_b = if b_is_self {
                 &snap.end_b[..snap.end_b.len() - 1]
             } else {
@@ -506,7 +506,7 @@ impl Neuron {
             let (Some(ta), Some(tb)) = (snap.end_a.last(), snap.end_b.last()) else {
                 continue;
             };
-            if ta.neuron != self.id || tb.neuron != self.id || snap.end_a.len() < 2 || snap.end_b.len() < 2 {
+            if ta.neuron_id != self.id || tb.neuron_id != self.id || snap.end_a.len() < 2 || snap.end_b.len() < 2 {
                 continue;
             }
             let sa = &snap.end_a[..snap.end_a.len() - 1];
@@ -545,15 +545,15 @@ impl Neuron {
             for list in [&mut row.edges, &mut row.absorbed] {
                 let before = list.len();
                 list.retain_mut(|snap| {
-                    if snap.top_a().map_or(true, |f| f.neuron == dead_id)
-                        || snap.top_b().map_or(true, |f| f.neuron == dead_id)
+                    if snap.top_a().map_or(true, |f| f.neuron_id == dead_id)
+                        || snap.top_b().map_or(true, |f| f.neuron_id == dead_id)
                     {
                         return false;
                     }
                     let la = snap.end_a.len();
                     let lb = snap.end_b.len();
-                    snap.end_a.retain(|f| f.neuron != dead_id);
-                    snap.end_b.retain(|f| f.neuron != dead_id);
+                    snap.end_a.retain(|f| f.neuron_id != dead_id);
+                    snap.end_b.retain(|f| f.neuron_id != dead_id);
                     if snap.end_a.len() != la || snap.end_b.len() != lb {
                         changed = true;
                     }
@@ -583,9 +583,9 @@ impl Neuron {
                 for snap in list.iter_mut() {
                     for stack in [&mut snap.end_a, &mut snap.end_b] {
                         for frame in stack.iter_mut() {
-                            if frame.neuron == old_neuron {
+                            if frame.neuron_id == old_neuron {
                                 if let Some(&new_p) = phase_map.get(&frame.phase_id) {
-                                    frame.neuron = new_neuron;
+                                    frame.neuron_id = new_neuron;
                                     frame.phase_id = new_p;
                                     hist_changed = true;
                                 }
@@ -617,7 +617,7 @@ impl Neuron {
             for list in [&mut row.edges, &mut row.absorbed] {
                 for snap in list.iter_mut() {
                     for stack in [&mut snap.end_a, &mut snap.end_b] {
-                        if rewrite_snap_stack_inline(stack, child, parent, parent_child_phase, child_to_parent_phase) {
+                        if rewrite_stack_inline(stack, child, parent, parent_child_phase, child_to_parent_phase) {
                             hist_changed = true;
                         }
                     }
@@ -681,24 +681,11 @@ impl Neuron {
     /// Check if any `FuncDef` on this neuron already holds a relation matching `cand` in either
     /// orientation under the Static top gate + per-edge `D54` (`error < 0.5`) rule (D36).
     pub fn holds_matching_rel(&self, cand: &FuncRelation) -> bool {
-        let to_snap = |s: &[RelStackFrame]| -> Vec<SnapFrame> {
-            s.iter()
-                .map(|f| SnapFrame {
-                    neuron: f.neuron,
-                    phase_id: f.phase_id,
-                    lap: f.lap,
-                    step: 0,
-                    proportion: None,
-                })
-                .collect()
-        };
-        let sa = to_snap(&cand.end_a);
-        let sb = to_snap(&cand.end_b);
         let neg_off = cand.offset.negated();
         self.def.as_ref().map_or(false, |def| {
             def.rels.iter().any(|r| {
-                match_oriented(r, &sa, &sb, &cand.offset).is_some()
-                    || match_oriented(r, &sb, &sa, &neg_off).is_some()
+                match_oriented(r, &cand.end_a, &cand.end_b, &cand.offset).is_some()
+                    || match_oriented(r, &cand.end_b, &cand.end_a, &neg_off).is_some()
             })
         })
     }
@@ -713,9 +700,9 @@ impl Neuron {
     }
 }
 
-/// Collapse `[..., child@p_i, parent@p_child, ...]` -> `[..., parent@mapped_p_i, ...]` in a `SnapFrame` stack.
-pub fn rewrite_snap_stack_inline(
-    stack: &mut Vec<SnapFrame>,
+/// Collapse `[..., child@p_i, parent@p_child, ...]` -> `[..., parent@mapped_p_i, ...]` in a `NeuronState` stack.
+pub fn rewrite_stack_inline(
+    stack: &mut Vec<NeuronState>,
     child: NeuronId,
     parent: NeuronId,
     parent_child_phase: PhaseId,
@@ -724,35 +711,8 @@ pub fn rewrite_snap_stack_inline(
     let mut changed = false;
     let mut i = 0;
     while i + 1 < stack.len() {
-        if stack[i].neuron == child
-            && stack[i + 1].neuron == parent
-            && stack[i + 1].phase_id == parent_child_phase
-        {
-            if let Some(&mapped_p) = child_to_parent_phase.get(&stack[i].phase_id) {
-                stack[i + 1].phase_id = mapped_p;
-                stack.remove(i);
-                changed = true;
-                continue;
-            }
-        }
-        i += 1;
-    }
-    changed
-}
-
-/// Collapse `[..., child@p_i, parent@p_child, ...]` -> `[..., parent@mapped_p_i, ...]` in a `RelStackFrame` stack.
-pub fn rewrite_rel_stack_inline(
-    stack: &mut Vec<RelStackFrame>,
-    child: NeuronId,
-    parent: NeuronId,
-    parent_child_phase: PhaseId,
-    child_to_parent_phase: &FxHashMap<PhaseId, PhaseId>,
-) -> bool {
-    let mut changed = false;
-    let mut i = 0;
-    while i + 1 < stack.len() {
-        if stack[i].neuron == child
-            && stack[i + 1].neuron == parent
+        if stack[i].neuron_id == child
+            && stack[i + 1].neuron_id == parent
             && stack[i + 1].phase_id == parent_child_phase
         {
             if let Some(&mapped_p) = child_to_parent_phase.get(&stack[i].phase_id) {

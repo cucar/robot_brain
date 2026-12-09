@@ -4,25 +4,25 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 
 use super::types::AxesBucket;
-use crate::board::{Activation, CoveredSlot, Edge, EdgeStackFrame, FrameRec};
+use crate::board::{Activation, CoveredSlot, Edge, ActivationState, FrameRec};
 use crate::core::{Axes, EdgeSnapshot, Offset, Policy, Position};
 use crate::types::*;
 
 /// Ephemeral active board spanning `S` frames (D9, D55).
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Board {
-    pub next_act_id: ActId,
+    pub next_act_id: ActivationId,
     pub next_edge_id: EdgeId,
-    pub activations: FxHashMap<ActId, Activation>,
+    pub activations: FxHashMap<ActivationId, Activation>,
     pub frames: VecDeque<FrameRec>,
     /// Active edges on the board (on the board = active; covered/absorbed = removed).
     pub edges: FxHashMap<EdgeId, Edge>,
     /// Chess-board uniqueness: `(canonical_base_a, canonical_base_b) -> EdgeId`.
-    pub edge_by_base: FxHashMap<(ActId, ActId), EdgeId>,
+    pub edge_by_base: FxHashMap<(ActivationId, ActivationId), EdgeId>,
     /// Active edges indexed by top-of-stack `ActId` on each end.
-    pub edges_by_act: FxHashMap<ActId, Vec<EdgeId>>,
+    pub edges_by_act: FxHashMap<ActivationId, Vec<EdgeId>>,
     /// Newly created activations awaiting batch activation.
-    pub unactivated: Vec<ActId>,
+    pub unactivated: Vec<ActivationId>,
     /// Base activations grouped by `(frame_no, axes)` for fast radius-1 neighbor spawning.
     base_grid: FxHashMap<(FrameNumber, Axes), AxesBucket>,
 }
@@ -43,12 +43,12 @@ impl Board {
     }
 
     #[inline]
-    pub fn act(&self, id: ActId) -> Option<&Activation> {
+    pub fn act(&self, id: ActivationId) -> Option<&Activation> {
         self.activations.get(&id)
     }
 
     #[inline]
-    pub fn act_mut(&mut self, id: ActId) -> Option<&mut Activation> {
+    pub fn act_mut(&mut self, id: ActivationId) -> Option<&mut Activation> {
         self.activations.get_mut(&id)
     }
 
@@ -78,7 +78,7 @@ impl Board {
         frame_no: FrameNumber,
         strong: bool,
         channel: Option<ChannelId>,
-    ) -> ActId {
+    ) -> ActivationId {
         let id = self.next_act_id;
         self.next_act_id += 1;
         let spatial = pos.spatial_only();
@@ -130,18 +130,17 @@ impl Board {
     }
 
     /// Walk up a base activation's existing `covered_by` chain to construct its full lifted stack.
-    pub fn build_stack_for_base(&self, base_id: ActId) -> Vec<EdgeStackFrame> {
+    pub fn build_stack_for_base(&self, base_id: ActivationId) -> Vec<ActivationState> {
         let mut stack = Vec::new();
         let Some(base) = self.activations.get(&base_id) else {
             return stack;
         };
-        stack.push(EdgeStackFrame {
-            act: base.id,
-            neuron: base.neuron,
+        stack.push(ActivationState {
+            activation_id: base.id,
+            neuron_id: base.neuron,
             phase_id: 0,
             lap: 0,
             step: 0,
-            proportion: Some(0.0),
         });
         let mut cur_id = base_id;
         let mut depth = 0;
@@ -156,15 +155,13 @@ impl Board {
                 phase_id: parent.phase_id,
                 lap: parent.lap,
                 step: parent.step,
-                proportion: None,
             });
-            stack.push(EdgeStackFrame {
-                act: parent.id,
-                neuron: parent.neuron,
+            stack.push(ActivationState {
+                activation_id: parent.id,
+                neuron_id: parent.neuron,
                 phase_id: slot.phase_id,
                 lap: slot.lap,
                 step: slot.step,
-                proportion: slot.proportion,
             });
             cur_id = parent_id;
             depth += 1;
@@ -184,8 +181,8 @@ impl Board {
         &mut self,
         frame_no: FrameNumber,
         policy: &Policy,
-    ) -> Vec<(EdgeId, ActId)> {
-        let new_bases: Vec<ActId> = match self.frames.back() {
+    ) -> Vec<(EdgeId, ActivationId)> {
+        let new_bases: Vec<ActivationId> = match self.frames.back() {
             Some(fr) if fr.no == frame_no => fr.base_acts.clone(),
             _ => return Vec::new(),
         };
@@ -200,7 +197,7 @@ impl Board {
             .cloned()
             .collect();
 
-        let mut candidate_pairs: Vec<(ActId, ActId)> = Vec::new();
+        let mut candidate_pairs: Vec<(ActivationId, ActivationId)> = Vec::new();
         for &b_id in &new_bases {
             let (b_axes, b_pos, b_kind) = {
                 let b = &self.activations[&b_id];
@@ -306,8 +303,8 @@ impl Board {
             };
             let end_a = self.build_stack_for_base(base_a);
             let end_b = self.build_stack_for_base(base_b);
-            let top_a_act = end_a.last().unwrap().act;
-            let top_b_act = end_b.last().unwrap().act;
+            let top_a_act = end_a.last().unwrap().activation_id;
+            let top_b_act = end_b.last().unwrap().activation_id;
             // Never spawn a self-edge if both bases already sit under the exact same top Call
             if top_a_act == top_b_act {
                 continue;
@@ -334,8 +331,8 @@ impl Board {
     pub fn remove_edge(&mut self, eid: EdgeId) -> Option<Edge> {
         let edge = self.edges.remove(&eid)?;
         self.edge_by_base.remove(&(edge.base_a, edge.base_b));
-        let top_a = edge.top_a().act;
-        let top_b = edge.top_b().act;
+        let top_a = edge.top_a().activation_id;
+        let top_b = edge.top_b().activation_id;
         if let Some(list) = self.edges_by_act.get_mut(&top_a) {
             list.retain(|&id| id != eid);
         }
@@ -355,10 +352,9 @@ impl Board {
         &mut self,
         neuron: NeuronId,
         frame_no: FrameNumber,
-        is_temporal: bool,
-        covered_slots: &[(ActId, PhaseId, u32 /* lap */)],
+        covered_slots: &[(ActivationId, PhaseId, u32 /* lap */)],
         matched_edges: &[EdgeId],
-    ) -> (ActId, Vec<EdgeSnapshot>, Vec<(EdgeId, ActId)>) {
+    ) -> (ActivationId, Vec<EdgeSnapshot>, Vec<(EdgeId, ActivationId)>) {
         // Compute stretch, axes, bounding box, tip pos/phase/lap, height, strength, reach_t
         let stretch = covered_slots.len().max(1) as u32;
         let mut axes = Axes::time();
@@ -441,17 +437,10 @@ impl Board {
         }
 
         // 2. Mark all covered activations covered immediately (1-to-1) and compute each slot
-        let mut slot_by_act: FxHashMap<ActId, CoveredSlot> = FxHashMap::default();
+        let mut slot_by_act: FxHashMap<ActivationId, CoveredSlot> = FxHashMap::default();
         for (step_idx, &(cid, phase_id, lap)) in covered_slots.iter().enumerate() {
             let step = step_idx as u32;
-            let proportion = if is_temporal {
-                None
-            } else if stretch <= 1 {
-                Some(0.0)
-            } else {
-                Some(step as f32 / (stretch - 1) as f32)
-            };
-            let slot = CoveredSlot { phase_id, lap, step, proportion };
+            let slot = CoveredSlot { phase_id, lap, step };
             slot_by_act.insert(cid, slot);
             if let Some(child) = self.activations.get_mut(&cid) {
                 let age = (frame_no - child.pos[0] as i64).max(0) as u32;
@@ -472,31 +461,29 @@ impl Board {
             }
         }
         let mut absorbed = Vec::new();
-        let mut lifted_peers: Vec<(EdgeId, ActId)> = Vec::new();
+        let mut lifted_peers: Vec<(EdgeId, ActivationId)> = Vec::new();
         for eid in touching {
             let Some(edge) = self.edges.get_mut(&eid) else {
                 continue;
             };
-            let a_slot = slot_by_act.get(&edge.top_a().act).copied();
-            let b_slot = slot_by_act.get(&edge.top_b().act).copied();
+            let a_slot = slot_by_act.get(&edge.top_a().activation_id).copied();
+            let b_slot = slot_by_act.get(&edge.top_b().activation_id).copied();
             match (a_slot, b_slot) {
                 (Some(sa), Some(sb)) => {
                     // Both ends covered by this Call -> absorb off the board and snapshot!
-                    edge.end_a.push(EdgeStackFrame {
-                        act: call_id,
-                        neuron,
+                    edge.end_a.push(ActivationState {
+                        activation_id: call_id,
+                        neuron_id: neuron,
                         phase_id: sa.phase_id,
                         lap: sa.lap,
                         step: sa.step,
-                        proportion: sa.proportion,
                     });
-                    edge.end_b.push(EdgeStackFrame {
-                        act: call_id,
-                        neuron,
+                    edge.end_b.push(ActivationState {
+                        activation_id: call_id,
+                        neuron_id: neuron,
                         phase_id: sb.phase_id,
                         lap: sb.lap,
                         step: sb.step,
-                        proportion: sb.proportion,
                     });
                     let snap = edge.snapshot();
                     absorbed.push(snap);
@@ -506,14 +493,13 @@ impl Board {
                     self.edge_by_base.remove(&(ba, bb));
                 }
                 (Some(sa), None) => {
-                    let other_act = edge.top_b().act;
-                    edge.end_a.push(EdgeStackFrame {
-                        act: call_id,
-                        neuron,
+                    let other_act = edge.top_b().activation_id;
+                    edge.end_a.push(ActivationState {
+                        activation_id: call_id,
+                        neuron_id: neuron,
                         phase_id: sa.phase_id,
                         lap: sa.lap,
                         step: sa.step,
-                        proportion: sa.proportion,
                     });
                     self.edges_by_act.entry(call_id).or_default().push(eid);
                     if self.activations.get(&other_act).map_or(false, |a| a.activated) {
@@ -521,14 +507,13 @@ impl Board {
                     }
                 }
                 (None, Some(sb)) => {
-                    let other_act = edge.top_a().act;
-                    edge.end_b.push(EdgeStackFrame {
-                        act: call_id,
-                        neuron,
+                    let other_act = edge.top_a().activation_id;
+                    edge.end_b.push(ActivationState {
+                        activation_id: call_id,
+                        neuron_id: neuron,
                         phase_id: sb.phase_id,
                         lap: sb.lap,
                         step: sb.step,
-                        proportion: sb.proportion,
                     });
                     self.edges_by_act.entry(call_id).or_default().push(eid);
                     if self.activations.get(&other_act).map_or(false, |a| a.activated) {
@@ -547,11 +532,11 @@ impl Board {
     /// Returns any newly absorbed internal edges (connecting `call_id` or new activations to each other).
     pub fn extend_live_call(
         &mut self,
-        call_id: ActId,
+        call_id: ActivationId,
         frame_no: FrameNumber,
-        new_slots: &[(ActId, PhaseId, u32 /* lap */)],
+        new_slots: &[(ActivationId, PhaseId, u32 /* lap */)],
         matched_edges: &[EdgeId],
-    ) -> (Vec<EdgeSnapshot>, Vec<(EdgeId, ActId)>) {
+    ) -> (Vec<EdgeSnapshot>, Vec<(EdgeId, ActivationId)>) {
         let (call_neuron, base_step, old_frame) = {
             let c = &self.activations[&call_id];
             (c.neuron, c.stretch_count, c.pos[0] as FrameNumber)
@@ -561,7 +546,7 @@ impl Board {
             self.remove_edge(eid);
         }
         // 2. Mark new children covered and append to call.covers
-        let mut slot_by_act: FxHashMap<ActId, CoveredSlot> = FxHashMap::default();
+        let mut slot_by_act: FxHashMap<ActivationId, CoveredSlot> = FxHashMap::default();
         let mut lo = self.activations[&call_id].lo.clone();
         let mut hi = self.activations[&call_id].hi.clone();
         let mut extra_axes = self.activations[&call_id].axes.clone();
@@ -570,7 +555,7 @@ impl Board {
         let mut tip_new: Option<(Position, PhaseId, u32, u32)> = None;
         for (k, &(cid, phase_id, lap)) in new_slots.iter().enumerate() {
             let step = base_step + k as u32;
-            let slot = CoveredSlot { phase_id, lap, step, proportion: None };
+            let slot = CoveredSlot { phase_id, lap, step };
             slot_by_act.insert(cid, slot);
             if let Some(child) = self.activations.get_mut(&cid) {
                 let age = (frame_no - child.pos[0] as i64).max(0) as u32;
@@ -635,13 +620,13 @@ impl Board {
             }
         }
         let mut absorbed = Vec::new();
-        let mut lifted_peers: Vec<(EdgeId, ActId)> = Vec::new();
+        let mut lifted_peers: Vec<(EdgeId, ActivationId)> = Vec::new();
         for eid in touching {
             let Some(edge) = self.edges.get_mut(&eid) else {
                 continue;
             };
-            let top_a = edge.top_a().act;
-            let top_b = edge.top_b().act;
+            let top_a = edge.top_a().activation_id;
+            let top_b = edge.top_b().activation_id;
             let a_new = slot_by_act.get(&top_a).copied();
             let b_new = slot_by_act.get(&top_b).copied();
             let a_already = top_a == call_id;
@@ -652,23 +637,21 @@ impl Board {
 
             if a_in && b_in {
                 if let Some(sa) = a_new {
-                    edge.end_a.push(EdgeStackFrame {
-                        act: call_id,
-                        neuron: call_neuron,
+                    edge.end_a.push(ActivationState {
+                        activation_id: call_id,
+                        neuron_id: call_neuron,
                         phase_id: sa.phase_id,
                         lap: sa.lap,
                         step: sa.step,
-                        proportion: sa.proportion,
                     });
                 }
                 if let Some(sb) = b_new {
-                    edge.end_b.push(EdgeStackFrame {
-                        act: call_id,
-                        neuron: call_neuron,
+                    edge.end_b.push(ActivationState {
+                        activation_id: call_id,
+                        neuron_id: call_neuron,
                         phase_id: sb.phase_id,
                         lap: sb.lap,
                         step: sb.step,
-                        proportion: sb.proportion,
                     });
                 }
                 let snap = edge.snapshot();
@@ -681,13 +664,12 @@ impl Board {
                 }
             } else if let Some(sa) = a_new {
                 let other_act = top_b;
-                edge.end_a.push(EdgeStackFrame {
-                    act: call_id,
-                    neuron: call_neuron,
+                edge.end_a.push(ActivationState {
+                    activation_id: call_id,
+                    neuron_id: call_neuron,
                     phase_id: sa.phase_id,
                     lap: sa.lap,
                     step: sa.step,
-                    proportion: sa.proportion,
                 });
                 self.edges_by_act.entry(call_id).or_default().push(eid);
                 if self.activations.get(&other_act).map_or(false, |a| a.activated) {
@@ -698,13 +680,12 @@ impl Board {
                 }
             } else if let Some(sb) = b_new {
                 let other_act = top_a;
-                edge.end_b.push(EdgeStackFrame {
-                    act: call_id,
-                    neuron: call_neuron,
+                edge.end_b.push(ActivationState {
+                    activation_id: call_id,
+                    neuron_id: call_neuron,
                     phase_id: sb.phase_id,
                     lap: sb.lap,
                     step: sb.step,
-                    proportion: sb.proportion,
                 });
                 self.edges_by_act.entry(call_id).or_default().push(eid);
                 if self.activations.get(&other_act).map_or(false, |a| a.activated) {
@@ -721,7 +702,7 @@ impl Board {
     /// Prune frames strictly older than `min_frame`, removing their activations and any edges whose
     /// base activations belonged to a pruned frame (D9).
     pub fn prune_before(&mut self, min_frame: FrameNumber) {
-        let mut dead_acts: FxHashSet<ActId> = FxHashSet::default();
+        let mut dead_acts: FxHashSet<ActivationId> = FxHashSet::default();
         while self.frames.front().map_or(false, |f| f.no < min_frame) {
             if let Some(fr) = self.frames.pop_front() {
                 for aid in fr.acts {
@@ -745,8 +726,8 @@ impl Board {
             .filter(|e| {
                 dead_acts.contains(&e.base_a)
                     || dead_acts.contains(&e.base_b)
-                    || dead_acts.contains(&e.top_a().act)
-                    || dead_acts.contains(&e.top_b().act)
+                    || dead_acts.contains(&e.top_a().activation_id)
+                    || dead_acts.contains(&e.top_b().activation_id)
             })
             .map(|e| e.id)
             .collect();

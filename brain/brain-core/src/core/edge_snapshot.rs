@@ -1,15 +1,15 @@
 use serde::{Deserialize, Serialize};
 
-use crate::core::{Offset, SnapFrame};
-use crate::types::EdgeId;
+use crate::core::Offset;
+use crate::types::{EdgeId, NeuronState};
 
 /// Concrete snapshot of an `Edge` saved in a neuron's `HistoryRow` (`edges` or `absorbed`).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct EdgeSnapshot {
     pub edge_id: EdgeId,
     pub offset: Offset,
-    pub end_a: Vec<SnapFrame>,
-    pub end_b: Vec<SnapFrame>,
+    pub end_a: Vec<NeuronState>,
+    pub end_b: Vec<NeuronState>,
 }
 
 impl EdgeSnapshot {
@@ -24,12 +24,12 @@ impl EdgeSnapshot {
     }
 
     #[inline]
-    pub fn top_a(&self) -> Option<&SnapFrame> {
+    pub fn top_a(&self) -> Option<&NeuronState> {
         self.end_a.last()
     }
 
     #[inline]
-    pub fn top_b(&self) -> Option<&SnapFrame> {
+    pub fn top_b(&self) -> Option<&NeuronState> {
         self.end_b.last()
     }
 }

@@ -13,10 +13,10 @@ use crate::storage::Thalamus;
 use crate::types::*;
 
 /// Deduplication key for a candidate fit in the election priority queue.
-type FitKey = (NeuronId, Option<ActId>, Vec<ActId>);
+type FitKey = (NeuronId, Option<ActivationId>, Vec<ActivationId>);
 
 fn fit_dedup_key(fit: &CandidateFit) -> FitKey {
-    let mut acts: Vec<ActId> = fit.slots.iter().map(|&(a, _, _)| a).collect();
+    let mut acts: Vec<ActivationId> = fit.slots.iter().map(|&(a, _, _)| a).collect();
     acts.sort_unstable();
     (fit.inter, fit.extend_call, acts)
 }
@@ -65,8 +65,8 @@ fn requeue_trimmed_fit(
         .map(|&(eid, _, _)| eid)
         .filter(|eid| {
             thalamus.board.edges.get(eid).map_or(false, |e| {
-                thalamus.board.act(e.top_a().act).map_or(false, |a| a.covered_by.is_none())
-                    && thalamus.board.act(e.top_b().act).map_or(false, |b| b.covered_by.is_none())
+                thalamus.board.act(e.top_a().activation_id).map_or(false, |a| a.covered_by.is_none())
+                    && thalamus.board.act(e.top_b().activation_id).map_or(false, |b| b.covered_by.is_none())
             })
         })
         .collect();
@@ -122,7 +122,6 @@ fn commit_elected_fit(thalamus: &mut Thalamus, fit: CandidateFit, frame_no: Fram
     let (call_id, absorbed, lifted_peers) = thalamus.board.cover_new_call(
         fit.inter,
         frame_no,
-        fit.is_temporal,
         &fit.slots,
         &edge_ids,
     );

@@ -20,10 +20,10 @@ use crate::types::*;
 fn bead_symbol(def: &FuncDef, bead_idx: usize) -> (NeuronId, PhaseId) {
     if bead_idx < def.rels.len() {
         let top = def.rels[bead_idx].top_a();
-        (top.neuron, top.phase_id)
+        (top.neuron_id, top.phase_id)
     } else {
         let top = def.rels[bead_idx - 1].top_b();
-        (top.neuron, top.phase_id)
+        (top.neuron_id, top.phase_id)
     }
 }
 

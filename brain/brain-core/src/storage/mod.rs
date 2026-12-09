@@ -8,7 +8,7 @@ mod thalamus;
 mod types;
 
 pub use conn::Conn;
-pub use neuron::{rewrite_rel_stack_inline, rewrite_snap_stack_inline, Neuron};
+pub use neuron::{rewrite_stack_inline, Neuron};
 pub use registry::Registry;
 pub use thalamus::Thalamus;
 pub use types::{ActivateItem, ConnectionWrite, HistoryRow, NeuronFacts};

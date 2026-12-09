@@ -19,7 +19,7 @@ impl Brain {
     /// predictions landing at `ahead = fno + 1` (R46).
     fn infer_ahead(
         &self,
-        aid: ActId,
+        aid: ActivationId,
         ahead: FrameNumber,
         memo: &mut FxHashMap<(NeuronId, PhaseId, Position), Vec<(NeuronId, Position)>>,
     ) -> Vec<(NeuronId, Position, f64, f64)> {
@@ -58,7 +58,7 @@ impl Brain {
         self.match_board();
 
         // Collect all open activations whose inferences could still reach `ahead`
-        let mut cands: Vec<ActId> = self
+        let mut cands: Vec<ActivationId> = self
             .thalamus
             .board
             .activations
@@ -69,8 +69,8 @@ impl Brain {
         cands.sort_unstable();
 
         let mut memo: FxHashMap<(NeuronId, PhaseId, Position), Vec<(NeuronId, Position)>> = FxHashMap::default();
-        let mut dims_of: FxHashMap<ActId, Vec<DimensionId>> = FxHashMap::default();
-        let mut voters: Vec<(ActId, Vec<(NeuronId, Position, f64, f64)>)> = Vec::new();
+        let mut dims_of: FxHashMap<ActivationId, Vec<DimensionId>> = FxHashMap::default();
+        let mut voters: Vec<(ActivationId, Vec<(NeuronId, Position, f64, f64)>)> = Vec::new();
 
         for aid in cands {
             let preds = self.infer_ahead(aid, ahead, &mut memo);
@@ -241,7 +241,7 @@ impl Brain {
             })
         };
 
-        let mut strikes: Vec<(ActId, usize)> = Vec::new();
+        let mut strikes: Vec<(ActivationId, usize)> = Vec::new();
         let mut memo: FxHashMap<(NeuronId, PhaseId, Position), bool> = FxHashMap::default();
 
         for (&aid, a) in &self.thalamus.board.activations {

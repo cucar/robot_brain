@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::core::{Axes, Position};
 
 pub type NeuronId = u32;
-pub type ActId = u64;
+pub type ActivationId = u64;
 pub type EdgeId = u64;
 pub type PhaseId = u32;
 pub type RelId = u32;
@@ -43,7 +43,7 @@ pub struct NeuronDim {
 
 /// An activation dimension: an axis with its radius (D1, R4).
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct ActDim {
+pub struct ActivationDim {
     pub name: String,
     pub radius: i32,
 }
@@ -83,11 +83,11 @@ pub struct Input {
     pub pos: Position,
 }
 
-/// Static relation stack frame inside a `FuncRelation` (D34, Decision 1 & 4.2).
+/// Abstract neuron state in an `EdgeSnapshot` or `FuncRelation` stack (D34).
 /// Base activations have `phase_id == 0, lap == 0`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct RelStackFrame {
-    pub neuron: NeuronId,
+pub struct NeuronState {
+    pub neuron_id: NeuronId,
     pub phase_id: PhaseId,
     pub lap: u32,
 }

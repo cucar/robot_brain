@@ -4,11 +4,10 @@ use crate::types::*;
 #[derive(Clone, Debug)]
 pub struct CandidateFit {
     pub inter: NeuronId,
-    pub is_temporal: bool,
     /// `Some(call_id)` when extending an existing live Call in place via Self-Stripping (D34).
-    pub extend_call: Option<ActId>,
+    pub extend_call: Option<ActivationId>,
     /// Ordered child `(ActId, PhaseId, lap)` slots to cover (or append to `extend_call`).
-    pub slots: Vec<(ActId, PhaseId, u32)>,
+    pub slots: Vec<(ActivationId, PhaseId, u32)>,
     /// Matched active board edges `(EdgeId, RelId, error)` (every `error < 0.5`).
     pub matched_edges: Vec<(EdgeId, RelId, f32)>,
     /// Unmatched `RelId`s in `FuncDef.rels` (recorded as `(rel_id, 0.0)` in `HistoryRow.inner`).
@@ -33,8 +32,8 @@ impl CandidateFit {
         self.matches > self.misses + 1e-6 && !self.matched_edges.is_empty()
     }
 
-    pub fn min_act_id(&self) -> ActId {
-        self.slots.iter().map(|&(a, _, _)| a).min().unwrap_or(ActId::MAX)
+    pub fn min_act_id(&self) -> ActivationId {
+        self.slots.iter().map(|&(a, _, _)| a).min().unwrap_or(ActivationId::MAX)
     }
 
     /// Build `HistoryRow.inner` vector for this fit (`(rel_id, 1.0 - err)` for hits, `(rel_id, 0.0)` for misses).

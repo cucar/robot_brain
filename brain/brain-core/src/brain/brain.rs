@@ -25,7 +25,7 @@ pub struct Brain {
     /// Optional `R50` same-channel tie-break during Greedy Cover & Create (default `true`).
     pub same_channel_tiebreak: bool,
     pub learning: bool,
-    pub act_dims: Vec<ActDim>,
+    pub act_dims: Vec<ActivationDim>,
     pub dims: Vec<NeuronDim>,
     pub channels: Vec<Channel>,
     pub(crate) thalamus: Thalamus,
@@ -50,7 +50,7 @@ impl Brain {
             policy,
             same_channel_tiebreak: true,
             learning,
-            act_dims: vec![ActDim { name: "time".into(), radius: 1 }],
+            act_dims: vec![ActivationDim { name: "time".into(), radius: 1 }],
             dims: Vec::new(),
             channels: Vec::new(),
             thalamus: Thalamus::new(regions, columns),
@@ -70,7 +70,7 @@ impl Brain {
 
     /// Declare a spatial activation dimension (`D1`). Returns its index (`1..`).
     pub fn declare_axis(&mut self, name: &str, _radius: i32) -> usize {
-        self.act_dims.push(ActDim { name: name.into(), radius: 1 });
+        self.act_dims.push(ActivationDim { name: name.into(), radius: 1 });
         self.act_dims.len() - 1
     }
 

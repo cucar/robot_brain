@@ -1,5 +1,5 @@
 use crate::brain::Brain;
-use crate::core::{Offset, Policy, Position, SnapFrame};
+use crate::core::{Offset, Policy, Position};
 use crate::dictionary::{match_oriented, FuncRelation};
 use crate::types::*;
 
@@ -50,18 +50,18 @@ fn test_symmetric_stack_error_and_half_threshold() {
         rel_id: 0,
         offset: Offset::from_slice(&[0, 1, 0]),
         end_a: vec![
-            RelStackFrame { neuron: 1, phase_id: 0, lap: 0 },
-            RelStackFrame { neuron: 10, phase_id: 1, lap: 0 },
-            RelStackFrame { neuron: 20, phase_id: 2, lap: 0 },
+            NeuronState { neuron_id: 1, phase_id: 0, lap: 0 },
+            NeuronState { neuron_id: 10, phase_id: 1, lap: 0 },
+            NeuronState { neuron_id: 20, phase_id: 2, lap: 0 },
         ],
         end_b: vec![
-            RelStackFrame { neuron: 2, phase_id: 0, lap: 0 },
-            RelStackFrame { neuron: 11, phase_id: 1, lap: 0 },
-            RelStackFrame { neuron: 21, phase_id: 2, lap: 0 },
+            NeuronState { neuron_id: 2, phase_id: 0, lap: 0 },
+            NeuronState { neuron_id: 11, phase_id: 1, lap: 0 },
+            NeuronState { neuron_id: 21, phase_id: 2, lap: 0 },
         ],
     };
 
-    let sf = |n, p, l| SnapFrame { neuron: n, phase_id: p, lap: l, step: 0, proportion: None };
+    let sf = |n, p, l| NeuronState { neuron_id: n, phase_id: p, lap: l };
 
     // 1. Exact match -> 0.0 error
     let ea = vec![sf(1, 0, 0), sf(10, 1, 0), sf(20, 2, 0)];

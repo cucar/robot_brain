@@ -106,8 +106,8 @@ pub(crate) fn describe_channel(c: &Channel) -> ChannelOut {
 
 pub(crate) fn describe_func_relation(r: &FuncRelation, dims: usize) -> RelationOut {
     RelationOut {
-        from: r.top_a().neuron,
-        to: r.top_b().neuron,
+        from: r.top_a().neuron_id,
+        to: r.top_b().neuron_id,
         offset: r.offset.to_vec(dims.max(r.offset.len())),
         diff: vec![
             r.top_a().phase_id as i32,
@@ -121,9 +121,9 @@ pub(crate) fn describe_func_relation(r: &FuncRelation, dims: usize) -> RelationO
 pub(crate) fn def_nodes(def: &FuncDef) -> Vec<u32> {
     let mut nodes: Vec<u32> = Vec::with_capacity(def.phases.len());
     for (i, r) in def.rels.iter().enumerate() {
-        nodes.push(r.top_a().neuron);
+        nodes.push(r.top_a().neuron_id);
         if !def.is_cycle && i + 1 == def.rels.len() {
-            nodes.push(r.top_b().neuron);
+            nodes.push(r.top_b().neuron_id);
         }
     }
     nodes
@@ -154,7 +154,7 @@ pub(crate) fn stamp_def(inter: NeuronId, def: &FuncDef) -> f64 {
     (std::hash::Hasher::finish(&hasher) & ((1u64 << 52) - 1)) as f64
 }
 
-pub(crate) fn build_ref_map(board: &Board) -> FxHashMap<ActId, ActRefOut> {
+pub(crate) fn build_ref_map(board: &Board) -> FxHashMap<ActivationId, ActRefOut> {
     let mut map = FxHashMap::default();
     for f in &board.frames {
         for (idx, &aid) in f.acts.iter().enumerate() {
@@ -169,7 +169,7 @@ pub(crate) fn describe_activation(
     index: usize,
     a: &Activation,
     board: &Board,
-    ref_map: &FxHashMap<ActId, ActRefOut>,
+    ref_map: &FxHashMap<ActivationId, ActRefOut>,
     with_relations: bool,
     dims: usize,
 ) -> ActivationOut {
@@ -193,10 +193,10 @@ pub(crate) fn describe_activation(
                 eids.iter()
                     .filter_map(|&eid| {
                         let e = board.edge(eid)?;
-                        let (other_id, off) = if e.top_a().act == a.id {
-                            (e.top_b().act, e.offset.clone())
-                        } else if e.top_b().act == a.id {
-                            (e.top_a().act, e.offset.negated())
+                        let (other_id, off) = if e.top_a().activation_id == a.id {
+                            (e.top_b().activation_id, e.offset.clone())
+                        } else if e.top_b().activation_id == a.id {
+                            (e.top_a().activation_id, e.offset.negated())
                         } else {
                             return None;
                         };
@@ -262,7 +262,7 @@ pub(crate) fn describe_activation(
 pub(crate) fn describe_frame(
     f: &FrameRec,
     board: &Board,
-    ref_map: &FxHashMap<ActId, ActRefOut>,
+    ref_map: &FxHashMap<ActivationId, ActRefOut>,
     with_relations: bool,
     dims: usize,
 ) -> FrameOut {

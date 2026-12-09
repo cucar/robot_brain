@@ -17,7 +17,7 @@ impl Brain {
     /// Create new interneurons ONE AT A TIME and immediately Fit & Elect each one,
     /// activating each wave's newly created Calls together in batch, and repeating only for
     /// new higher functions whose standing edges now reach strength `>= 3`.
-    pub(super) fn create_pass_2b(&mut self, pending: &mut FxHashMap<ActId, PendingCallData>) -> usize {
+    pub(super) fn create_pass_2b(&mut self, pending: &mut FxHashMap<ActivationId, PendingCallData>) -> usize {
         let fno = self.frame_no;
         let mut waves_run = 0usize;
 
@@ -28,14 +28,14 @@ impl Brain {
                     break;
                 }
                 // Group standing active edges between already-activated uncovered nodes by exact structural relation
-                let mut groups: FxHashMap<(Offset, Vec<RelStackFrame>, Vec<RelStackFrame>), Group> =
+                let mut groups: FxHashMap<(Offset, Vec<NeuronState>, Vec<NeuronState>), Group> =
                     FxHashMap::default();
 
                 for edge in self.thalamus.board.edges.values() {
                     let ta = edge.top_a();
                     let tb = edge.top_b();
                     let (Some(act_a), Some(act_b)) =
-                        (self.thalamus.board.act(ta.act), self.thalamus.board.act(tb.act))
+                        (self.thalamus.board.act(ta.activation_id), self.thalamus.board.act(tb.activation_id))
                     else {
                         continue;
                     };
@@ -53,8 +53,8 @@ impl Brain {
                     }
                     let key = (rel.offset.clone(), rel.end_a.clone(), rel.end_b.clone());
                     let same_ch = match (
-                        self.thalamus.registry.get(ta.neuron).and_then(|f| f.channel),
-                        self.thalamus.registry.get(tb.neuron).and_then(|f| f.channel),
+                        self.thalamus.registry.get(ta.neuron_id).and_then(|f| f.channel),
+                        self.thalamus.registry.get(tb.neuron_id).and_then(|f| f.channel),
                     ) {
                         (Some(ca), Some(cb)) => ca == cb,
                         _ => false,
@@ -107,13 +107,13 @@ impl Brain {
 
                 // Allocate 1 new interneuron immediately (R16)
                 let mut axes = Axes::time();
-                for nid in [rel_template.top_a().neuron, rel_template.top_b().neuron] {
+                for nid in [rel_template.top_a().neuron_id, rel_template.top_b().neuron_id] {
                     if let Some(f) = self.thalamus.registry.get(nid) {
                         axes = axes.union(&f.axes);
                     }
                 }
                 let new_inter = self.allocate_interneuron_slot(axes);
-                let is_self_cycle = rel_template.top_a().neuron == rel_template.top_b().neuron
+                let is_self_cycle = rel_template.top_a().neuron_id == rel_template.top_b().neuron_id
                     && !rel_template.offset.is_zero();
                 {
                     let n = self.thalamus.neuron_mut(new_inter).unwrap();

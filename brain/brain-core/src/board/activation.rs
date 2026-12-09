@@ -7,7 +7,7 @@ use crate::types::*;
 /// One activation on the board: either a base symbol or an interneuron Call (D8, D37).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Activation {
-    pub id: ActId,
+    pub id: ActivationId,
     pub neuron: NeuronId,
     pub kind: Kind,
     pub axes: Axes,
@@ -30,12 +30,12 @@ pub struct Activation {
     /// Total covered steps across this Call's lifetime (`>= 1`; survives pruning of older covered children).
     pub stretch_count: u32,
     /// Ordered child `ActId`s covered by this Call (empty for base).
-    pub covers: Vec<ActId>,
+    pub covers: Vec<ActivationId>,
     /// Prior `(frame, phase_id, pos)` tips held by an in-place extended temporal Call on recent frames,
     /// so `connect_board` writes exact `(prev_phase -> next_phase)` transitions and reward attribution.
     pub past_tips: Vec<(FrameNumber, PhaseId, Position)>,
     /// Covering parent Call `ActId` (`None` iff uncovered / on apex).
-    pub covered_by: Option<ActId>,
+    pub covered_by: Option<ActivationId>,
     /// Covering parent Call's interneuron `NeuronId`.
     pub covered_by_neuron: Option<NeuronId>,
     /// Age (in frames) at which this activation was covered (`None` until covered).

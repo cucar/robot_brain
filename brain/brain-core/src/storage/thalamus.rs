@@ -68,8 +68,8 @@ impl Thalamus {
             let mut u_map = rustc_hash::FxHashMap::<NeuronId, u32>::default();
             if let Some(def) = &n.def {
                 for r in &def.rels {
-                    let a = r.top_a().neuron;
-                    let b = r.top_b().neuron;
+                    let a = r.top_a().neuron_id;
+                    let b = r.top_b().neuron_id;
                     l_edges.push((a, b, r.offset.clone()));
                     l_edges.push((b, a, r.offset.negated()));
                 }
@@ -184,7 +184,7 @@ impl Thalamus {
         &mut self,
         tasks: Vec<(NeuronId, Vec<ActivateItem>)>,
         learning: bool,
-    ) -> Vec<Vec<(ActId, RowSeq)>> {
+    ) -> Vec<Vec<(ActivationId, RowSeq)>> {
         self.dispatch(tasks, |n, items| n.activate_batch(items, learning))
     }
 
