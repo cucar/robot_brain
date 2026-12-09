@@ -80,13 +80,13 @@ impl JsBrain {
     }
 
     #[napi]
-    pub fn process_frame(&self, inputs: Vec<InputSpec>, rewards: Vec<RewardSpec>) -> Vec<WinnerOut> {
+    pub fn process_frame(&self, inputs: Vec<InputSpec>, rewards: Vec<RewardSpec>) -> Vec<OutputSpec> {
         let inputs: Vec<Input> = inputs.iter().map(make_input).collect();
         let rewards: Vec<Reward> = rewards.iter().map(make_reward).collect();
         let mut brain = self.inner.borrow_mut();
         let winners = brain.process_frame(&inputs, rewards);
         let dims = brain.act_dims.len();
-        winners.iter().map(|w| describe_winner(w, dims)).collect()
+        winners.iter().map(|w| describe_output(w, dims)).collect()
     }
 
     #[napi]

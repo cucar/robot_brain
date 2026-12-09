@@ -64,7 +64,7 @@ pub struct RewardSpec {
 }
 
 #[napi(object)]
-pub struct WinnerOut {
+pub struct OutputSpec {
     pub dim: u32,
     pub bucket: u32,
     pub position: Vec<i32>,

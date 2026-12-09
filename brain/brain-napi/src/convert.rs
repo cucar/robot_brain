@@ -56,8 +56,8 @@ pub(crate) fn make_reward(spec: &RewardSpec) -> Reward {
     }
 }
 
-pub(crate) fn describe_winner(w: &Output, dims: usize) -> WinnerOut {
-    WinnerOut {
+pub(crate) fn describe_output(w: &Output, dims: usize) -> OutputSpec {
+    OutputSpec {
         dim: w.dim,
         bucket: w.bucket,
         position: read_places(&w.pos, dims),
