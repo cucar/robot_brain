@@ -156,7 +156,7 @@ impl Brain {
             if !self.thalamus.registry.is_alive(c) {
                 continue;
             }
-            if !self.thalamus.defs_of(c).is_empty() {
+            if self.thalamus.def_of(c).is_some() {
                 continue;
             }
             if self.board_has_neuron(c) {
@@ -190,7 +190,7 @@ impl Brain {
                     .thalamus
                     .neuron(parent_id)
                     .map(|n| {
-                        n.defs
+                        n.def
                             .iter()
                             .flat_map(|d| d.referenced_neurons().into_iter().map(|(id, _)| id))
                             .collect()
@@ -201,23 +201,19 @@ impl Brain {
                     let Some(p) = self.thalamus.neuron_mut(parent_id) else {
                         continue;
                     };
-                    let mut new_defs: Vec<FuncDef> = Vec::with_capacity(p.defs.len());
-                    for def in &p.defs {
-                        let mut segs = scrub_top_neuron_from_def(def, c);
+                    p.def = p.def.take().and_then(|def| {
+                        let mut segs = scrub_top_neuron_from_def(&def, c);
                         if segs.is_empty() {
-                            continue;
+                            return None;
                         }
                         // If a top-level cut split `def` into multiple segments, retain the longest
                         // surviving segment on `parent_id` (preserving its `phase_id`s & `RelId`s).
                         segs.sort_by(|a, b| b.rels.len().cmp(&a.rels.len()));
                         let mut best = segs.remove(0);
                         strip_lower_stack_neuron(&mut best, c);
-                        if !best.is_empty() {
-                            new_defs.push(best);
-                        }
-                    }
-                    p.defs = new_defs;
-                    p.defs.is_empty()
+                        (!best.is_empty()).then_some(best)
+                    });
+                    p.def.is_none()
                 };
 
                 self.thalamus.sync_interneuron_indexes(parent_id, &old_refs);

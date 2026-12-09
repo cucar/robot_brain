@@ -189,7 +189,7 @@ impl JsBrain {
         brain
             .get_dictionary_entries()
             .iter()
-            .flat_map(|e| [encode_func_id(e.inter, e.def_idx) as f64, stamp_def(e.inter, &e.def)])
+            .flat_map(|e| [e.inter as f64, stamp_def(e.inter, &e.def)])
             .collect()
     }
 
@@ -198,12 +198,10 @@ impl JsBrain {
         let brain = self.inner.borrow();
         let dims = brain.act_dims.len();
         ids.into_iter()
-            .filter_map(|fid| {
-                let (inter, def_idx) = decode_func_id(fid);
-                let def = brain.defs_of(inter).get(def_idx)?;
+            .filter_map(|inter| {
+                let def = brain.def_of(inter)?;
                 let entry = DictionaryEntry {
                     inter,
-                    def_idx,
                     description: def.describe(inter, dims),
                     def: def.clone(),
                 };
@@ -230,9 +228,7 @@ impl JsBrain {
     #[napi]
     pub fn list_functions_of(&self, interneuron: u32) -> Vec<u32> {
         let brain = self.inner.borrow();
-        (0..brain.defs_of(interneuron).len())
-            .map(|idx| encode_func_id(interneuron, idx))
-            .collect()
+        brain.def_of(interneuron).map(|_| interneuron).into_iter().collect()
     }
 
     #[napi]

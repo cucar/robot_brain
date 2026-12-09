@@ -13,7 +13,8 @@ pub(super) struct NeuronDump {
     id: NeuronId,
     h: usize,
     alive: bool,
-    defs: Vec<FuncDef>,
+    #[serde(default)]
+    def: Option<FuncDef>,
     next_phase_id: PhaseId,
     next_rel_id: RelId,
     listeners: Vec<((NeuronId, Offset), Vec<NeuronId>)>,
@@ -29,7 +30,7 @@ impl NeuronDump {
             id: n.id,
             h: n.h,
             alive: n.alive,
-            defs: n.defs.clone(),
+            def: n.def.clone(),
             next_phase_id: n.next_phase_id,
             next_rel_id: n.next_rel_id,
             listeners: n.listeners.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
@@ -43,7 +44,7 @@ impl NeuronDump {
     pub(super) fn into_neuron(self) -> Neuron {
         let mut n = Neuron::new(self.id, self.h);
         n.alive = self.alive;
-        n.defs = self.defs;
+        n.def = self.def;
         n.next_phase_id = self.next_phase_id;
         n.next_rel_id = self.next_rel_id;
         n.listeners = self.listeners.into_iter().collect();

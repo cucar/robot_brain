@@ -12,20 +12,6 @@ use brain_core::types::*;
 
 use crate::types::*;
 
-pub(crate) fn encode_func_id(inter: NeuronId, def_idx: usize) -> u32 {
-    if def_idx == 0 {
-        inter
-    } else {
-        ((def_idx as u32) << 20) | inter
-    }
-}
-
-pub(crate) fn decode_func_id(id: u32) -> (NeuronId, usize) {
-    let def_idx = (id >> 20) as usize;
-    let inter = id & ((1u32 << 20) - 1);
-    (inter, def_idx)
-}
-
 pub(crate) fn make_policy(options: &BrainOptions) -> Result<Policy> {
     let mut policy = match options.policy.as_deref().unwrap_or("eventsToActions") {
         "eventsToActions" => Policy::events_to_actions(),
@@ -147,7 +133,7 @@ pub(crate) fn describe_function_entry(entry: &DictionaryEntry, dims: usize) -> F
     let nodes = def_nodes(&entry.def);
     let origin = nodes.first().copied();
     FunctionOut {
-        id: encode_func_id(entry.inter, entry.def_idx),
+        id: entry.inter,
         description: entry.description.clone(),
         nodes,
         relations: entry
@@ -265,7 +251,7 @@ pub(crate) fn describe_activation(
             .into_iter()
             .collect(),
         fired_by: if a.kind == Kind::Inter {
-            Some(encode_func_id(a.neuron, a.def_idx))
+            Some(a.neuron)
         } else {
             None
         },

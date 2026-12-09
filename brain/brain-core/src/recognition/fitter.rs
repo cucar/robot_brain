@@ -88,7 +88,6 @@ fn find_best_matching_edge(
 fn fit_open_thread(
     thalamus: &Thalamus,
     inter: NeuronId,
-    def_idx: usize,
     def: &FuncDef,
     anchor_rel_idx: usize,
     anchor_eid: EdgeId,
@@ -160,7 +159,6 @@ fn fit_open_thread(
     }
     let fit = CandidateFit {
         inter,
-        def_idx,
         is_temporal: def.is_temporal(),
         extend_call: None,
         same_channel: check_same_channel(thalamus, &slots),
@@ -177,7 +175,6 @@ fn fit_open_thread(
 fn fit_closed_shape(
     thalamus: &Thalamus,
     inter: NeuronId,
-    def_idx: usize,
     def: &FuncDef,
     anchor_rel_idx: usize,
     anchor_eid: EdgeId,
@@ -313,7 +310,6 @@ fn fit_closed_shape(
     }
     let fit = CandidateFit {
         inter,
-        def_idx,
         is_temporal: def.is_temporal(),
         extend_call: None,
         same_channel: check_same_channel(thalamus, &slots),
@@ -333,7 +329,6 @@ fn fit_closed_shape(
 fn fit_advancing_cycle(
     thalamus: &Thalamus,
     inter: NeuronId,
-    def_idx: usize,
     def: &FuncDef,
     anchor_rel_idx: usize,
     anchor_a: ActId,
@@ -398,7 +393,6 @@ fn fit_advancing_cycle(
 
     let fit = CandidateFit {
         inter,
-        def_idx,
         is_temporal: def.is_temporal(),
         extend_call: None,
         same_channel: check_same_channel(thalamus, &slots),
@@ -420,9 +414,7 @@ pub(super) fn fit_extend_live_call(thalamus: &Thalamus, call_id: ActId) -> Optio
         return None;
     }
     let inter = call.neuron;
-    let def_idx = call.def_idx;
-    let neuron = thalamus.neuron(inter)?;
-    let def = neuron.defs.get(def_idx)?;
+    let def = thalamus.def_of(inter)?;
     let k = def.rels.len();
     if k == 0 {
         return None;
@@ -431,7 +423,7 @@ pub(super) fn fit_extend_live_call(thalamus: &Thalamus, call_id: ActId) -> Optio
     // For open threads & closed spatial shapes, allow extending from ANY boundary bead of `call`
     // in EITHER direction (forward or backward) to swallow missing pieces arriving on later waves!
     if !def.is_advancing_cycle() {
-        return fit_extend_non_advancing_call(thalamus, call_id, inter, def_idx, def);
+        return fit_extend_non_advancing_call(thalamus, call_id, inter, def);
     }
 
     let cur_bead = def.find_phase_idx(call.phase_id)?;
@@ -529,7 +521,6 @@ pub(super) fn fit_extend_live_call(thalamus: &Thalamus, call_id: ActId) -> Optio
 
     let fit = CandidateFit {
         inter,
-        def_idx,
         is_temporal: def.is_temporal(),
         extend_call: Some(call_id),
         same_channel: check_same_channel(thalamus, &new_slots),
@@ -549,7 +540,6 @@ fn fit_extend_non_advancing_call(
     thalamus: &Thalamus,
     call_id: ActId,
     inter: NeuronId,
-    def_idx: usize,
     def: &FuncDef,
 ) -> Option<CandidateFit> {
     let board = &thalamus.board;
@@ -718,7 +708,6 @@ fn fit_extend_non_advancing_call(
     }
     let fit = CandidateFit {
         inter,
-        def_idx,
         is_temporal: def.is_temporal(),
         extend_call: Some(call_id),
         same_channel: check_same_channel(thalamus, &new_slots),
@@ -797,13 +786,12 @@ pub fn find_and_fit(
     only_inter: Option<NeuronId>,
 ) -> Vec<CandidateFit> {
     let board = &thalamus.board;
-    // Deduplication key: `(inter, def_idx, extend_call, sorted_act_ids)`
-    let mut best_by_key: FxHashMap<(NeuronId, usize, Option<ActId>, Vec<ActId>), CandidateFit> =
-        FxHashMap::default();
+    // Deduplication key: `(inter, extend_call, sorted_act_ids)`
+    let mut best_by_key: FxHashMap<(NeuronId, Option<ActId>, Vec<ActId>), CandidateFit> = FxHashMap::default();
     let mut record = |fit: CandidateFit| {
         let mut acts: Vec<ActId> = fit.slots.iter().map(|&(a, _, _)| a).collect();
         acts.sort_unstable();
-        let key = (fit.inter, fit.def_idx, fit.extend_call, acts);
+        let key = (fit.inter, fit.extend_call, acts);
         let replace = match best_by_key.get(&key) {
             None => true,
             Some(old) => {
@@ -817,8 +805,8 @@ pub fn find_and_fit(
     };
 
     let mut checked_live_calls: FxHashSet<ActId> = FxHashSet::default();
-    // Avoid fitting the exact same `(inter, def_idx, rel_idx, edge_id)` multiple times
-    let mut checked_anchors: FxHashSet<(NeuronId, usize, usize, EdgeId)> = FxHashSet::default();
+    // Avoid fitting the exact same `(inter, rel_idx, edge_id)` multiple times
+    let mut checked_anchors: FxHashSet<(NeuronId, usize, EdgeId)> = FxHashSet::default();
 
     for &eid in edge_ids {
         let Some(edge) = board.edges.get(&eid) else {
@@ -866,36 +854,34 @@ pub fn find_and_fit(
             if !thalamus.registry.is_alive(inter) {
                 continue;
             }
-            let Some(n) = thalamus.neuron(inter) else {
+            let Some(def) = thalamus.def_of(inter) else {
                 continue;
             };
-            for (def_idx, def) in n.defs.iter().enumerate() {
-                if def.is_empty() {
+            if def.is_empty() {
+                continue;
+            }
+            for (r_idx, rel) in def.rels.iter().enumerate() {
+                if !checked_anchors.insert((inter, r_idx, eid)) {
                     continue;
                 }
-                for (r_idx, rel) in def.rels.iter().enumerate() {
-                    if !checked_anchors.insert((inter, def_idx, r_idx, eid)) {
-                        continue;
-                    }
-                    // Try matching forward (`ta -> tb`, `+offset`) and reversed (`tb -> ta`, `-offset`)
-                    let mut attempts = Vec::with_capacity(2);
-                    if let Some(err) = match_oriented(rel, &snap.end_a, &snap.end_b, &snap.offset) {
-                        attempts.push((ta.act, tb.act, err));
-                    }
-                    if let Some(err) = match_oriented(rel, &snap.end_b, &snap.end_a, &snap.offset.negated()) {
-                        attempts.push((tb.act, ta.act, err));
-                    }
-                    for (a_act, b_act, err) in attempts {
-                        let fit_opt = if !def.is_cycle {
-                            fit_open_thread(thalamus, inter, def_idx, def, r_idx, eid, a_act, b_act, err)
-                        } else if def.is_closed_shape() {
-                            fit_closed_shape(thalamus, inter, def_idx, def, r_idx, eid, a_act, b_act, err)
-                        } else {
-                            fit_advancing_cycle(thalamus, inter, def_idx, def, r_idx, a_act)
-                        };
-                        if let Some(fit) = fit_opt {
-                            record(fit);
-                        }
+                // Try matching forward (`ta -> tb`, `+offset`) and reversed (`tb -> ta`, `-offset`)
+                let mut attempts = Vec::with_capacity(2);
+                if let Some(err) = match_oriented(rel, &snap.end_a, &snap.end_b, &snap.offset) {
+                    attempts.push((ta.act, tb.act, err));
+                }
+                if let Some(err) = match_oriented(rel, &snap.end_b, &snap.end_a, &snap.offset.negated()) {
+                    attempts.push((tb.act, ta.act, err));
+                }
+                for (a_act, b_act, err) in attempts {
+                    let fit_opt = if !def.is_cycle {
+                        fit_open_thread(thalamus, inter, def, r_idx, eid, a_act, b_act, err)
+                    } else if def.is_closed_shape() {
+                        fit_closed_shape(thalamus, inter, def, r_idx, eid, a_act, b_act, err)
+                    } else {
+                        fit_advancing_cycle(thalamus, inter, def, r_idx, a_act)
+                    };
+                    if let Some(fit) = fit_opt {
+                        record(fit);
                     }
                 }
             }

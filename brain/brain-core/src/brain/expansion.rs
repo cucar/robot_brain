@@ -28,16 +28,13 @@ fn bead_symbol(def: &FuncDef, bead_idx: usize) -> (NeuronId, PhaseId) {
 }
 
 impl Brain {
-    /// Find the `FuncDef` on interneuron `neuron` owning `phase_id` and the anchor bead index.
-    /// Falls back to the first definition's bead 0 if `phase_id` was removed by Leave/Cut-Split.
+    /// Find interneuron `neuron`'s `FuncDef` and the anchor bead index of `phase_id`.
+    /// Falls back to bead 0 if `phase_id` was removed by Leave/Cut-Split.
     fn find_def_and_anchor(&self, neuron: NeuronId, phase_id: PhaseId) -> Option<(&FuncDef, usize)> {
         let n = self.thalamus.neuron(neuron)?;
-        for def in &n.defs {
-            if let Some(idx) = def.phases.iter().position(|&p| p == phase_id) {
-                return Some((def, idx));
-            }
-        }
-        n.defs.first().map(|d| (d, 0))
+        let def = n.def.as_ref()?;
+        let idx = def.phases.iter().position(|&p| p == phase_id).unwrap_or(0);
+        Some((def, idx))
     }
 
     /// Expand `(neuron, phase_id)` standing at `at` one level down into `(child_neuron, child_phase, child_pos)`.

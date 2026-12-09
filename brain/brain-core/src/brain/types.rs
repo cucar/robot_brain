@@ -37,7 +37,6 @@ pub struct FrameStats {
 #[derive(Clone, Debug)]
 pub struct DictionaryEntry {
     pub inter: NeuronId,
-    pub def_idx: usize,
     pub def: FuncDef,
     pub description: String,
 }

@@ -122,7 +122,7 @@ impl Brain {
                     let p1 = if is_self_cycle { None } else { Some(n.alloc_phase_id()) };
                     let mut rel = rel_template;
                     rel.rel_id = rid;
-                    n.defs.push(FuncDef::new_single(rel, p0, p1));
+                    n.def = Some(FuncDef::new_single(rel, p0, p1));
                 }
                 self.thalamus.register_interneuron_indexes(new_inter);
 
@@ -136,14 +136,14 @@ impl Brain {
                         .thalamus
                         .neuron(new_inter)
                         .map(|n| {
-                            n.defs
+                            n.def
                                 .iter()
                                 .flat_map(|d| d.referenced_neurons().into_iter().map(|(id, _)| id))
                                 .collect()
                         })
                         .unwrap_or_default();
                     if let Some(n) = self.thalamus.neuron_mut(new_inter) {
-                        n.defs.clear();
+                        n.def = None;
                     }
                     self.thalamus.sync_interneuron_indexes(new_inter, &refs);
                     self.queue_decommission(new_inter);

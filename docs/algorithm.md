@@ -225,14 +225,14 @@ since each has an id.
 > one allocated earlier, and a decommissioned neuron allocated again is the youngest. It is a processor with a
 > memory of its own, and that memory holds a **history** of `H` **observations** (neighborhoods and rewards, D18,
 > D25), relation indexes over it (`hist_index` and, for interneurons, `inner_index`, D47), outgoing `listeners`
-> (R53) and `used_by` back-references (R38), and—for an interneuron—its owned function definition(s) (`defs`) with
+> (R53) and `used_by` back-references (R38), and—for an interneuron—its owned function definition (`def`) with
 > monotonic per-neuron counters `next_phase_id` and `next_rel_id` (D15, D53). It is a base neuron (D52) or an
 > interneuron (D53).
 
 Older neurons were allocated earlier. That is how ties are broken.
 
 A neuron records what it sees and returns it when the machine calls it through the neuron interface (§4.1). An
-interneuron stores its own function definition(s), while participating neurons keep lightweight outgoing
+interneuron stores its own function definition, while participating neurons keep lightweight outgoing
 `listeners` pointing to the interneurons whose definitions name them; pricing, fitting, election and lifecycle
 updates remain the machine's.
 
@@ -273,7 +273,7 @@ that fires through it (D8), and expansion ends on base symbols read back through
 >
 > | Term | Definition | Owned by |
 > |---|---|---|
-> | **phase** (`phase_id`) | Which bead of the function's definition is active, a monotonic never-reused `u32` allocated per `Neuron` (`0` for a base neuron). Uniquely disambiguates even when `R43` places multiple definitions on one interneuron, so a Call carries no `FuncId`. Used by relations (D34), observation rewards (D25), and inference (R36, R46). | Function definition (`Neuron`) |
+> | **phase** (`phase_id`) | Which bead of the function's definition is active, a monotonic never-reused `u32` allocated per `Neuron` (`0` for a base neuron). Used by relations (D34), observation rewards (D25), and inference (R36, R46). | Function definition (`Neuron`) |
 > | **lap** | Which pass round an advancing cycle (`0, 1, 2, …`; always `0` for open threads and closed shapes). | The fit (board edge stack / call) |
 > | **step** | Position along the call's ordered traversal (`0..stretch - 1`), combining phase and lap. | The fit (board edge stack / call) |
 > | **stretch** | Total steps covered by a call (`covers.len().max(1)`). Applies to space and time alike: fixed once a spatial call finishes, growing while an advancing temporal cycle unfolds. **Never stored on edges, relations, or observations.** | The Call Activation on the board only |
@@ -669,11 +669,10 @@ never fit alone, and promotes no interneuron: what stands in it stays on the ape
 
 ## 3.7 Interneurons
 
-> **D53 — Interneuron.** The neuron allocated immediately when a function is created (R16, R50), owning its
-> function definition(s) (`defs: Vec<FuncDef>`, normally 1; `>1` only under `R43` reuse), together with per-neuron
-> monotonic `next_phase_id` and `next_rel_id` counters. No unused function without an interneuron is ever created:
-> `Create` allocates (or reuses via `R43`) an interneuron and immediately Fits & Elects it on the standing board
-> (R50).
+> **D53 — Interneuron.** The neuron allocated immediately when a function is created (R16, R50). Each interneuron
+> owns strictly **one** function definition (`def: Option<FuncDef>`), together with its monotonic `next_phase_id`
+> and `next_rel_id` counters. No unused function without an interneuron is ever created: `Create` allocates one
+> interneuron and immediately Fits & Elects it on the standing board (R50).
 >
 > **It fires once per accepted fit**, covering its matched activations immediately in both space and time (D24).
 > Internal edges absorb into `Observation.absorbed` and outside edges lift in place (D55). When a later frame
@@ -686,17 +685,17 @@ An interneuron is not an event or an action, though what it stands for may be ei
 where it stands.
 
 A neuron is never made or destroyed. It is **allocated** when a function is created, and **decommissioned** when
-its last function becomes empty and its last activation leaves the board, to be allocated again. When none of the
+its function becomes empty and its last activation leaves the board, to be allocated again. When none of the
 machine's `N` neurons is free, no new function is created (R16, R50).
 
 > **D56 — Dictionary (Neuron-Owned Definitions).** The dictionary is distributed across the interneurons themselves
-> (`Neuron.defs`), read by the machine through the neuron interface (§4.1), and every cost in the design is read
+> (`Neuron.def`), read by the machine through the neuron interface (§4.1), and every cost in the design is read
 > over these fields (D13).
 >
 > | Thing | Field | What it holds | Costs |
 > |---|---|---|---|
-> | an interneuron (`Neuron`) | `defs` | its `FuncDef`(s), normally one (more than one only under `R43` reuse) | one entry per function |
-> | | `next_phase_id`, `next_rel_id` | monotonic per-neuron counters disambiguating phases & relations across all of its `defs` | nothing |
+> | an interneuron (`Neuron`) | `def` | its single owned `FuncDef` (`Option<FuncDef>`) | one entry |
+> | | `next_phase_id`, `next_rel_id` | monotonic per-neuron counters for phases and relations | nothing |
 > | a function (`FuncDef`) | `rels` | `VecDeque<FuncRelation>`: continuous thread of relations (`rel_id`, direction-only `offset`, `end_a`/`end_b` `RelStackFrame` stacks, D34) | one per relation |
 > | | `phases` | `VecDeque<PhaseId>`: monotonic `phase_id` per bead (never reused, never renumbered) | nothing |
 > | | `is_cycle` | whether `rels.back().end_b` closes back onto `phases.front()` | nothing |
@@ -718,26 +717,24 @@ machine's `N` neurons is free, no new function is created (R16, R50).
 >
 > | By | Reaches |
 > |---|---|
-> | an interneuron id | its own `defs` (`FuncDef`), directly on the `Neuron` |
+> | an interneuron id | its owned `FuncDef` (`Neuron.def`), directly on the `Neuron` |
 > | `(neuron_a, neuron_b, offset)` via `listeners` | every interneuron holding a relation with those top neurons and offset, serving both Finding (R53) and uniqueness (checking the few listed interneurons' `FuncDef.rels` before `Create`—no separate `exact_rels` map) |
 > | `(neuron, ?, offset)` / `(?, neuron, offset)` | every interneuron holding a relation with that neuron at one end and a variable at the other (D38) |
-> | what an interneuron stands for | the interneuron, for reuse when a stretch comes round (R43), and functions of the same shape, for generalizing (R52) |
+> | what an interneuron stands for | functions of the same shape, for generalizing (R52) |
 >
-> **The same relations are the same function.** A function is owned by its interneuron from creation. An interneuron
-> may hold more than one `FuncDef` under `R43` reuse; because `next_phase_id` lives on `Neuron`, every bead's
-> `phase_id` is unique across all `defs` on that interneuron, so a Call carries only `neuron` and `phase_id` (zero
-> `FuncId`).
+> **One interneuron, one function.** Every function owns a single interneuron from creation, so a Call needs only
+> `neuron` and `phase_id` (no `FuncId` and no `def_idx`). Redundant hierarchical wrappers are flattened by
+> `Inline-Merge` (R54).
 >
 > **A function names other interneurons by id**, and through them it may come back to its own (§6.7). **What an
 > interneuron stands for** is its expansion down to base symbols (R28), stopping if it meets an interneuron already
-> expanded. Reuse (`R43`) searches by this expansion to recognize when a stretch comes round to an existing
-> interneuron.
+> expanded.
 
-**A function lives on its interneuron.** The machine reads and updates `FuncDef`s, `listeners`, and `used_by`
+**A function lives on its interneuron.** The machine reads and updates `FuncDef`, `listeners`, and `used_by`
 through the neuron interface (§4.1); no Call activation stores a `FuncId` or copies a `FuncDef`.
 
 > **D48 — Call neuron.** A function's interneuron: allocated at function creation (R16, R50). It owns its
-> `FuncDef`(s), fires once per accepted fit covering its fixed beads immediately (D24) while leaving bound variable
+> `FuncDef`, fires once per accepted fit covering its fixed beads immediately (D24) while leaving bound variable
 > activations on the apex (D10), and holds its own `history` (`H` `Observation`s of neighborhoods + rewards),
 > `hist_index`, and `inner_index` like any neuron. Its reward outcomes are keyed by `phase_id` (independent of
 > `lap`, D25).
@@ -1049,7 +1046,7 @@ the price of seeing one position: a deeper hierarchy, never a number nobody can 
 
 What this section defines belongs to one neuron: what it holds, and what it records. Each neuron holds its own
 `history` (`H` `Observation`s: neighborhoods + rewards), `hist_index`, `inner_index` (for interneurons),
-`listeners`, `used_by`, and—for an interneuron—its owned `FuncDef`(s) (`defs`), `next_phase_id`, and `next_rel_id`.
+`listeners`, `used_by`, and—for an interneuron—its owned `FuncDef` (`def`), `next_phase_id`, and `next_rel_id`.
 
 ## 4.1 Interface
 
@@ -1248,7 +1245,7 @@ Time, no special priority for `offset_t == 0`).
 | | find & fit | On active `Edge`s touching newly activated nodes, look up `listeners` on both ends (`+offset` and `-offset`)—plus notify `F` directly via Self-Stripping whenever a live Call of `F` stands at its tip on an edge (either at top of stack, or underneath covering parents if `F` is an advancing cycle, D34, R53)—and fit every reached function (D31, D54). |
 | | elect | Run Greedy Cover (D28, R24) over all eligible fits (`matches > misses`, per-edge `error < 0.5`). Winning Calls cover their activations (1-call-per-activation), remove matched edges, absorb internal edges into `Observation.absorbed`, and lift outside edges in place (D55). Extending a covered advancing cycle propagates its bounds `lo..=hi` and lifted exit edges upward through its covering ancestors (D34). Repeat Pass 1 while any newly elected Call remains unactivated. |
 | **Pass 2 — Learn** *(strictly on what remains; never re-enters Pass 1)* | Step 2a — `Update` | On Pass 1's activated interneurons **plus** every interneuron in `used_by` of any neuron that activated this frame: run Thread `Leave` (R18), Symmetric `D13` `Cut-Split` & `Inline-Merge` (R54, updating observation stacks, live board Calls/edges, and `Observation.rewards` phases in place), and Thread `Join` (R50). **No retroactive `cover_by_join`**: Pass 1's already-activated Calls are never retroactively mutated. |
-| | Step 2b — `Create` waves | Repeatedly pick the single best uncovered standing `Edge` between already-activated nodes (strength `>= 3`, not already held by any listener's `FuncDef.rels`; `is_cycle = true` immediately if `end_a == end_b` and `offset != 0`) → allocate/reuse 1 interneuron (`R16`/`R43`) → **immediately Fit & Elect it** on the remaining board (guaranteed `>= 1` Call, no unused interneurons). When no more edges between already-activated nodes qualify, activate that wave's newly created Calls together in batch (writing their `Observation`s), and repeat `Create` only if edges between those newly activated Calls now reach strength `>= 3` (strictly for new functions, e.g., 4 `#WhiteRow`s → `#WhiteBlock`). Stop when a wave creates nothing. |
+| | Step 2b — `Create` waves | Repeatedly pick the single best uncovered standing `Edge` between already-activated nodes (strength `>= 3`, not already held by any listener's `FuncDef.rels`; `is_cycle = true` immediately if `end_a == end_b` and `offset != 0`) → allocate 1 interneuron (`R16`) → **immediately Fit & Elect it** on the remaining board (guaranteed `>= 1` Call, no unused interneurons). When no more edges between already-activated nodes qualify, activate that wave's newly created Calls together in batch (writing their `Observation`s), and repeat `Create` only if edges between those newly activated Calls now reach strength `>= 3` (strictly for new functions, e.g., 4 `#WhiteRow`s → `#WhiteBlock`). Stop when a wave creates nothing. |
 | **Post-frame** | record rewards & select | Record apex outcomes onto alive `Observation.rewards` (`age = 1..=T`, §7), then expand/match *(under construction)* and resolve winners for `f + 1` (§8: per-voter `max |r|` normalization, equal voter weight, dynamic `R37`). |
 | | prune & decommission | Prune activations whose bounds `lo..=hi` have shifted completely outside the board window `(T, X, Y, …)` (D9) and active edges whose `top_a` or `top_b` died. Decommission every interneuron whose `FuncDef` is empty and whose last activation has left the board (`R38`), scrubbing it cleanly from `used_by` parents and `H` observations. |
 
@@ -1326,8 +1323,7 @@ Time, no special priority for `offset_t == 0`).
 >   is **not** already held by any interneuron in `listeners` (`D36` uniqueness), and whose raw strength (`D47`,
 >   `covered_by == None`) is **`>= 3`** (`worth = strength - 2 >= 1`).
 > - Pick the single best candidate (highest standing count / efficiency; oldest standing instance on tie).
-> - Check `R43` reuse or allocate 1 free interneuron (`R16`), install its 1-relation `FuncDef` (`is_cycle = true`
->   immediately if `end_a == end_b` and `offset != 0`, e.g., `W —(+1,0)— W`), register `listeners` & `used_by`, and
+> - Allocate 1 free interneuron (`R16`), install its 1-relation `FuncDef` (`is_cycle = true` immediately if `end_a == end_b` and `offset != 0`, e.g., `W —(+1,0)— W`), register `listeners` & `used_by`, and
 >   **immediately Fit & Elect it** on the remaining active board (covering its edges, absorbing internal edges, and
 >   lifting outside edges in place—guaranteeing `>= 1` Call and zero unused interneurons).
 > - Repeat until no more edges between already-activated nodes qualify. Then **activate all newly created Calls of
@@ -1469,18 +1465,12 @@ accepts or declines fits by `matches - misses`; it never edits a function.
 Every function owns an interneuron from creation—no unused function without an interneuron is ever allocated.
 
 > **R16 — Allocation at creation.** When `Create` (R50) or `Cut-Split` (R54) builds a new function and a neuron
-> slot is free (`< N`), the machine allocates a free interneuron immediately (unless `R43` reuses an existing
-> interneuron), installs its `FuncDef`, registers `listeners` and `used_by`, and (in `Create`) immediately Fits &
-> Elects it on the standing board so it is guaranteed `>= 1` Call. Where no neuron is free, no new function is
-> created.
+> slot is free (`< N`), the machine allocates a free interneuron immediately, installs its `FuncDef`, registers
+> `listeners` and `used_by`, and (in `Create`) immediately Fits & Elects it on the standing board so it is
+> guaranteed `>= 1` Call. Where no neuron is free, no new function is created.
 >
-> **Release is the reverse:** when a neuron's last `FuncDef` becomes empty (`R18`) or is folded via `Inline-Merge`
+> **Release is the reverse:** when an interneuron's `FuncDef` becomes empty (`R18`) or is folded via `Inline-Merge`
 > (`R54`), its interneuron is queued for decommissioning (`R38`).
-
-> **R43 — Reuse.** Before allocating a fresh interneuron, the machine checks whether an existing interneuron
-> already stands for the same base expansion (D36). If so, the new `FuncDef` is added to that interneuron's `defs`
-> (its monotonic per-neuron `next_phase_id` and `next_rel_id` disambiguate phases and relations across all `defs`
-> without any `FuncId`). Otherwise a free interneuron is allocated (R16).
 
 ## 6.4 Activate interneurons
 
@@ -1517,8 +1507,8 @@ after Pass 2 settles (§7.1, R31).
 ## 6.5 Decommission interneurons
 
 > **R38 — Decommissioning & Scrubbing.** An interneuron is decommissioned after the frame's reward recording and
-> selection (§7–§8) and board pruning (D9), once its last `FuncDef` leaves the dictionary (via `R18` or
-> `Inline-Merge`, R54) and its last activation leaves the board (D9).
+> selection (§7–§8) and board pruning (D9), once its `FuncDef` leaves the dictionary (via `R18` or `Inline-Merge`,
+> R54) and its last activation leaves the board (D9).
 >
 > When an interneuron `D` is decommissioned, the machine cleanly scrubs `D` from every parent in `D.used_by` and
 > every `H` observation referencing `D`:
@@ -1560,9 +1550,9 @@ Self-Stripping Rule (D34, D53) as subsequent edges arrive. On a closed spatial s
 single lap completes with `lap = 0`. Any failing relation on a loop can leave (R18), opening the loop cleanly
 into a thread without renumbering any `phase_id`.
 
-**Through interneurons, recursion.** A periodic pattern whose order cannot be held inside one pure loop composes
-hierarchically as a chain of interneurons (`R43` reuse). Because every activation is covered by at most one Call
-(D24), multi-call deadlock chains cannot exist.
+**Through interneurons, hierarchy.** A periodic pattern whose order cannot be held inside one pure loop composes
+hierarchically over interneurons (and redundant hierarchical wrappers flatten via `Inline-Merge`, R54). Because
+every activation is covered by at most one Call (D24), multi-call deadlock chains cannot exist.
 
 # Part IV — Future: a neuron
 
@@ -1716,10 +1706,10 @@ learns of the outcome only what actually happened (R32).
 > and each bound activation is the argument, the neuron that stood there (D37). Nothing is read from the
 > dictionary, so a function that has changed since the call fired changes nothing about what the call expands to.
 >
-> **An inferred call expands through its function**, since it covers nothing yet (R36): the `FuncDef` on its
-> interneuron whose `phases` contain the call's `phase_id` (R43). Because `FuncDef.rels` is an origin-free
-> continuous thread or loop (D15), expansion walks **in either direction** along `FuncDef.rels` from that anchor
-> `phase_id` (forward using `+offset`, backward using `-offset`):
+> **An inferred call expands through its function**, since it covers nothing yet (R36): its interneuron's `FuncDef`
+> (`Neuron.def`). Because `FuncDef.rels` is an origin-free continuous thread or loop (D15), expansion walks **in
+> either direction** along `FuncDef.rels` from the anchor `phase_id` (forward using `+offset`, backward using
+> `-offset`):
 >
 > 1. **Start** at the anchor `phase_id` named by the outcome (R36, D37), at the inferred call's position.
 > 2. **Follow** `FuncDef.rels` outward in both directions (negating offsets when walking backward). Round an

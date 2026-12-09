@@ -149,14 +149,15 @@ impl Brain {
             }
         }
         for inter in self.thalamus.living_interneurons() {
-            for def in self.thalamus.defs_of(inter) {
-                let mut span_t = 0i32;
-                for r in &def.rels {
-                    span_t += r.offset[0].abs();
-                }
-                if span_t + 1 > best {
-                    best = span_t + 1;
-                }
+            let Some(def) = self.thalamus.def_of(inter) else {
+                continue;
+            };
+            let mut span_t = 0i32;
+            for r in &def.rels {
+                span_t += r.offset[0].abs();
+            }
+            if span_t + 1 > best {
+                best = span_t + 1;
             }
         }
         best
@@ -296,27 +297,27 @@ impl Brain {
             .count()
     }
 
-    /// All living `FuncDef`s across living interneurons in deterministic `(inter, def_idx)` order.
+    /// All living `FuncDef`s across living interneurons in ascending `NeuronId` order.
     pub fn get_dictionary_entries(&self) -> Vec<DictionaryEntry> {
         let dims = self.act_dims.len();
         let mut out = Vec::new();
         for inter in self.thalamus.living_interneurons() {
-            for (def_idx, def) in self.thalamus.defs_of(inter).iter().enumerate() {
-                let description = def.describe(inter, dims);
-                out.push(DictionaryEntry {
-                    inter,
-                    def_idx,
-                    def: def.clone(),
-                    description,
-                });
-            }
+            let Some(def) = self.thalamus.def_of(inter) else {
+                continue;
+            };
+            let description = def.describe(inter, dims);
+            out.push(DictionaryEntry {
+                inter,
+                def: def.clone(),
+                description,
+            });
         }
         out
     }
 
-    /// All `FuncDef`s owned by `interneuron`.
-    pub fn defs_of(&self, interneuron: NeuronId) -> &[FuncDef] {
-        self.thalamus.defs_of(interneuron)
+    /// The `FuncDef` owned by `interneuron`.
+    pub fn def_of(&self, interneuron: NeuronId) -> Option<&FuncDef> {
+        self.thalamus.def_of(interneuron)
     }
 
     /// Find all interneurons holding an exact relation matching `(from_neuron, to_neuron, offset)`.
@@ -362,7 +363,7 @@ impl Brain {
                     _ => format!("#{} {:?} dim{} b{}", id, facts.kind, facts.dim.unwrap_or(0), facts.bucket),
                 };
                 s.push_str(&format!(" H={} conns={}\n", rows, conns.len()));
-                for def in self.thalamus.defs_of(id) {
+                if let Some(def) = self.thalamus.def_of(id) {
                     s.push_str(&format!("  is {}\n", def.describe(id, dims)));
                 }
                 for ((own_p, tgt_n, tgt_p, off), c) in conns.into_iter().take(16) {

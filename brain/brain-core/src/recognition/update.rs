@@ -30,7 +30,7 @@ impl Brain {
         sa.max(sb)
     }
 
-    /// True iff neuron `start` reaches `target` down through `defs` (prevents circular definitions).
+    /// True iff neuron `start` reaches `target` down through function definitions (prevents circular definitions).
     fn reaches_down_def(&self, start: NeuronId, target: NeuronId) -> bool {
         if start == target {
             return true;
@@ -42,7 +42,7 @@ impl Brain {
             let Some(n) = self.thalamus.neuron(cur) else {
                 continue;
             };
-            for def in &n.defs {
+            if let Some(def) = &n.def {
                 for (child, _) in def.referenced_neurons() {
                     if child == target {
                         return true;
@@ -111,15 +111,14 @@ impl Brain {
         if !self.thalamus.registry.is_alive(inter) {
             return;
         }
-        let def_count = self.thalamus.defs_of(inter).len();
-        if def_count == 0 {
+        if self.thalamus.def_of(inter).is_none() {
             return;
         }
         let old_refs: Vec<NeuronId> = self
             .thalamus
             .neuron(inter)
             .map(|n| {
-                n.defs
+                n.def
                     .iter()
                     .flat_map(|d| d.referenced_neurons().into_iter().map(|(id, _)| id))
                     .collect()
@@ -127,109 +126,110 @@ impl Brain {
             .unwrap_or_default();
 
         let mut any_changed = false;
-        for def_idx in 0..def_count {
-            loop {
-                let (k, is_cycle, eligible_indices) = {
-                    let Some(n) = self.thalamus.neuron(inter) else {
-                        break;
-                    };
-                    let def = &n.defs[def_idx];
-                    if def.is_empty() {
-                        break;
-                    }
-                    let k = def.rels.len();
-                    let eligible = if k == 1 {
-                        vec![0]
-                    } else if def.is_cycle {
-                        (0..k).collect()
-                    } else {
-                        vec![0, k - 1]
-                    };
-                    (k, def.is_cycle, eligible)
+        loop {
+            let (k, is_cycle, eligible_indices) = {
+                let Some(n) = self.thalamus.neuron(inter) else {
+                    break;
                 };
-
-                if k == 1 {
-                    let rel = self.thalamus.neuron(inter).unwrap().defs[def_idx].rels[0].clone();
-                    let raw_str = self.relation_raw_strength(&rel, Some(inter));
-                    if raw_str < 3.0 - 1e-6 {
-                        let n = self.thalamus.neuron_mut(inter).unwrap();
-                        if is_cycle {
-                            n.defs[def_idx].open_loop_at(0);
-                        } else {
-                            n.defs[def_idx].pop_back_rel();
-                        }
-                        any_changed = true;
-                    }
+                let Some(def) = n.def.as_ref() else {
+                    break;
+                };
+                if def.is_empty() {
                     break;
                 }
+                let k = def.rels.len();
+                let eligible = if k == 1 {
+                    vec![0]
+                } else if def.is_cycle {
+                    (0..k).collect()
+                } else {
+                    vec![0, k - 1]
+                };
+                (k, def.is_cycle, eligible)
+            };
 
-                // Multi-relation (`k >= 2`): evaluate all eligible relations
-                let has_calls = self
+            if k == 1 {
+                let rel = self.thalamus.neuron(inter).unwrap().def.as_ref().unwrap().rels[0].clone();
+                let raw_str = self.relation_raw_strength(&rel, Some(inter));
+                if raw_str < 3.0 - 1e-6 {
+                    let def = self.thalamus.neuron_mut(inter).unwrap().def.as_mut().unwrap();
+                    if is_cycle {
+                        def.open_loop_at(0);
+                    } else {
+                        def.pop_back_rel();
+                    }
+                    any_changed = true;
+                }
+                break;
+            }
+
+            // Multi-relation (`k >= 2`): evaluate all eligible relations
+            let has_calls = self
+                .thalamus
+                .neuron(inter)
+                .map_or(false, |n| !n.history.is_empty());
+            let mut worst: Option<(usize, f32, f32)> = None; // (r_idx, worth, raw_str)
+            for r_idx in eligible_indices {
+                let (rel, pa, pb, neighbor_rids) = {
+                    let def = self.thalamus.neuron(inter).unwrap().def.as_ref().unwrap();
+                    let (pa, pb) = def.rel_phases(r_idx);
+                    let mut nbs = Vec::with_capacity(2);
+                    if def.is_cycle {
+                        nbs.push(def.rels[(r_idx + k - 1) % k].rel_id);
+                        nbs.push(def.rels[(r_idx + 1) % k].rel_id);
+                    } else if r_idx == 0 {
+                        nbs.push(def.rels[1].rel_id);
+                    } else {
+                        nbs.push(def.rels[k - 2].rel_id);
+                    }
+                    (def.rels[r_idx].clone(), pa, pb, nbs)
+                };
+                let raw_str = self.relation_raw_strength(&rel, Some(inter));
+                let (with, without) = self
                     .thalamus
                     .neuron(inter)
-                    .map_or(false, |n| !n.history.is_empty());
-                let mut worst: Option<(usize, f32, f32)> = None; // (r_idx, worth, raw_str)
-                for r_idx in eligible_indices {
-                    let (rel, pa, pb, neighbor_rids) = {
-                        let def = &self.thalamus.neuron(inter).unwrap().defs[def_idx];
-                        let (pa, pb) = def.rel_phases(r_idx);
-                        let mut nbs = Vec::with_capacity(2);
-                        if def.is_cycle {
-                            nbs.push(def.rels[(r_idx + k - 1) % k].rel_id);
-                            nbs.push(def.rels[(r_idx + 1) % k].rel_id);
-                        } else if r_idx == 0 {
-                            nbs.push(def.rels[1].rel_id);
-                        } else {
-                            nbs.push(def.rels[k - 2].rel_id);
-                        }
-                        (def.rels[r_idx].clone(), pa, pb, nbs)
-                    };
-                    let raw_str = self.relation_raw_strength(&rel, Some(inter));
-                    let (with, without) = self
-                        .thalamus
-                        .neuron(inter)
-                        .unwrap()
-                        .count_inside_beside(&rel, pa, pb, &neighbor_rids);
-                    let worth = with - without - 1.0;
-                    let fails = raw_str < 2.0 - 1e-6 || (has_calls && (with + without > 0.0) && worth <= 1e-6);
-                    if !fails {
-                        continue;
-                    }
-                    let pick = match worst {
-                        None => true,
-                        Some((bi, bw, bs)) => {
-                            worth < bw - 1e-6
-                                || ((worth - bw).abs() <= 1e-6
-                                    && (raw_str < bs - 1e-6
-                                        || ((raw_str - bs).abs() <= 1e-6 && r_idx < bi)))
-                        }
-                    };
-                    if pick {
-                        worst = Some((r_idx, worth, raw_str));
-                    }
+                    .unwrap()
+                    .count_inside_beside(&rel, pa, pb, &neighbor_rids);
+                let worth = with - without - 1.0;
+                let fails = raw_str < 2.0 - 1e-6 || (has_calls && (with + without > 0.0) && worth <= 1e-6);
+                if !fails {
+                    continue;
                 }
-
-                let Some((drop_idx, _, _)) = worst else {
-                    break;
+                let pick = match worst {
+                    None => true,
+                    Some((bi, bw, bs)) => {
+                        worth < bw - 1e-6
+                            || ((worth - bw).abs() <= 1e-6
+                                && (raw_str < bs - 1e-6
+                                    || ((raw_str - bs).abs() <= 1e-6 && r_idx < bi)))
+                    }
                 };
-                let n = self.thalamus.neuron_mut(inter).unwrap();
-                let def = &mut n.defs[def_idx];
-                if def.is_cycle {
-                    def.open_loop_at(drop_idx);
-                } else if drop_idx == 0 {
-                    def.pop_front_rel();
-                } else {
-                    def.pop_back_rel();
+                if pick {
+                    worst = Some((r_idx, worth, raw_str));
                 }
-                any_changed = true;
             }
+
+            let Some((drop_idx, _, _)) = worst else {
+                break;
+            };
+            let def = self.thalamus.neuron_mut(inter).unwrap().def.as_mut().unwrap();
+            if def.is_cycle {
+                def.open_loop_at(drop_idx);
+            } else if drop_idx == 0 {
+                def.pop_front_rel();
+            } else {
+                def.pop_back_rel();
+            }
+            any_changed = true;
         }
 
         if any_changed {
             let became_empty = {
                 let n = self.thalamus.neuron_mut(inter).unwrap();
-                n.defs.retain(|d| !d.is_empty());
-                n.defs.is_empty()
+                if n.def.as_ref().map_or(false, |d| d.is_empty()) {
+                    n.def = None;
+                }
+                n.def.is_none()
             };
             self.thalamus.sync_interneuron_indexes(inter, &old_refs);
             if became_empty {
@@ -244,80 +244,74 @@ impl Brain {
         if !self.thalamus.registry.is_alive(inter) {
             return;
         }
-        let def_count = self.thalamus.defs_of(inter).len();
-        for def_idx in 0..def_count {
-            let def_snap = {
-                let Some(n) = self.thalamus.neuron(inter) else {
-                    return;
-                };
-                let Some(d) = n.defs.get(def_idx) else {
-                    continue;
-                };
-                if d.is_cycle || d.rels.len() < 3 {
-                    continue;
-                }
-                d.clone()
+        let def_snap = {
+            let Some(d) = self.thalamus.def_of(inter) else {
+                return;
             };
-            let k = def_snap.rels.len();
-            // Find the worst failing interior relation `r_idx` in `1..(k - 1)`
-            let mut best_cut: Option<(usize, f32)> = None; // (r_idx, failure_cost)
-            for r_idx in 1..(k - 1) {
-                let r_mid = &def_snap.rels[r_idx];
-                let raw_str = self.relation_raw_strength(r_mid, Some(inter));
-                let is_dead = raw_str < 2.0 - 1e-6;
+            if d.is_cycle || d.rels.len() < 3 {
+                return;
+            }
+            d.clone()
+        };
+        let k = def_snap.rels.len();
+        // Find the worst failing interior relation `r_idx` in `1..(k - 1)`
+        let mut best_cut: Option<(usize, f32)> = None; // (r_idx, failure_cost)
+        for r_idx in 1..(k - 1) {
+            let r_mid = &def_snap.rels[r_idx];
+            let raw_str = self.relation_raw_strength(r_mid, Some(inter));
+            let is_dead = raw_str < 2.0 - 1e-6;
 
-                // D13 failure cost = bare uncovered edges of left & right + misses paid by `inter` when `r_mid` missed
-                let mut bare_edges = 0.0f32;
-                for i in 0..k {
-                    if i == r_idx {
-                        continue;
-                    }
-                    let r = &def_snap.rels[i];
-                    let a = r.top_a().neuron;
-                    let b = r.top_b().neuron;
-                    let sa = self.thalamus.neuron(a).map_or(0.0, |n| n.uncovered_strength(r));
-                    let rev = r.reversed();
-                    let sb = self.thalamus.neuron(b).map_or(0.0, |n| n.uncovered_strength(&rev));
-                    bare_edges += sa.max(sb);
+            // D13 failure cost = bare uncovered edges of left & right + misses paid by `inter` when `r_mid` missed
+            let mut bare_edges = 0.0f32;
+            for i in 0..k {
+                if i == r_idx {
+                    continue;
                 }
-                let mut misses_paid = 0.0f32;
-                if let Some(n) = self.thalamus.neuron(inter) {
-                    for row in &n.history {
-                        let mid_missed = row
-                            .inner
-                            .iter()
-                            .any(|&(rid, s)| rid == r_mid.rel_id && s == 0.0);
-                        if mid_missed {
-                            for &(_, s) in &row.inner {
-                                if s == 0.0 {
-                                    misses_paid += 1.0;
-                                }
+                let r = &def_snap.rels[i];
+                let a = r.top_a().neuron;
+                let b = r.top_b().neuron;
+                let sa = self.thalamus.neuron(a).map_or(0.0, |n| n.uncovered_strength(r));
+                let rev = r.reversed();
+                let sb = self.thalamus.neuron(b).map_or(0.0, |n| n.uncovered_strength(&rev));
+                bare_edges += sa.max(sb);
+            }
+            let mut misses_paid = 0.0f32;
+            if let Some(n) = self.thalamus.neuron(inter) {
+                for row in &n.history {
+                    let mid_missed = row
+                        .inner
+                        .iter()
+                        .any(|&(rid, s)| rid == r_mid.rel_id && s == 0.0);
+                    if mid_missed {
+                        for &(_, s) in &row.inner {
+                            if s == 0.0 {
+                                misses_paid += 1.0;
                             }
                         }
                     }
                 }
-                let failure_cost = bare_edges + misses_paid;
-                if is_dead || failure_cost > 2.0 + 1e-6 {
-                    let score = if is_dead { failure_cost + 1000.0 } else { failure_cost };
-                    if best_cut.map_or(true, |(_, bs)| score > bs) {
-                        best_cut = Some((r_idx, score));
-                    }
+            }
+            let failure_cost = bare_edges + misses_paid;
+            if is_dead || failure_cost > 2.0 + 1e-6 {
+                let score = if is_dead { failure_cost + 1000.0 } else { failure_cost };
+                if best_cut.map_or(true, |(_, bs)| score > bs) {
+                    best_cut = Some((r_idx, score));
                 }
             }
+        }
 
-            if let Some((cut_idx, _)) = best_cut {
-                self.execute_cut_split(inter, def_idx, cut_idx);
-            }
+        if let Some((cut_idx, _)) = best_cut {
+            self.execute_cut_split(inter, cut_idx);
         }
     }
 
-    /// Execute Cut-Split on `inter.defs[def_idx]` at interior relation `cut_idx`:
+    /// Execute Cut-Split on `inter.def` at interior relation `cut_idx`:
     /// - Keeps the longer half on `inter` (tie-break: higher total raw strength, then left).
     /// - For the split-off half: if alive (`min_rel_raw_strength >= 3.0`), allocates `F2`, carries over
     ///   real `inner` records, and rewrites `[..., inter@p_i, ...] -> [..., F2@p_i, ...]` in higher
     ///   `used_by` defs & `H` rows (splitting any parent thread bridging both halves at the seam!).
-    fn execute_cut_split(&mut self, inter: NeuronId, def_idx: usize, cut_idx: usize) {
-        let old_def = self.thalamus.neuron(inter).unwrap().defs[def_idx].clone();
+    fn execute_cut_split(&mut self, inter: NeuronId, cut_idx: usize) {
+        let old_def = self.thalamus.neuron(inter).unwrap().def.clone().unwrap();
         let old_refs: Vec<NeuronId> = old_def.referenced_neurons().into_iter().map(|(id, _)| id).collect();
 
         let left_rels: VecDeque<FuncRelation> = old_def.rels.iter().take(cut_idx).cloned().collect();
@@ -340,12 +334,12 @@ impl Brain {
         // Update `inter` to keep the longer/stronger half
         {
             let n = self.thalamus.neuron_mut(inter).unwrap();
-            n.defs[def_idx] = FuncDef {
+            n.def = Some(FuncDef {
                 rels: kept_rels,
                 phases: kept_phases,
                 is_cycle: false,
                 is_closed_shape: false,
-            };
+            });
         }
         self.thalamus.sync_interneuron_indexes(inter, &old_refs);
 
@@ -355,7 +349,7 @@ impl Brain {
                 .iter()
                 .all(|r| self.relation_raw_strength(r, None).max(self.relation_raw_strength(r, Some(inter))) >= 3.0 - 1e-6);
         if !split_alive || self.alive >= self.max_neurons {
-            // Dead or no capacity: simply release (already removed from `inter`'s defs & listeners!)
+            // Dead or no capacity: simply release (already removed from `inter`'s def & listeners!)
             return;
         }
 
@@ -389,7 +383,7 @@ impl Brain {
                 nr.rel_id = nr_id;
                 new_rels.push_back(nr);
             }
-            n2.defs.push(FuncDef {
+            n2.def = Some(FuncDef {
                 rels: new_rels,
                 phases: new_phases,
                 is_cycle: false,
@@ -460,7 +454,7 @@ impl Brain {
         phase_map: &FxHashMap<PhaseId, PhaseId>,
     ) {
         let Some(old_refs) = self.thalamus.neuron(parent).map(|n| {
-            n.defs
+            n.def
                 .iter()
                 .flat_map(|d| d.referenced_neurons().into_iter().map(|(id, _)| id))
                 .collect::<Vec<_>>()
@@ -473,7 +467,7 @@ impl Brain {
                 return;
             };
             let next_pid = &mut pn.next_phase_id;
-            for def in &mut pn.defs {
+            if let Some(def) = &mut pn.def {
                 for r in &mut def.rels {
                     for stack in [&mut r.end_a, &mut r.end_b] {
                         for frame in stack.iter_mut() {
@@ -532,8 +526,10 @@ impl Brain {
                     }
                 }
             }
-            pn.defs.retain(|d| !d.is_empty());
-            pn.defs.is_empty()
+            if pn.def.as_ref().map_or(false, |d| d.is_empty()) {
+                pn.def = None;
+            }
+            pn.def.is_none()
         };
         if changed {
             self.thalamus.sync_interneuron_indexes(parent, &old_refs);
@@ -546,10 +542,10 @@ impl Brain {
 
     /// **R54 — Symmetric `D13` Inline-Merge**:
     /// Collapses redundant open-thread child `child` into its sole top-level parent `parent` when:
-    /// 1. `child` has 1 open-thread `FuncDef` (`!is_cycle`) and `>= 1` call in `H`,
+    /// 1. `child`'s `FuncDef` is an open thread (`!is_cycle`) and `child` has `>= 1` call in `H`,
     /// 2. 100% of `child`'s `H` calls have `covered_by == Some(parent)` (`0` standalone calls),
     /// 3. `parent` is `child`'s ONLY top-level parent (`depth == 0`) in `child.used_by`,
-    /// 4. `parent` has 1 `FuncDef`, references `child` as a single bead, and only touches `child`'s open ends
+    /// 4. `parent`'s `FuncDef` references `child` as a single bead, and only touches `child`'s open ends
     ///    (`child.phases.front()` or `child.phases.back()`), preserving the unbranched thread invariant!
     fn try_inline_merge_child(&mut self, child: NeuronId) {
         if !self.thalamus.registry.is_alive(child) {
@@ -559,7 +555,10 @@ impl Brain {
             let Some(cn) = self.thalamus.neuron(child) else {
                 return;
             };
-            if cn.defs.len() != 1 || cn.defs[0].is_cycle || cn.defs[0].is_empty() || cn.history.is_empty() {
+            let Some(cd) = cn.def.as_ref() else {
+                return;
+            };
+            if cd.is_cycle || cd.is_empty() || cn.history.is_empty() {
                 return;
             }
             let Some(first_parent) = cn.history.front().and_then(|r| r.covered_by) else {
@@ -578,7 +577,7 @@ impl Brain {
             if top_parents.len() != 1 || top_parents[0] != first_parent {
                 return;
             }
-            (cn.defs[0].clone(), first_parent)
+            (cd.clone(), first_parent)
         };
         if !self.thalamus.registry.is_alive(parent_id) {
             return;
@@ -587,10 +586,13 @@ impl Brain {
             let Some(pn) = self.thalamus.neuron(parent_id) else {
                 return;
             };
-            if pn.defs.len() != 1 || pn.defs[0].is_empty() {
+            let Some(pd) = pn.def.as_ref() else {
+                return;
+            };
+            if pd.is_empty() {
                 return;
             }
-            pn.defs[0].clone()
+            pd.clone()
         };
 
         // Locate the single bead in `parent_def` whose top neuron is `child`
@@ -726,12 +728,12 @@ impl Brain {
             .collect();
         {
             let pn = self.thalamus.neuron_mut(parent_id).unwrap();
-            pn.defs[0] = FuncDef {
+            pn.def = Some(FuncDef {
                 rels: final_rels,
                 phases: final_phases,
                 is_cycle: parent_def.is_cycle,
                 is_closed_shape: parent_def.is_closed_shape,
-            };
+            });
             let p_len = pn.history.len();
             let c_len = child_inners.len();
             let take = p_len.min(c_len);
@@ -757,7 +759,7 @@ impl Brain {
                 .thalamus
                 .neuron(hp)
                 .map(|n| {
-                    n.defs
+                    n.def
                         .iter()
                         .flat_map(|d| d.referenced_neurons().into_iter().map(|(id, _)| id))
                         .collect()
@@ -765,7 +767,7 @@ impl Brain {
                 .unwrap_or_default();
             let mut hp_changed = false;
             if let Some(hpn) = self.thalamus.neuron_mut(hp) {
-                for d in &mut hpn.defs {
+                if let Some(d) = &mut hpn.def {
                     for r in &mut d.rels {
                         hp_changed |= rewrite_rel_stack_inline(
                             &mut r.end_a,
@@ -793,7 +795,7 @@ impl Brain {
         self.thalamus.sync_interneuron_indexes(parent_id, &old_parent_refs);
         let child_old_refs: Vec<NeuronId> = child_def.referenced_neurons().into_iter().map(|(id, _)| id).collect();
         if let Some(cn) = self.thalamus.neuron_mut(child) {
-            cn.defs.clear();
+            cn.def = None;
         }
         self.thalamus.sync_interneuron_indexes(child, &child_old_refs);
         self.last_stats.retired += 1;
@@ -809,56 +811,53 @@ impl Brain {
         if !self.thalamus.registry.is_alive(inter) {
             return;
         }
-        let def_count = self.thalamus.defs_of(inter).len();
-        for def_idx in 0..def_count {
-            let def = {
-                let Some(n) = self.thalamus.neuron(inter) else {
-                    return;
-                };
-                let Some(d) = n.defs.get(def_idx) else {
-                    continue;
-                };
-                if d.is_cycle || d.is_empty() || n.history.is_empty() {
-                    continue;
-                }
-                d.clone()
+        let def = {
+            let Some(n) = self.thalamus.neuron(inter) else {
+                return;
             };
-            let history_clone: Vec<HistoryRow> = self
-                .thalamus
-                .neuron(inter)
-                .map(|n| n.history.iter().cloned().collect())
-                .unwrap_or_default();
+            let Some(d) = n.def.as_ref() else {
+                return;
+            };
+            if d.is_cycle || d.is_empty() || n.history.is_empty() {
+                return;
+            }
+            d.clone()
+        };
+        let history_clone: Vec<HistoryRow> = self
+            .thalamus
+            .neuron(inter)
+            .map(|n| n.history.iter().cloned().collect())
+            .unwrap_or_default();
 
-            let raw_cands = self.collect_join_candidates(inter, &def, &history_clone);
-            if raw_cands.is_empty() {
+        let raw_cands = self.collect_join_candidates(inter, &def, &history_clone);
+        if raw_cands.is_empty() {
+            return;
+        }
+
+        let mut best: Option<(JoinCand, f32, Vec<ActId>)> = None;
+        for cand in raw_cands {
+            let Some((gain, targets)) =
+                self.score_join_candidate(inter, &def, &history_clone, &cand, claimed_by_join)
+            else {
                 continue;
-            }
-
-            let mut best: Option<(JoinCand, f32, Vec<ActId>)> = None;
-            for cand in raw_cands {
-                let Some((gain, targets)) =
-                    self.score_join_candidate(inter, &def, &history_clone, &cand, claimed_by_join)
-                else {
-                    continue;
-                };
-                let better = match &best {
-                    None => true,
-                    Some((bc, bg, _)) => {
-                        gain > *bg + 1e-6
-                            || ((gain - *bg).abs() <= 1e-6 && cand.closes_cycle && !bc.closes_cycle)
-                    }
-                };
-                if better {
-                    best = Some((cand, gain, targets));
+            };
+            let better = match &best {
+                None => true,
+                Some((bc, bg, _)) => {
+                    gain > *bg + 1e-6
+                        || ((gain - *bg).abs() <= 1e-6 && cand.closes_cycle && !bc.closes_cycle)
                 }
+            };
+            if better {
+                best = Some((cand, gain, targets));
             }
+        }
 
-            if let Some((winner, _, winner_targets)) = best {
-                if !winner.is_absorbed {
-                    claimed_by_join.extend(winner_targets);
-                }
-                self.apply_join_winner(inter, def_idx, &def, winner);
+        if let Some((winner, _, winner_targets)) = best {
+            if !winner.is_absorbed {
+                claimed_by_join.extend(winner_targets);
             }
+            self.apply_join_winner(inter, &def, winner);
         }
     }
 
@@ -1220,8 +1219,8 @@ impl Brain {
         best_hit
     }
 
-    /// Install a winning `JoinCand` onto `inter.defs[def_idx]` and sync `listeners`/`used_by`.
-    fn apply_join_winner(&mut self, inter: NeuronId, def_idx: usize, old_def: &FuncDef, winner: JoinCand) {
+    /// Install a winning `JoinCand` onto `inter.def` and sync `listeners`/`used_by`.
+    fn apply_join_winner(&mut self, inter: NeuronId, old_def: &FuncDef, winner: JoinCand) {
         let old_refs: Vec<NeuronId> = old_def.referenced_neurons().into_iter().map(|(id, _)| id).collect();
         {
             let n = self.thalamus.neuron_mut(inter).unwrap();
@@ -1229,17 +1228,20 @@ impl Brain {
             let mut rel = winner.rel;
             rel.rel_id = new_rid;
             if winner.closes_cycle {
-                n.defs[def_idx].rels.push_back(rel);
-                n.defs[def_idx].is_cycle = true;
-                n.defs[def_idx].is_closed_shape = winner.is_absorbed;
+                let def = n.def.as_mut().unwrap();
+                def.rels.push_back(rel);
+                def.is_cycle = true;
+                def.is_closed_shape = winner.is_absorbed;
             } else if winner.at_back {
                 let new_p = n.alloc_phase_id();
-                n.defs[def_idx].rels.push_back(rel);
-                n.defs[def_idx].phases.push_back(new_p);
+                let def = n.def.as_mut().unwrap();
+                def.rels.push_back(rel);
+                def.phases.push_back(new_p);
             } else {
                 let new_p = n.alloc_phase_id();
-                n.defs[def_idx].rels.push_front(rel);
-                n.defs[def_idx].phases.push_front(new_p);
+                let def = n.def.as_mut().unwrap();
+                def.rels.push_front(rel);
+                def.phases.push_front(new_p);
             }
         }
         self.thalamus.sync_interneuron_indexes(inter, &old_refs);

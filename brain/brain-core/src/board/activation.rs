@@ -21,10 +21,8 @@ pub struct Activation {
     pub strong: bool,
     /// Hierarchy height (`0` for base, `1 + max(child.height)` for Calls).
     pub height: u32,
-    /// Current tip `phase_id` (`0` for base; monotonic `PhaseId` for Calls, disambiguating `R43` defs).
+    /// Current tip `phase_id` (`0` for base; monotonic `PhaseId` for Calls).
     pub phase_id: PhaseId,
-    /// Which `FuncDef` index on `neuron.defs` fired this Call (`0` for base).
-    pub def_idx: usize,
     /// Current tip `lap` (`0` for base, open threads, and closed shapes; `0, 1, 2, ...` for advancing cycles).
     pub lap: u32,
     /// Current tip `step` (`0..stretch - 1`).

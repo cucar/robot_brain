@@ -45,12 +45,11 @@ impl Ord for RankedFit {
         if self.same_channel_tiebreak && self.fit.same_channel != other.fit.same_channel {
             return self.fit.same_channel.cmp(&other.fit.same_channel);
         }
-        // 4. Deterministic: lower `NeuronId`, `def_idx`, `min_act_id` wins (so reversed in max-heap)
+        // 4. Deterministic: lower `NeuronId`, `min_act_id` wins (so reversed in max-heap)
         other
             .fit
             .inter
             .cmp(&self.fit.inter)
-            .then_with(|| other.fit.def_idx.cmp(&self.fit.def_idx))
             .then_with(|| other.min_act.cmp(&self.min_act))
     }
 }

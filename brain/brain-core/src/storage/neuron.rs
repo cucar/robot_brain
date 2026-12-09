@@ -1,7 +1,7 @@
 /// Neuron: durable per-neuron state (D2, D18, D25, D47, D53, D56).
 ///
-/// Interneurons own their `FuncDef`s (`defs`) along with monotonic per-neuron `next_phase_id` and
-/// `next_rel_id` counters (so `phase_id` disambiguates even under `R43` reuse, with zero `FuncId`).
+/// An interneuron owns one `FuncDef` (`def`) along with monotonic per-neuron `next_phase_id` and
+/// `next_rel_id` counters (so a Call needs only `neuron` and `phase_id`, with zero `FuncId`).
 /// Participating neurons hold outgoing `listeners` (single reverse index for Pass 1 Finding R53 and
 /// D36 uniqueness — no separate `exact_rels` map) and `used_by` back-references (for Pass 2 non-firing
 /// Leave/Cut-Split checks, Inline-Merge stack updates, and R38 scrubbing).
@@ -22,11 +22,12 @@ pub struct Neuron {
     pub id: NeuronId,
     pub h: usize,
     pub alive: bool,
-    /// Interneurons only: owned function definitions (1 normally; >1 under R43 reuse).
-    pub defs: Vec<FuncDef>,
-    /// Monotonic per-neuron `PhaseId` allocator (disambiguates across all `defs`).
+    /// Interneurons only: the one owned function definition (`None` for a base neuron or an emptied interneuron).
+    #[serde(default)]
+    pub def: Option<FuncDef>,
+    /// Monotonic per-neuron `PhaseId` allocator (never reused, never renumbered).
     pub next_phase_id: PhaseId,
-    /// Monotonic per-neuron `RelId` allocator (unique across all `defs` in `inner_index`).
+    /// Monotonic per-neuron `RelId` allocator (unique in `inner_index`).
     pub next_rel_id: RelId,
     /// Outgoing axons `(neighbor_top_neuron, offset) -> Vec<interneuron_id>` (Finding R53 & D36 uniqueness).
     pub listeners: FxHashMap<(NeuronId, Offset), Vec<NeuronId>>,
@@ -49,7 +50,7 @@ impl Neuron {
             id,
             h: h.max(1),
             alive: true,
-            defs: Vec::new(),
+            def: None,
             next_phase_id: 0,
             next_rel_id: 0,
             listeners: FxHashMap::default(),
@@ -77,7 +78,7 @@ impl Neuron {
     /// Clear everything when decommissioned (R38).
     pub fn clear(&mut self) {
         self.alive = false;
-        self.defs.clear();
+        self.def = None;
         self.listeners.clear();
         self.used_by.clear();
         self.history.clear();
@@ -568,7 +569,7 @@ impl Neuron {
         }
     }
 
-    /// Rewrite stack frames across `self.history` (and `self.defs`) for `Cut-Split`:
+    /// Rewrite stack frames across `self.history` for `Cut-Split`:
     /// replaces every frame `(old_neuron, old_phase)` in `phase_map` with `(new_neuron, new_phase)`.
     pub fn rewrite_cut_split(
         &mut self,
@@ -694,7 +695,7 @@ impl Neuron {
         let sa = to_snap(&cand.end_a);
         let sb = to_snap(&cand.end_b);
         let neg_off = cand.offset.negated();
-        self.defs.iter().any(|def| {
+        self.def.as_ref().map_or(false, |def| {
             def.rels.iter().any(|r| {
                 match_oriented(r, &sa, &sb, &cand.offset).is_some()
                     || match_oriented(r, &sb, &sa, &neg_off).is_some()

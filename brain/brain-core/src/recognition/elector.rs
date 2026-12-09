@@ -13,12 +13,12 @@ use crate::storage::Thalamus;
 use crate::types::*;
 
 /// Deduplication key for a candidate fit in the election priority queue.
-type FitKey = (NeuronId, usize, Option<ActId>, Vec<ActId>);
+type FitKey = (NeuronId, Option<ActId>, Vec<ActId>);
 
 fn fit_dedup_key(fit: &CandidateFit) -> FitKey {
     let mut acts: Vec<ActId> = fit.slots.iter().map(|&(a, _, _)| a).collect();
     acts.sort_unstable();
-    (fit.inter, fit.def_idx, fit.extend_call, acts)
+    (fit.inter, fit.extend_call, acts)
 }
 
 /// True iff every matched edge, target slot, and extended Call of `fit` is still active and uncovered.
@@ -74,8 +74,7 @@ fn requeue_trimmed_fit(
     // Re-fit only this function on its surviving edges and push any new eligible trimmed fits.
     if !surviving.is_empty() {
         for trimmed in find_and_fit(thalamus, &surviving, Some(fit.inter)) {
-            if trimmed.def_idx == fit.def_idx
-                && trimmed.extend_call.is_none()
+            if trimmed.extend_call.is_none()
                 && trimmed.is_eligible()
                 && seen_keys.insert(fit_dedup_key(&trimmed))
             {
@@ -122,7 +121,6 @@ fn commit_elected_fit(thalamus: &mut Thalamus, fit: CandidateFit, frame_no: Fram
     // Otherwise cover a brand-new Call on the board.
     let (call_id, absorbed, lifted_peers) = thalamus.board.cover_new_call(
         fit.inter,
-        fit.def_idx,
         frame_no,
         fit.is_temporal,
         &fit.slots,

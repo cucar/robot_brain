@@ -4,7 +4,6 @@ use crate::types::*;
 #[derive(Clone, Debug)]
 pub struct CandidateFit {
     pub inter: NeuronId,
-    pub def_idx: usize,
     pub is_temporal: bool,
     /// `Some(call_id)` when extending an existing live Call in place via Self-Stripping (D34).
     pub extend_call: Option<ActId>,

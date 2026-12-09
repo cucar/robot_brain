@@ -95,7 +95,6 @@ impl Board {
             strong,
             height: 0,
             phase_id: 0,
-            def_idx: 0,
             lap: 0,
             step: 0,
             stretch_count: 1,
@@ -355,7 +354,6 @@ impl Board {
     pub fn cover_new_call(
         &mut self,
         neuron: NeuronId,
-        def_idx: usize,
         frame_no: FrameNumber,
         is_temporal: bool,
         covered_slots: &[(ActId, PhaseId, u32 /* lap */)],
@@ -416,7 +414,6 @@ impl Board {
             strong,
             height: max_child_height + 1,
             phase_id: tip_phase,
-            def_idx,
             lap: tip_lap,
             step: tip_step,
             stretch_count: stretch,

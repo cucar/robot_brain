@@ -152,7 +152,7 @@ This document tracks **concrete coding bugs and invariant defects** in the curre
   2. **Bare `[..., child@p_i]` observations not rewritten (`neuron.rs:737-761`):**
      `rewrite_snap_stack_inline` only collapses adjacent pairs `[child@p_i, parent@p_child]`. Per `R54`, bare `[..., child@p_i]` stacks must also rewrite to `[..., parent@mapped_p_i]` so `parent` keeps its newly spliced relation's strength.
   3. **Live `Board` Calls and active `Edge` stacks out of sync (`recognize.rs:979-1034`):**
-     `try_inline_merge_child` updates `parent.defs` and `Neuron.history` but leaves live `Board` Calls and active `Edge` stacks carrying `child` and `parent`'s old `parent_child_phase`. Per `R54`, live Calls and active edges must be rewritten immediately in place.
+     `try_inline_merge_child` updates `parent.def` and `Neuron.history` but leaves live `Board` Calls and active `Edge` stacks carrying `child` and `parent`'s old `parent_child_phase`. Per `R54`, live Calls and active edges must be rewritten immediately in place.
   4. **Orphaned reward phases on `parent`:**
      When `parent_child_phase` is replaced by `mapped_p_i`, remap `holder_phase` on `parent`'s `Observation.rewards` alongside `edges` and `inner`.
 
@@ -180,5 +180,5 @@ This document tracks **concrete coding bugs and invariant defects** in the curre
 ### `expansion.rs` (Higher-Level Inference Expansion `R28` & Multi-Level Spatial Offsets)
 - **Location:** [brain/brain-core/src/expansion.rs](../brain/brain-core/src/expansion.rs#L32-L106)
 - **Status:** Higher-level interneuron inference (`R36`), standing plans (`R45`), inference expansion (`R28`/`R30`), and plan matching (`R49`) are under construction (while the current code milestone uses direct 1-frame base-action voting from `Observation.rewards`). When finishing `expansion.rs`, two known issues remain to fix:
-  1. Remove the silent fallback to `defs[0]` bead `0` in `find_def_and_anchor` (return `None` when `phase_id` is absent).
+  1. Remove the silent fallback to bead `0` in `find_def_and_anchor` (return `None` when `phase_id` is absent).
   2. **Multi-level spatial touch-point offsets:** Because board edges store direction-only corner/touch-point offsets (`{-1, 0, +1}^d`) rather than full child spans, `expand_once` currently adds `(+1, 0)` directly onto a child Call's anchor position instead of accounting for the child Call's spatial span (e.g., placing a `RightVBar` 1 pixel away from a 5-pixel `TopHBar`'s anchor instead of 5 pixels away). This only affects multi-level 2D/3D spatial expansion.
