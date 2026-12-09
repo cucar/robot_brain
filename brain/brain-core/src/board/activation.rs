@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::board::{CoveredSlot, Inference};
+use crate::board::{ActivationState, Inference};
 use crate::core::{Axes, Position};
 use crate::types::*;
 
@@ -34,14 +34,10 @@ pub struct Activation {
     /// Prior `(frame, phase_id, pos)` tips held by an in-place extended temporal Call on recent frames,
     /// so `connect_board` writes exact `(prev_phase -> next_phase)` transitions and reward attribution.
     pub past_tips: Vec<(FrameNumber, PhaseId, Position)>,
-    /// Covering parent Call `ActId` (`None` iff uncovered / on apex).
-    pub covered_by: Option<ActivationId>,
-    /// Covering parent Call's interneuron `NeuronId`.
-    pub covered_by_neuron: Option<NeuronId>,
+    /// Covering parent Call's `ActivationState` (`None` iff uncovered / on apex).
+    pub covered_by: Option<ActivationState>,
     /// Age (in frames) at which this activation was covered (`None` until covered).
     pub covered_at: Option<u32>,
-    /// Slot of this activation inside its covering parent Call (for building lifted stacks on future frames).
-    pub covered_slot: Option<CoveredSlot>,
     /// `RowSeq` of this activation's `HistoryRow` on its neuron (`None` until activated).
     pub row_seq: Option<RowSeq>,
     pub activated: bool,

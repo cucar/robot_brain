@@ -4,7 +4,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 
 use super::types::AxesBucket;
-use crate::board::{Activation, CoveredSlot, Edge, ActivationState, FrameRec};
+use crate::board::{Activation, ActivationState, Edge, FrameRec};
 use crate::core::{Axes, EdgeSnapshot, Offset, Policy, Position};
 use crate::types::*;
 
@@ -101,9 +101,7 @@ impl Board {
             covers: Vec::new(),
             past_tips: Vec::new(),
             covered_by: None,
-            covered_by_neuron: None,
             covered_at: None,
-            covered_slot: None,
             row_seq: None,
             activated: false,
             inferences: Vec::new(),
@@ -145,25 +143,14 @@ impl Board {
         let mut cur_id = base_id;
         let mut depth = 0;
         while let Some(cur) = self.activations.get(&cur_id) {
-            let Some(parent_id) = cur.covered_by else {
+            let Some(parent_state) = cur.covered_by else {
                 break;
             };
-            let Some(parent) = self.activations.get(&parent_id) else {
+            if !self.activations.contains_key(&parent_state.activation_id) {
                 break;
-            };
-            let slot = cur.covered_slot.unwrap_or(CoveredSlot {
-                phase_id: parent.phase_id,
-                lap: parent.lap,
-                step: parent.step,
-            });
-            stack.push(ActivationState {
-                activation_id: parent.id,
-                neuron_id: parent.neuron,
-                phase_id: slot.phase_id,
-                lap: slot.lap,
-                step: slot.step,
-            });
-            cur_id = parent_id;
+            }
+            stack.push(parent_state);
+            cur_id = parent_state.activation_id;
             depth += 1;
             if depth >= MAX_CALL_DEPTH {
                 break;
@@ -416,9 +403,7 @@ impl Board {
             covers: covered_slots.iter().map(|&(c, _, _)| c).collect(),
             past_tips: Vec::new(),
             covered_by: None,
-            covered_by_neuron: None,
             covered_at: None,
-            covered_slot: None,
             row_seq: None,
             activated: false,
             inferences: Vec::new(),
@@ -436,18 +421,21 @@ impl Board {
             self.remove_edge(eid);
         }
 
-        // 2. Mark all covered activations covered immediately (1-to-1) and compute each slot
-        let mut slot_by_act: FxHashMap<ActivationId, CoveredSlot> = FxHashMap::default();
+        // 2. Mark all covered activations covered immediately (1-to-1) and compute each parent ActivationState
+        let mut slot_by_act: FxHashMap<ActivationId, ActivationState> = FxHashMap::default();
         for (step_idx, &(cid, phase_id, lap)) in covered_slots.iter().enumerate() {
-            let step = step_idx as u32;
-            let slot = CoveredSlot { phase_id, lap, step };
-            slot_by_act.insert(cid, slot);
+            let state = ActivationState {
+                activation_id: call_id,
+                neuron_id: neuron,
+                phase_id,
+                lap,
+                step: step_idx as u32,
+            };
+            slot_by_act.insert(cid, state);
             if let Some(child) = self.activations.get_mut(&cid) {
                 let age = (frame_no - child.pos[0] as i64).max(0) as u32;
-                child.covered_by = Some(call_id);
-                child.covered_by_neuron = Some(neuron);
+                child.covered_by = Some(state);
                 child.covered_at = Some(age);
-                child.covered_slot = Some(slot);
             }
         }
 
@@ -471,20 +459,8 @@ impl Board {
             match (a_slot, b_slot) {
                 (Some(sa), Some(sb)) => {
                     // Both ends covered by this Call -> absorb off the board and snapshot!
-                    edge.end_a.push(ActivationState {
-                        activation_id: call_id,
-                        neuron_id: neuron,
-                        phase_id: sa.phase_id,
-                        lap: sa.lap,
-                        step: sa.step,
-                    });
-                    edge.end_b.push(ActivationState {
-                        activation_id: call_id,
-                        neuron_id: neuron,
-                        phase_id: sb.phase_id,
-                        lap: sb.lap,
-                        step: sb.step,
-                    });
+                    edge.end_a.push(sa);
+                    edge.end_b.push(sb);
                     let snap = edge.snapshot();
                     absorbed.push(snap);
                     // Clean up board maps
@@ -494,13 +470,7 @@ impl Board {
                 }
                 (Some(sa), None) => {
                     let other_act = edge.top_b().activation_id;
-                    edge.end_a.push(ActivationState {
-                        activation_id: call_id,
-                        neuron_id: neuron,
-                        phase_id: sa.phase_id,
-                        lap: sa.lap,
-                        step: sa.step,
-                    });
+                    edge.end_a.push(sa);
                     self.edges_by_act.entry(call_id).or_default().push(eid);
                     if self.activations.get(&other_act).map_or(false, |a| a.activated) {
                         lifted_peers.push((eid, other_act));
@@ -508,13 +478,7 @@ impl Board {
                 }
                 (None, Some(sb)) => {
                     let other_act = edge.top_a().activation_id;
-                    edge.end_b.push(ActivationState {
-                        activation_id: call_id,
-                        neuron_id: neuron,
-                        phase_id: sb.phase_id,
-                        lap: sb.lap,
-                        step: sb.step,
-                    });
+                    edge.end_b.push(sb);
                     self.edges_by_act.entry(call_id).or_default().push(eid);
                     if self.activations.get(&other_act).map_or(false, |a| a.activated) {
                         lifted_peers.push((eid, other_act));
@@ -546,7 +510,7 @@ impl Board {
             self.remove_edge(eid);
         }
         // 2. Mark new children covered and append to call.covers
-        let mut slot_by_act: FxHashMap<ActivationId, CoveredSlot> = FxHashMap::default();
+        let mut slot_by_act: FxHashMap<ActivationId, ActivationState> = FxHashMap::default();
         let mut lo = self.activations[&call_id].lo.clone();
         let mut hi = self.activations[&call_id].hi.clone();
         let mut extra_axes = self.activations[&call_id].axes.clone();
@@ -555,14 +519,18 @@ impl Board {
         let mut tip_new: Option<(Position, PhaseId, u32, u32)> = None;
         for (k, &(cid, phase_id, lap)) in new_slots.iter().enumerate() {
             let step = base_step + k as u32;
-            let slot = CoveredSlot { phase_id, lap, step };
-            slot_by_act.insert(cid, slot);
+            let state = ActivationState {
+                activation_id: call_id,
+                neuron_id: call_neuron,
+                phase_id,
+                lap,
+                step,
+            };
+            slot_by_act.insert(cid, state);
             if let Some(child) = self.activations.get_mut(&cid) {
                 let age = (frame_no - child.pos[0] as i64).max(0) as u32;
-                child.covered_by = Some(call_id);
-                child.covered_by_neuron = Some(call_neuron);
+                child.covered_by = Some(state);
                 child.covered_at = Some(age);
-                child.covered_slot = Some(slot);
                 let dlen = lo.len().max(child.lo.len()).max(hi.len()).max(child.hi.len());
                 lo = Position::make(dlen, |d| lo[d].min(child.lo[d]));
                 hi = Position::make(dlen, |d| hi[d].max(child.hi[d]));
@@ -637,22 +605,10 @@ impl Board {
 
             if a_in && b_in {
                 if let Some(sa) = a_new {
-                    edge.end_a.push(ActivationState {
-                        activation_id: call_id,
-                        neuron_id: call_neuron,
-                        phase_id: sa.phase_id,
-                        lap: sa.lap,
-                        step: sa.step,
-                    });
+                    edge.end_a.push(sa);
                 }
                 if let Some(sb) = b_new {
-                    edge.end_b.push(ActivationState {
-                        activation_id: call_id,
-                        neuron_id: call_neuron,
-                        phase_id: sb.phase_id,
-                        lap: sb.lap,
-                        step: sb.step,
-                    });
+                    edge.end_b.push(sb);
                 }
                 let snap = edge.snapshot();
                 absorbed.push(snap);
@@ -664,13 +620,7 @@ impl Board {
                 }
             } else if let Some(sa) = a_new {
                 let other_act = top_b;
-                edge.end_a.push(ActivationState {
-                    activation_id: call_id,
-                    neuron_id: call_neuron,
-                    phase_id: sa.phase_id,
-                    lap: sa.lap,
-                    step: sa.step,
-                });
+                edge.end_a.push(sa);
                 self.edges_by_act.entry(call_id).or_default().push(eid);
                 if self.activations.get(&other_act).map_or(false, |a| a.activated) {
                     lifted_peers.push((eid, other_act));
@@ -680,13 +630,7 @@ impl Board {
                 }
             } else if let Some(sb) = b_new {
                 let other_act = top_a;
-                edge.end_b.push(ActivationState {
-                    activation_id: call_id,
-                    neuron_id: call_neuron,
-                    phase_id: sb.phase_id,
-                    lap: sb.lap,
-                    step: sb.step,
-                });
+                edge.end_b.push(sb);
                 self.edges_by_act.entry(call_id).or_default().push(eid);
                 if self.activations.get(&other_act).map_or(false, |a| a.activated) {
                     lifted_peers.push((eid, other_act));

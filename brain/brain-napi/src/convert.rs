@@ -247,7 +247,7 @@ pub(crate) fn describe_activation(
         covers: a.covers.iter().filter_map(|cid| ref_map.get(cid).cloned()).collect(),
         coverers: a
             .covered_by
-            .and_then(|cid| ref_map.get(&cid).cloned())
+            .and_then(|parent| ref_map.get(&parent.activation_id).cloned())
             .into_iter()
             .collect(),
         fired_by: if a.kind == NeuronKind::Inter {

@@ -20,4 +20,4 @@ pub use activation::Activation;
 pub use activation_state::ActivationState;
 pub use board::Board;
 pub use edge::Edge;
-pub use types::{CoveredSlot, FrameRec, Inference};
+pub use types::{FrameRec, Inference};

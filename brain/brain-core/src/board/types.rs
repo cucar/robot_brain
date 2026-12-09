@@ -17,15 +17,6 @@ pub struct Inference {
     pub struck: bool,
 }
 
-/// Slot metadata saved on a child activation when covered by a Call,
-/// so newly arriving temporal edges in later frames can build the child's full lifted stack.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub struct CoveredSlot {
-    pub phase_id: PhaseId,
-    pub lap: u32,
-    pub step: u32,
-}
-
 /// Per-frame record retained on the board for retention pruning and reward attribution.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FrameRec {

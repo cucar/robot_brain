@@ -6,7 +6,7 @@ This document tracks **concrete coding bugs and invariant defects** in the curre
 - **Runtime performance bottlenecks** (correctness-preserving speedups) → [docs/performance.md](performance.md)
 - **Rule:** Do not modify Rust code without explicit user approval for each specific bug fix.
 
-*(Old Bugs #4 [`reach_t` miscomputation], #7 [`infer_board()` skipping `< fno`], #10 [`expansion.rs` `find_def_and_anchor` fallback], and Bug 5 [pruning edges on `base_a`/`base_b` — confirmed intentional so stale touch-point edges do not accumulate between long-running cycles] were removed.)*
+*(Old Bugs #4 [`reach_t` miscomputation], #7 [`infer_board()` skipping `< fno`], #10 [`expansion.rs` `find_def_and_anchor` fallback], old Bug 5 [pruning edges on `base_a`/`base_b` — confirmed intentional so stale touch-point edges do not accumulate between long-running cycles], and old Bug 6 [missing `covered_slot` fallback — eliminated by collapsing `covered_by` + `covered_by_neuron` + `covered_slot` into `covered_by: Option<ActivationState>`] were removed.)*
 
 ---
 
@@ -118,23 +118,6 @@ This document tracks **concrete coding bugs and invariant defects** in the curre
      `try_inline_merge_child` updates `parent.def` and `Neuron.history` but leaves live `Board` Calls and active `Edge` stacks carrying `child` and `parent`'s old `parent_child_phase`. Per `R54`, live Calls and active edges must be rewritten immediately in place.
   4. **Orphaned reward phases on `parent`:**
      When `parent_child_phase` is replaced by `mapped_p_i`, remap `holder_phase` on `parent`'s `Observation.rewards` alongside `edges` and `inner`.
-
----
-
-## Bug 6 — Silent Fallback to Parent Tip Phase When `covered_slot` Is Missing
-
-- **Location:** [brain/brain-core/src/board.rs](../brain/brain-core/src/board.rs#L343-L348)
-- **What the code does:**
-  ```rust
-  let slot = cur.covered_slot.unwrap_or(CoveredSlot {
-      phase_id: parent.phase_id,
-      lap: parent.lap,
-      step: parent.step,
-      proportion: None,
-  });
-  ```
-- **Why this is a bug:** Every covered activation (`cur.covered_by.is_some()`) MUST have `cur.covered_slot.is_some()` set when covered (`cover_new_call` line 651, `extend_live_call` line 770). Silently substituting the parent's *tip* `(phase_id, lap, step)` masks invariant corruption and fabricates wrong lifted edge stacks whenever `covered_slot` is accidentally unset.
-- **Proposed fix:** Replace the silent fallback with `debug_assert!(cur.covered_slot.is_some(), ...)` / `expect(...)` (or skip/error explicitly if a corrupt backup is loaded).
 
 ---
 

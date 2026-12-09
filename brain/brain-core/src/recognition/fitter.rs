@@ -545,8 +545,8 @@ fn fit_extend_non_advancing_call(
 
     let mut covered_phases: FxHashSet<PhaseId> = FxHashSet::default();
     for &cid in &call.covers {
-        if let Some(slot) = board.act(cid).and_then(|a| a.covered_slot) {
-            covered_phases.insert(slot.phase_id);
+        if let Some(parent_state) = board.act(cid).and_then(|a| a.covered_by) {
+            covered_phases.insert(parent_state.phase_id);
         }
     }
     covered_phases.insert(call.phase_id);

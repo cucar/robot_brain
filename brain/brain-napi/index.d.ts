@@ -60,7 +60,7 @@ export interface RewardSpec {
   frames?: number
 }
 /** One output for the frame ahead: a dimension's winning value at a position. */
-export interface WinnerOut {
+export interface OutputSpec {
   dim: number
   bucket: number
   position: Array<number>
@@ -164,7 +164,7 @@ export declare class Brain {
   /** The channels declared, in id order. */
   listChannels(): Array<ChannelOut>
   /** Process one frame: what was reported and what ran, with the rewards; returns the output for the frame ahead. */
-  processFrame(inputs: Array<InputSpec>, rewards: Array<RewardSpec>): Array<WinnerOut>
+  processFrame(inputs: Array<InputSpec>, rewards: Array<RewardSpec>): Array<OutputSpec>
   /** Clear every open activation; keep the dictionary and the connections. */
   resetContext(): void
   /** The counts of the last frame. */

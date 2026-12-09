@@ -171,8 +171,11 @@ impl Brain {
                     a.covered_at
                 } else {
                     // For a past tip of a live Call, it was only covered if the Call itself got covered
-                    a.covered_by.and_then(|cid| {
-                        self.thalamus.board.act(cid).map(|c| (c.opened_at - st_f).max(0) as u32)
+                    a.covered_by.and_then(|parent| {
+                        self.thalamus
+                            .board
+                            .act(parent.activation_id)
+                            .map(|c| (c.opened_at - st_f).max(0) as u32)
                     })
                 };
                 if covered_at_stance.map_or(false, |c| c < age) {

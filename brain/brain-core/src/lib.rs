@@ -22,7 +22,7 @@ mod recognition;
 #[cfg(test)]
 mod tests;
 
-pub use crate::board::{Activation, ActivationState, Board, CoveredSlot, Edge, FrameRec, Inference};
+pub use crate::board::{Activation, ActivationState, Board, Edge, FrameRec, Inference};
 pub use crate::brain::{Brain, DictionaryEntry, FrameStats, Output};
 pub use crate::core::{Axes, EdgeSnapshot, Offset, Policy, Position};
 pub use crate::dictionary::{match_oriented, match_snap_either, FuncDef, FuncRelation};

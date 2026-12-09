@@ -79,7 +79,7 @@ impl Brain {
             }
             // Walk up the 1-to-1 `covered_by` ancestor chain (R48)
             let mut silenced: Vec<DimensionId> = Vec::new();
-            let mut cur = self.thalamus.board.act(aid).and_then(|a| a.covered_by);
+            let mut cur = self.thalamus.board.act(aid).and_then(|a| a.covered_by).map(|p| p.activation_id);
             let mut depth = 0usize;
             while let Some(parent_id) = cur {
                 depth += 1;
@@ -101,7 +101,7 @@ impl Brain {
                         silenced.push(d);
                     }
                 }
-                cur = self.thalamus.board.act(parent_id).and_then(|a| a.covered_by);
+                cur = self.thalamus.board.act(parent_id).and_then(|a| a.covered_by).map(|p| p.activation_id);
             }
 
             let kept: Vec<(NeuronId, Position, f64, f64)> = preds
