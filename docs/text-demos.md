@@ -29,7 +29,7 @@ right 8520/33053 | neurons 2199 alive of 9120 | patterns 1943 | heights [2196, 3
 
 The text is 33,054 bytes. The share of bytes said right climbs every episode, from 23.00% to 25.78% in five, and is
 still climbing at the fifth; the dictionary grows by 301, 372, 283 and 339 functions from one episode to the next. The
-last line counts the living neurons by height: 2,196 at height 0 and 3 at height 1. The run takes about 2¾ minutes.
+last line counts the living neurons by height: 2,196 at height 0 and 3 at height 1. The run takes about 1½ minutes.
 
 ---
 

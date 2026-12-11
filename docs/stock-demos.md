@@ -161,7 +161,7 @@ All ten stocks climb together: in lap 5 nine of them are right on 78–81% of th
 its listing in 2020, on 89%. The trader's return per bar and its Sharpe ratio climb with them. The first lap's profit
 is $13,748,013 (ROI +91,653%); from there the profit compounds within each lap past any real figure, so the
 per-frame return and the Sharpe ratio are the numbers to read. This is memorization of the history the brain trades
-on, not a forward return. The run takes about 6 minutes.
+on, not a forward return. The run takes about 16 minutes.
 
 ## Stock Sequence Memorization
 

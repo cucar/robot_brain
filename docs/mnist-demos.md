@@ -56,11 +56,11 @@ The options:
 **Expected output of the 14×14 run (`--silent-black`, 5,000 train / 10,000 test):**
 ```
 EPISODE 1 | dictionary changed | functions 966 | right 1506/5000 | calls on the apex per image 3.4
-TEST after episode 1 | 10000 unseen images, learning off | spoke 10000 | right 2947 (29.5%) | calls on the apex per image 3.4 | 7s
+TEST after episode 1 | 10000 unseen images, learning off | spoke 10000 | right 2947 (29.5%) | calls on the apex per image 3.4 | 12s
 ```
 
-**29.5% on the held-out test set from 5,000 training images**, one pass (`966` functions, training takes about 2 minutes
-and frozen evaluation on 10,000 test images takes about 7 seconds).
+**29.5% on the held-out test set from 5,000 training images**, one pass (`966` functions; training takes about 34 seconds
+and frozen evaluation on 10,000 test images about 12 seconds).
 
 ---
 
@@ -70,8 +70,8 @@ Each row is one training pass with `--silent-black`, then a frozen evaluation on
 
 | image | training images | test images | held-out test | train pass | evaluation | functions |
 | --- | --- | --- | --- | --- | --- | --- |
-| 14×14 | 5,000 (500 per digit) | 10,000 | **29.5%** | about 115 s | about 7 s (about 0.7 ms an image) | 966 |
-| 28×28 | 1,000 (100 per digit) | 2,000 | **18.2%** | about 36 s | about 5 s (about 2.5 ms an image) | 407 |
+| 14×14 | 5,000 (500 per digit) | 10,000 | **29.5%** | about 34 s | about 12 s (about 1.2 ms an image) | 966 |
+| 28×28 | 1,000 (100 per digit) | 2,000 | **18.2%** | about 8 s | about 5 s (about 2.5 ms an image) | 407 |
 
 ```bash
 node apps/mnist/jobs/test.js --image-size 28 --silent-black --per-class 100 --max-test-images 2000
@@ -121,7 +121,7 @@ Learning the digits two at a time builds a dictionary of similar size to learnin
 
 The split run prints its figure on the line `TEST after task 4`, and the regular run on `TEST after episode 1`.
 
-The split run takes about 5½ minutes (`2s` test). The regular run takes about 6½ minutes (`2s` test).
+The split run takes about 1½ minutes (`2s` test). The regular run takes about 1¾ minutes (`2s` test).
 
 **Literature baselines:** naive backprop ~20%, EWC / regularization methods ~20–25%, replay-based methods 70–90% (but
 they store and replay old examples), joint-training upper bound ~98%. Citations: van de Ven & Tolias 2019; Hsu et al.
