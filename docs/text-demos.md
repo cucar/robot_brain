@@ -19,18 +19,17 @@ episode, and `--describe <letters>` prints the dictionary and the letters' neuro
 
 **Expected output:**
 ```
-EPISODE 1 | right 12328/33053 (37.30%) | functions 2009
-EPISODE 2 | right 13314/33053 (40.28%) | functions 2692
-EPISODE 3 | right 13946/33053 (42.19%) | functions 3295
-EPISODE 4 | right 14740/33053 (44.60%) | functions 3805
-EPISODE 5 | right 15463/33053 (46.78%) | functions 4230
-right 15463/33053 | neurons 4486 alive of 24623 | patterns 4230 | heights [4462, 12, 5, 3, 3, 1]
+EPISODE 1 | right 7602/33053 (23.00%) | functions 648
+EPISODE 2 | right 7737/33053 (23.41%) | functions 949
+EPISODE 3 | right 8093/33053 (24.48%) | functions 1321
+EPISODE 4 | right 8322/33053 (25.18%) | functions 1604
+EPISODE 5 | right 8520/33053 (25.78%) | functions 1943
+right 8520/33053 | neurons 2199 alive of 9120 | patterns 1943 | heights [2196, 3]
 ```
 
-The text is 33,054 bytes. The share of bytes said right climbs every episode, from 37.30% to 46.78% in five, and is
-still climbing at the fifth; the dictionary grows by 683, 603, 510 and 425 functions from one episode to the next. The
-last line counts the living neurons by height: 4,462 at height 0, 12 at height 1, 5 at height 2, 3 at
-height 3, 3 at height 4 and 1 at height 5. The run takes about 2¾ minutes.
+The text is 33,054 bytes. The share of bytes said right climbs every episode, from 23.00% to 25.78% in five, and is
+still climbing at the fifth; the dictionary grows by 301, 372, 283 and 339 functions from one episode to the next. The
+last line counts the living neurons by height: 2,196 at height 0 and 3 at height 1. The run takes about 2¾ minutes.
 
 ---
 

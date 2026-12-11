@@ -55,14 +55,12 @@ The options:
 
 **Expected output of the 14×14 run (`--silent-black`, 5,000 train / 10,000 test):**
 ```
-EPISODE 1 | dictionary changed | functions 957 | right 1520/5000 | calls on the apex per image 3.4
-TEST after episode 1 | 10000 unseen images, learning off | spoke 10000 | right 3024 (30.2%) | calls on the apex per image 3.4 | 7s
+EPISODE 1 | dictionary changed | functions 966 | right 1506/5000 | calls on the apex per image 3.4
+TEST after episode 1 | 10000 unseen images, learning off | spoke 10000 | right 2947 (29.5%) | calls on the apex per image 3.4 | 7s
 ```
 
-**30.2% on the held-out test set from 5,000 training images**, one pass (`957` functions, training takes about 2 minutes
-and frozen evaluation on 10,000 test images takes about 7 seconds). *(Regression from 56.9% on the previous build —
-largely driven by Bug #3 `is_self_cycle` in [bugs.md](bugs.md) sealing bars of different lengths into dead-end 1-bead
-cycles so 893 of 957 functions stay at 1 relation.)*
+**29.5% on the held-out test set from 5,000 training images**, one pass (`966` functions, training takes about 2 minutes
+and frozen evaluation on 10,000 test images takes about 7 seconds).
 
 ---
 
@@ -72,8 +70,8 @@ Each row is one training pass with `--silent-black`, then a frozen evaluation on
 
 | image | training images | test images | held-out test | train pass | evaluation | functions |
 | --- | --- | --- | --- | --- | --- | --- |
-| 14×14 | 5,000 (500 per digit) | 10,000 | **30.2%** | about 115 s | about 7 s (about 0.7 ms an image) | 957 |
-| 28×28 | 1,000 (100 per digit) | 2,000 | **18.3%** | about 36 s | about 5 s (about 2.5 ms an image) | 424 |
+| 14×14 | 5,000 (500 per digit) | 10,000 | **29.5%** | about 115 s | about 7 s (about 0.7 ms an image) | 966 |
+| 28×28 | 1,000 (100 per digit) | 2,000 | **18.2%** | about 36 s | about 5 s (about 2.5 ms an image) | 407 |
 
 ```bash
 node apps/mnist/jobs/test.js --image-size 28 --silent-black --per-class 100 --max-test-images 2000
@@ -114,13 +112,12 @@ node apps/mnist/jobs/test.js --image-size 14 --silent-black --per-class 1000 --m
 
 | training on the same 10,000 images (`--silent-black`) | right, of the same 2,000 test images | functions |
 |---|---|---|
-| regular, the digits mixed | 615 (30.8%) | 1,631 |
-| split, two digits at a time | 526 (26.3%) | 1,720 |
-| **forgetting** | 89 (**4.5 points**) | |
+| regular, the digits mixed | 552 (27.6%) | 1,643 |
+| split, two digits at a time | 430 (21.5%) | 1,728 |
+| **forgetting** | 122 (**6.1 points**) | |
 
-Learning the digits two at a time builds a dictionary of similar size to learning them mixed, and loses 89 of the
-615 answers (**4.5 points** forgetting, vs. 7.5 points on the previous build — though headline accuracy is regressed
-from 52.9% / 45.4% due to the open Wavefront bugs in [bugs.md](bugs.md)).
+Learning the digits two at a time builds a dictionary of similar size to learning them mixed, and loses 122 of the
+552 answers (**6.1 points** forgetting).
 
 The split run prints its figure on the line `TEST after task 4`, and the regular run on `TEST after episode 1`.
 
@@ -158,7 +155,7 @@ The collapse: 94.5% (joint) -> 19.4% (sequential), a 75pp drop to the ~20% chanc
 Each task hits ~98–99% the moment it is trained, then drops to **0%** as the next task overwrites those weights.
 
 By the measure above, the MLP forgets 75 points: 94.5% trained on all ten digits at once, 19.6% trained in turn. The
-brain forgets 4.5 points: 30.8% with the digits mixed, 26.3% in turn.
+brain forgets 6.1 points: 27.6% with the digits mixed, 21.5% in turn.
 
 ---
 

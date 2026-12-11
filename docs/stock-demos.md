@@ -33,11 +33,12 @@ node apps/stocks/jobs/synthetic-extended-test.js
 
 **Expected output:**
 ```
-CYCLE 20 | neurons 15 | functions 11 | highest call level in the cycle 4 | the dictionary last changed at frame 231 | right KGC 91.67%
-inference KGC: right 197 of 238 | every bar right from cycle never
+CYCLE 20 | neurons 6 | functions 2 | highest call level in the cycle 2 | the dictionary last changed at frame 57 | right KGC 100.00%
+inference KGC: right 225 of 238 | every bar right from cycle 7
 ```
 
-197 of 238 bars right (82.8%), settling at 11/12 (91.7%) per lap from cycle 15 on.
+225 of 238 bars right (94.5%): every bar is right from lap 7 on, and the dictionary settles at frame 57 with two
+functions.
 
 ## The six-bar lap
 
@@ -67,13 +68,14 @@ node apps/stocks/jobs/multi-channel-test.js
 
 **Expected output:**
 ```
-CYCLE 20 | neurons 34 | functions 22 | highest call level in the cycle 5 | the dictionary last changed at frame 238 | right KGC 83.33%, GLD 83.33%, SPY 83.33%
-inference KGC: right 204 of 239 | every bar right from cycle never
-inference GLD: right 200 of 239 | every bar right from cycle never
-inference SPY: right 196 of 239 | every bar right from cycle never
+CYCLE 20 | neurons 25 | functions 13 | highest call level in the cycle 5 | the dictionary last changed at frame 150 | right KGC 100.00%, GLD 100.00%, SPY 100.00%
+inference KGC: right 223 of 239 | every bar right from cycle 13
+inference GLD: right 224 of 239 | every bar right from cycle 14
+inference SPY: right 217 of 239 | every bar right from cycle 16
 ```
 
-600 of 717 bars right (83.7%) over the run.
+664 of 717 bars right (92.6%) over the run. Every bar of all three stocks is right from lap 16 on, and the dictionary
+settles at frame 150 with 13 functions.
 
 ### More laps
 
@@ -130,12 +132,13 @@ Over seeds 1 to 10, against the brain's single pass over the same ten stocks wit
 
 | settings | random: profit, seeds 1–10 | random: Sharpe | the brain, first pass | beats |
 |---|---|---|---|---|
-| one stock at a time, no cost, without volume | $7,819 to $2,625,508 (middle about $68,000) | −0.08 to 0.58 | $590,561, Sharpe 0.22 | 9 of 10 seeds |
-| three stocks, 0.02% cost, with volume | −$6,883 to $915,496 (middle about $15,000) | −0.22 to 0.44 | $181,521, Sharpe 0.19 | 9 of 10 seeds |
+| one stock at a time, no cost, without volume | $7,819 to $2,625,508 (middle about $68,000) | −0.08 to 0.58 | $13,748,013, Sharpe 0.45 | 10 of 10 seeds |
+| three stocks, 0.02% cost, with volume | −$6,883 to $915,496 (middle about $15,000) | −0.22 to 0.44 | $848,355, Sharpe 0.39 | 9 of 10 seeds |
 
 The coin owns at most one stock in either row; the settings are the brain's, and the cost is the coin's too. On its
-first pass the brain earns more than most coins but not more than a lucky one: with daily moves right half the
-time, its single-pass profit is within the range chance gives. Each random run takes under a second.
+first pass the brain earns more than every coin in the first row and nine of ten in the second. Seed 4's Sharpe ratio
+is higher than the brain's in both rows: with daily moves right about half the time, the brain's first pass is not
+yet clear of what chance gives. Each random run takes under a second.
 
 ## Action Learning in Low Accuracy
 
@@ -148,16 +151,15 @@ node apps/stocks/jobs/test.js --symbols SO,VALE,STLD,GOOGL,MU,PLTR,UUUU,PFE,CRM,
 
 | lap | right, average of the ten | Sharpe | per-frame return | trades |
 |---|---|---|---|---|
-| 1 | 50.49% | 0.22 | +0.069% | 9,064 |
-| 2 | 53.46% | 2.00 | +0.453% | 9,185 |
-| 3 | 58.49% | 3.78 | +0.836% | 9,176 |
-| 4 | 67.05% | 6.18 | +1.551% | 9,192 |
-| 5 | 77.62% | 8.88 | +2.292% | 9,157 |
+| 1 | 50.60% | 0.45 | +0.127% | 8,474 |
+| 2 | 53.11% | 1.06 | +0.240% | 8,588 |
+| 3 | 62.22% | 4.37 | +0.999% | 8,351 |
+| 4 | 72.18% | 6.84 | +1.695% | 8,170 |
+| 5 | 80.59% | 8.30 | +2.240% | 8,247 |
 
-All ten stocks climb together: in lap 5 every one is right on 76–80% of its bars. The trader's return per bar and its
-Sharpe ratio climb with them, and ahead of the share right: at 53.46% right in lap 2 the Sharpe ratio is already 2.00.
-The first lap's
-profit is $590,561 (ROI +3,937%); from there the profit compounds within each lap past any real figure, so the
+All ten stocks climb together: in lap 5 nine of them are right on 78–81% of their bars, and PLTR, graded only from
+its listing in 2020, on 89%. The trader's return per bar and its Sharpe ratio climb with them. The first lap's profit
+is $13,748,013 (ROI +91,653%); from there the profit compounds within each lap past any real figure, so the
 per-frame return and the Sharpe ratio are the numbers to read. This is memorization of the history the brain trades
 on, not a forward return. The run takes about 6 minutes.
 
@@ -178,12 +180,8 @@ node apps/stocks/jobs/test.js --symbols KGC,GOLD,SPY --episodes 5 --volume
 | 4 | 55.16% | 54.91% | 58.78% | 1.84 | 1,420 |
 | 5 | 57.98% | 57.83% | 58.48% | 2.64 | 1,546 |
 
-**Note (known regression on current Wavefront core):** This benchmark is currently **regressed**
-compared to the previous build (`83.51% / 86.08% / 81.87%`, Sharpe `8.77`, `4,576` functions in ~6 min). Here the
-dictionary grows without mid-run collapse (`785 → 1,546` functions), but accuracy still only reaches `58–59%` by lap 5
-(Sharpe `2.64`), due to the open temporal issues tracked in [algorithm-updates.md](algorithm-updates.md) and
-[bugs.md](bugs.md). The run takes about 6 minutes. GOLD is graded only on its real bars, 15,234 over the five laps,
-against 26,864 for KGC and SPY.
+The share right climbs over the laps, from 51–54% in lap 1 to 58–59% in lap 5. The run takes about 6 minutes. GOLD is
+graded only on its real bars, 15,233 over the five laps, against 26,864 for KGC and SPY.
 
 Without `--volume` the fifth lap ends at 54.66%, 53.82% and 53.69%, with 781 functions, in about 3 minutes. The
 volume gives the brain more to tell one day from another, and it memorizes the history faster.
@@ -192,14 +190,27 @@ volume gives the brain more to tell one day from another, and it memorizes the h
 
 ## Downloading Fresh Stock Data
 
-To download new data or different timeframes, you need a free [Alpaca](https://alpaca.markets) account:
+The included `1D` data covers about 21 years and is enough to reproduce every demo above. Two downloaders fetch new
+data; each writes JSON bars into `apps/stocks/data/<timeframe>`, and `setup.js` turns them into the CSV files the
+jobs read.
+
+**Daily bars, no account:** `download-yahoo.js` reads Yahoo Finance's public daily history, decades back, adjusted for
+splits and dividends.
+
+```bash
+node apps/stocks/jobs/download-yahoo.js --timeframe 1D --start 2006-12-11 --end 2026-12-09 --symbols SPY,QQQ,GLD
+node apps/stocks/jobs/setup.js --timeframe 1D --start 2006-12-11 --end 2026-12-09 --symbols SPY,QQQ,GLD
+```
+
+**Intraday bars:** `download-alpaca.js` needs a free [Alpaca](https://alpaca.markets) account:
 
 1. Sign up at [alpaca.markets](https://alpaca.markets) (free paper trading account)
 2. Get your API key and secret from the dashboard
 3. Add them to `apps/stocks/.env` (copy `apps/stocks/.env.example`)
 4. Run the downloader for the symbols and timeframe you want
 
-The included `1D` data covers ~21 years and is enough to reproduce every demo above without an account.
+The two report volume differently, so a data folder holds bars from one of them only. The jobs do not line dates up
+across stocks: download the stocks of one run together, over the same dates.
 
 The six-bar lap, the laps of the table above, the trading run and the sequence memorization are also benchmarks (see
 [Benchmarks](../README.md#benchmarks)).
@@ -250,15 +261,15 @@ with `download-yahoo.js` and set up with `setup.js`:
 | folder | `--timeframe` | symbols |
 |---|---|---|
 | `apps/stocks/data/etf` | `etf` | SPY, QQQ, GLD, SLV, GDX, XLE, XLF, XLV, XLU, TLT |
-| `apps/stocks/data/sectors` | `sectors` | the nine sector ETFs XLK, XLF, XLE, XLV, XLI, XLY, XLP, XLU, XLB; GLD (gold), TLT (long Treasury bonds), UUP (the US dollar index) |
+| `apps/stocks/data/sectors` | `sectors` | the nine original sector ETFs XLK, XLF, XLE, XLV, XLI, XLY, XLP, XLU, XLB; GLD (gold), TLT (long Treasury bonds), UUP (the US dollar index) |
 
-UUP was listed in March 2007, so its first 54 days are filled.
+UUP's history starts in March 2007, so its first 54 days are filled.
 
 Three flags of `test.js` serve these runs; each is off by default, and the benchmarks leave them off:
 
 | flag | what it does |
 |---|---|
-| `--values` | prints a `VALUE` line every frame: the trader's value, the cost it has paid, and its trades |
+| `--values` | prints a `VALUE` line every frame: the trader's value, the cost it has paid, its trades, and the stocks it holds |
 | `--move-buckets 4` | splits each stock's move into four buckets: big down, small down, small up, big up |
 | `--skip-negative-estimates` | the trader keeps out of a stock whose own has a negative estimate |
 
@@ -280,7 +291,7 @@ node apps/stocks/jobs/test.js --timeframe sectors --symbols XLK,XLF,XLE,XLV,XLI,
 | `sectors`, all twelve | +271% | 6.8% | +489% (9.3%) | 0.10 | $28,604 | 23,844 |
 
 Each symbol is right on 49.5% to 54.1% of its bars. The trader makes about 1,200 trades a year, and at 0.02% the cost
-takes more than the brain earns over equal hold. A twelve-symbol lap takes about 7 minutes.
+takes more than the brain earns over equal hold. A twelve-symbol lap takes about 10 minutes.
 
 ### Transaction cost
 
@@ -325,12 +336,16 @@ of it, and 0.02% loses 2.5 points.
 
 Nested sets from the twelve, no cost, with three holdings at most and with one:
 
-| set | 3 holdings | per year | Sharpe | trades | 1 holding | per year | Sharpe | trades | equal hold per year |
-|---|---|---|---|---|---|---|---|---|---|
-| 3: XLK, XLF, XLE | +7,833% | 24.4% | 0.80 | 12,600 | +8,706% | 25.1% | 0.72 | 5,871 | 11.0% |
-| 5: and XLV, TLT | +1,763% | 15.7% | 0.56 | 18,005 | +3,374% | 19.4% | 0.56 | 7,324 | 10.0% |
-| 8: and XLI, XLP, GLD | +2,087% | 16.7% | 0.63 | 22,613 | +2,193% | 16.9% | 0.48 | 8,387 | 9.8% |
-| 12: all | +1,361% | 14.3% | 0.53 | 24,227 | +1,909% | 16.2% | 0.45 | 8,621 | 9.3% |
+| set | holdings | the brain | per year | Sharpe | trades | equal hold per year |
+|---|---|---|---|---|---|---|
+| 3: XLK, XLF, XLE | 3 | +7,833% | 24.4% | 0.80 | 12,600 | 11.0% |
+| | 1 | +8,706% | 25.1% | 0.72 | 5,871 | |
+| 5: and XLV, TLT | 3 | +1,763% | 15.7% | 0.56 | 18,005 | 10.0% |
+| | 1 | +3,374% | 19.4% | 0.56 | 7,324 | |
+| 8: and XLI, XLP, GLD | 3 | +2,087% | 16.7% | 0.63 | 22,613 | 9.8% |
+| | 1 | +2,193% | 16.9% | 0.48 | 8,387 | |
+| 12: all | 3 | +1,361% | 14.3% | 0.53 | 24,227 | 9.3% |
+| | 1 | +1,909% | 16.2% | 0.45 | 8,621 | |
 
 Every set earns more than its equal hold. One holding earns as much or more than three, with a Sharpe ratio as high
 or lower, on about a third of the trades. The three-symbol set's lead comes mostly from two years: 2008 (+81.5%, while
@@ -352,7 +367,7 @@ D, E and F mix them:
 | C: GLD, TLT, UUP | +194% | 5.5% | 5.5% | 0.0 | 0.04 | 50.2% |
 
 The result depends on the symbols far more than on how many there are. XLK, XLF and XLE stand apart; the median of
-the seven sets is 10.5% a year. The sets with gold, bonds and the dollar are right on about half their bars and earn
+the seven sets is 10.5% a year. The two sets with the dollar, C and F, are right on about half their bars and earn
 no more than their equal hold. A three-symbol lap takes about a minute and a half.
 
 ### Four move buckets
@@ -361,10 +376,12 @@ With `--move-buckets 4`, a move is big when it is larger than the median size of
 it; the first bar is small, and a filled bar is left out of the median. The volume, the action, the reward, and the
 grading of right and wrong stay as they are. No cost, three holdings at most:
 
-| set | 4 buckets | per year | Sharpe | right, average | 2 buckets | per year | Sharpe | right, average |
-|---|---|---|---|---|---|---|---|---|
-| XLK, XLF, XLE | +2,144% | 16.8% | 0.52 | 51.7% | +7,833% | 24.4% | 0.80 | 51.9% |
-| all twelve | +1,147% | 13.4% | 0.49 | 51.3% | +1,361% | 14.3% | 0.53 | 51.4% |
+| set | buckets | the brain | per year | Sharpe | right, average |
+|---|---|---|---|---|---|
+| XLK, XLF, XLE | 4 | +2,144% | 16.8% | 0.52 | 51.7% |
+| | 2 | +7,833% | 24.4% | 0.80 | 51.9% |
+| all twelve | 4 | +1,147% | 13.4% | 0.49 | 51.3% |
+| | 2 | +1,361% | 14.3% | 0.53 | 51.4% |
 
 Four buckets leave the share right where it was and earn less in both sets.
 
@@ -374,10 +391,12 @@ An action's estimate is the reward the brain expects of it. An own wins when its
 it can win with a negative estimate when out's is lower still. With `--skip-negative-estimates` the trader keeps out
 of such a stock. No cost, three holdings at most:
 
-| set | keeping out | per year | Sharpe | trades | owning every own | per year | Sharpe | trades |
-|---|---|---|---|---|---|---|---|---|
-| XLK, XLF, XLE | +6,965% | 23.7% | 0.80 | 12,005 | +7,833% | 24.4% | 0.80 | 12,600 |
-| all twelve | +1,377% | 14.4% | 0.53 | 23,885 | +1,361% | 14.3% | 0.53 | 24,227 |
+| set | negative estimates | the brain | per year | Sharpe | trades |
+|---|---|---|---|---|---|
+| XLK, XLF, XLE | kept out | +6,965% | 23.7% | 0.80 | 12,005 |
+| | owned | +7,833% | 24.4% | 0.80 | 12,600 |
+| all twelve | kept out | +1,377% | 14.4% | 0.53 | 23,885 |
+| | owned | +1,361% | 14.3% | 0.53 | 24,227 |
 
 The share right is the same with and without the flag. The owns with a negative estimate earn about as much as they
 lose.
