@@ -1,25 +1,23 @@
-/// Connect and Infer calls (§7, R31, R33, R36, R37).
+/// Recording outcomes (§7.1, R31, R32, R33).
 ///
-/// Connections are keyed directly by `(holder_phase, target_neuron, target_phase, offset)` —
-/// independent of `lap` (`D25`) and with zero `Sym`/`SYM_CALL` indirection.
-/// Past->future edges between adjacent base pairs already append live into `HistoryRow.edges`
-/// during `recognize_frame()`, so `connect_board()` handles only connections and reward shares.
-
-use std::sync::Arc;
+/// Outcomes are keyed by `(holder_phase, target, offset)` — independent of `lap`
+/// (`D25`) — and live on the holder's own `Observation`, so they leave with it when `H` evicts it.
+/// Past->future edges between adjacent base pairs already append live into `Observation.edges`
+/// during `recognize_frame()`, so this stage handles only apex outcomes and reward shares.
 
 use rustc_hash::FxHashMap;
 
 use super::types::ApexEntry;
-use crate::board::Activation;
 use crate::brain::Brain;
 use crate::core::{Axes, Offset, Position};
-use crate::storage::ConnectionWrite;
+use crate::storage::{OutcomeTarget, OutcomeWrite, RewardOutcome};
 use crate::types::*;
 
 impl Brain {
-    /// Share of this frame's rewards a connection targeting `target` takes (R33):
+    /// Share of this frame's rewards an outcome naming `target` takes (R33):
     /// every reward naming no channels, plus rewards naming the target's channel if it is a base action.
     fn share_reward(&self, rewards: &[Reward], target: NeuronId) -> f64 {
+
         let mut total = 0.0;
         let t = &self.thalamus.registry[target];
         for rw in rewards {
@@ -32,82 +30,40 @@ impl Brain {
         total
     }
 
-    /// Exact connection offset from holder `h` (standing at `holder_pos`) to target `(target_axes, target_pos)`
-    /// at time difference `age > 0` (`D25`); returns `None` if outside `h`'s spatial reach.
-    fn make_connection_offset(
-        &self,
-        h: &Activation,
+    /// Exact signed offset from a holder standing at `holder_pos` to a target at `target_pos`, `age` frames on (D25).
+    fn make_outcome_offset(
+        holder_axes: &Axes,
         holder_pos: &Position,
         target_axes: &Axes,
         target_pos: &Position,
         age: u32,
-    ) -> Option<Offset> {
-        for &d in h.axes.space() {
-            let d = d as usize;
-            if target_axes.has(d) && !h.sees_spatial(d, target_pos[d]) {
-                return None;
-            }
-        }
+    ) -> Offset {
+
         let dims = holder_pos.len().max(target_pos.len()).max(1);
-        Some(Offset::make(dims, |d| {
+        Offset::make(dims, |d| {
             if d == 0 {
                 age as i32
-            } else if h.axes.has(d) && target_axes.has(d) {
+            } else if holder_axes.has(d) && target_axes.has(d) {
                 target_pos[d] - holder_pos[d]
             } else {
                 0
             }
-        }))
+        })
     }
 
-    /// List what stood strong on the apex of an earlier frame `frame` (R31, R33).
-    fn list_stood_at(&self, frame: FrameNumber) -> Vec<ApexEntry> {
-        let mut out = Vec::new();
-        for a in self.thalamus.board.activations.values() {
-            if !a.strong {
-                continue;
-            }
-            if !(0..3).any(|h| self.policy.future[h][a.kind as usize]) {
-                continue;
-            }
-            // Active tip standing at `frame` and not covered on that same frame (`covered_at > 0` or uncovered)
-            if (a.pos[0] as FrameNumber) == frame && a.covered_at.map_or(true, |c| c > 0) {
-                out.push(ApexEntry {
-                    neuron: a.neuron,
-                    phase: a.phase_id,
-                    kind: a.kind,
-                    axes: a.axes.clone(),
-                    pos: a.pos.clone(),
-                });
-            }
-            // Prior tips of an in-place extended live Call that stood on `frame`
-            for (pt_f, pt_phase, pt_pos) in &a.past_tips {
-                if *pt_f == frame {
-                    out.push(ApexEntry {
-                        neuron: a.neuron,
-                        phase: *pt_phase,
-                        kind: a.kind,
-                        axes: a.axes.clone(),
-                        pos: pt_pos.clone(),
-                    });
-                }
-            }
-        }
-        out
-    }
+    /// §7.1: every strong alive activation (and each recent stance of an in-place extended live Call)
+    /// at age `1..=T` records the strong apex activations of this frame with their reward shares,
+    /// and takes the shares this frame's rewards pay to earlier frames (R31, R33).
+    /// Under `ActionPolicy::Nothing` it also records each action dimension in which nothing ran.
+    pub(crate) fn record_outcomes(&mut self) {
 
-    /// §7.1 Connect: every open strong activation (and recent past tips of extended live Calls) at
-    /// age `1..=reach_t` connects to strong apex activations of this frame (or once more to its
-    /// covering Call if covered this frame, D10), and applies reward shares for this frame and
-    /// earlier frames within reward spans (R31, R33).
-    pub(crate) fn connect_board(&mut self) {
         if !self.learning {
             return;
         }
         let fno = self.frame_no;
-        let span_default = self.max_reach_t.max(1) as u32;
+        let window = self.t.max(1) as i64;
 
-        // Strong apex activations standing at the current frame `fno`
+        // What stands strong on the apex of this frame.
         let apex: Vec<ApexEntry> = self
             .thalamus
             .board
@@ -122,7 +78,6 @@ impl Brain {
                 pos: b.pos.clone(),
             })
             .collect();
-
         let rewards: Vec<Reward> = self
             .thalamus
             .board
@@ -132,230 +87,147 @@ impl Brain {
             .map(|f| f.rewards.clone())
             .unwrap_or_default();
 
-        // What stood strong on earlier frames paid by channel-less rewards
-        let far = rewards
-            .iter()
-            .filter(|rw| rw.channels.is_empty())
-            .map(|rw| if rw.frames == 0 { span_default } else { rw.frames })
-            .max()
-            .unwrap_or(0);
-        let stood: Vec<Vec<ApexEntry>> = (1..far).map(|d| self.list_stood_at(fno - d as i64)).collect();
+        // Under `ActionPolicy::Nothing`, the action dimensions in which no action ran this frame.
+        let mut silent_dims: Vec<DimensionId> = Vec::new();
+        if self.policy.action == ActionPolicy::Nothing {
+            let mut ran: Vec<DimensionId> = self
+                .thalamus
+                .board
+                .activations
+                .values()
+                .filter(|b| b.strong && b.kind == NeuronKind::Action && (b.pos[0] as FrameNumber) == fno)
+                .filter_map(|b| self.thalamus.registry[b.neuron].dim)
+                .collect();
+            ran.sort_unstable();
+            silent_dims = self.dims.iter().filter(|d| d.kind == NeuronKind::Action).map(|d| d.id).collect();
+            silent_dims.retain(|dim| ran.binary_search(dim).is_err());
+        }
+        if apex.is_empty() && rewards.is_empty() && silent_dims.is_empty() {
+            return;
+        }
 
-        // Tuple: (holder_neuron, holder_phase, target_neuron, target_phase, offset, share)
-        let mut writes: Vec<(NeuronId, PhaseId, NeuronId, PhaseId, Offset, f64)> = Vec::new();
-        let mut shares: Vec<(NeuronId, PhaseId, NeuronId, PhaseId, Offset, f64)> = Vec::new();
+        // The base actions a scoped reward pays on each earlier frame it spans.
+        let mut ran_at: FxHashMap<FrameNumber, Vec<(ChannelId, NeuronId)>> = FxHashMap::default();
+        for fr in &self.thalamus.board.frames {
+            let ran: Vec<(ChannelId, NeuronId)> = fr
+                .actions_ran
+                .iter()
+                .filter_map(|&(ch, aid)| self.thalamus.board.act(aid).map(|a| (ch, a.neuron)))
+                .collect();
+            if !ran.is_empty() {
+                ran_at.insert(fr.no, ran);
+            }
+        }
 
+        let mut by_holder: FxHashMap<NeuronId, Vec<OutcomeWrite>> = FxHashMap::default();
+        let mut order: Vec<NeuronId> = Vec::new();
         for a in self.thalamus.board.activations.values() {
-            if !a.strong {
+
+            // Weak activations record nothing, and an activation covered on an earlier frame writes no more.
+            let Some(seq) = a.row_seq else {
+                continue;
+            };
+            if !a.strong || a.covered_frame.map_or(false, |covered| covered < fno) {
                 continue;
             }
 
-            // Collect all open stance points of `a`: its current tip (if age >= 1) plus any prior tips
-            // of an in-place extended temporal Call still within `reach_t`.
-            let mut stances: Vec<(FrameNumber, PhaseId, Position, bool /* is_current_tip */)> = Vec::new();
-            let tip_f = a.pos[0] as FrameNumber;
-            if fno - tip_f >= 1 && fno - tip_f <= a.reach_t as i64 {
-                stances.push((tip_f, a.phase_id, a.pos.clone(), true));
-            }
-            for (pt_f, pt_phase, pt_pos) in &a.past_tips {
-                let age = fno - *pt_f;
-                if age >= 1 && age <= a.reach_t as i64 {
-                    stances.push((*pt_f, *pt_phase, pt_pos.clone(), false));
-                }
+            // Its stances: where it stands now, and where an in-place extended Call stood before.
+            let mut stances: Vec<(FrameNumber, PhaseId, &Position)> = Vec::new();
+            stances.push((a.pos[0] as FrameNumber, a.phase_id, &a.pos));
+            for (tip_frame, tip_phase, tip_pos) in &a.past_tips {
+                stances.push((*tip_frame, *tip_phase, tip_pos));
             }
 
-            for (st_f, st_phase, st_pos, is_current_tip) in stances {
-                let age = (fno - st_f) as u32;
-                // Check coverage status relative to this stance's age
-                let covered_at_stance = if is_current_tip {
-                    a.covered_at
-                } else {
-                    // For a past tip of a live Call, it was only covered if the Call itself got covered
-                    a.covered_by.and_then(|parent| {
-                        self.thalamus
-                            .board
-                            .act(parent.activation_id)
-                            .map(|c| (c.opened_at - st_f).max(0) as u32)
-                    })
-                };
-                if covered_at_stance.map_or(false, |c| c < age) {
+            let mut writes: Vec<OutcomeWrite> = Vec::new();
+            for (stance_frame, stance_phase, stance_pos) in stances {
+                let age = fno - stance_frame;
+                if age < 1 || age > window {
                     continue;
                 }
+                let age = age as u32;
 
-                // Uncovered on the apex (or covered THIS frame after voting on the prior frame, D10):
-                // connect to every strong apex activation at `fno` (covering Call + any actions that ran!).
+                // Every apex activation the policy admits is one new occurrence, with this frame's share.
                 for b in &apex {
-                    if b.neuron == a.neuron && b.pos == st_pos {
-                        continue;
-                    }
                     if !self.policy.future[a.kind as usize][b.kind as usize] {
                         continue;
                     }
-                    let Some(off) = self.make_connection_offset(a, &st_pos, &b.axes, &b.pos, age) else {
-                        continue;
-                    };
-                    writes.push((
-                        a.neuron,
-                        st_phase,
-                        b.neuron,
-                        b.phase,
-                        off,
-                        self.share_reward(&rewards, b.neuron),
-                    ));
+                    writes.push(OutcomeWrite::Record {
+                        seq,
+                        outcome: RewardOutcome {
+                            holder_phase: stance_phase,
+                            target: OutcomeTarget::Neuron(b.neuron, b.phase),
+                            offset: Self::make_outcome_offset(&a.axes, stance_pos, &b.axes, &b.pos, age),
+                            frame: fno,
+                            reward: self.share_reward(&rewards, b.neuron),
+                        },
+                    });
                 }
 
-                // Earlier-frame reward shares (R33): distance `d` lands at `offset_t = age - d`
+                // Each silent action dimension is one occurrence of silence, where the holder may relate to actions.
+                if self.policy.future[a.kind as usize][NeuronKind::Action as usize] {
+                    for &dim in &silent_dims {
+                        writes.push(OutcomeWrite::Record {
+                            seq,
+                            outcome: RewardOutcome {
+                                holder_phase: stance_phase,
+                                target: OutcomeTarget::Silent(dim),
+                                offset: Offset::make(1, |_| age as i32),
+                                frame: fno,
+                                reward: 0.0,
+                            },
+                        });
+                    }
+                }
+
+                // A reward spanning `S` frames pays distance `d` its share into what the stance recorded `d` frames ago.
                 for rw in &rewards {
-                    let s = if rw.frames == 0 { span_default } else { rw.frames };
-                    for d in 1..s.min(age + 1) {
-                        if covered_at_stance.map_or(false, |c| c <= age - d) {
-                            continue;
-                        }
-                        let share = rw.reward * (s - d) as f64 / s as f64;
+                    let span = if rw.frames == 0 { window as u32 } else { rw.frames };
+                    for d in 1..span.min(age) {
+                        let reward = rw.reward * (span - d) as f64 / span as f64;
+                        let frame = fno - d as FrameNumber;
+                        let offset_t = (age - d) as i32;
                         if rw.channels.is_empty() {
-                            let Some(then) = stood.get(d as usize - 1) else {
-                                continue;
-                            };
-                            for b in then {
-                                if !self.policy.future[a.kind as usize][b.kind as usize] {
-                                    continue;
-                                }
-                                let Some(off) =
-                                    self.make_connection_offset(a, &st_pos, &b.axes, &b.pos, age - d)
-                                else {
-                                    continue;
-                                };
-                                shares.push((a.neuron, st_phase, b.neuron, b.phase, off, share));
-                            }
+                            writes.push(OutcomeWrite::Share {
+                                seq,
+                                holder_phase: stance_phase,
+                                offset_t,
+                                frame,
+                                target: None,
+                                reward,
+                            });
                             continue;
                         }
-                        // Reward naming specific action channels: pay the action(s) that ran at `fno - d`
-                        let Some(fr) = self.thalamus.board.frames.iter().find(|x| x.no == fno - d as i64) else {
+                        let Some(ran) = ran_at.get(&frame) else {
                             continue;
                         };
-                        for &(ch, ar) in &fr.actions_ran {
-                            if !rw.channels.contains(&ch) {
-                                continue;
-                            }
-                            let Some(b) = self.thalamus.board.act(ar) else {
-                                continue;
-                            };
-                            if !self.policy.future[a.kind as usize][b.kind as usize] {
-                                continue;
-                            }
-                            let Some(off) =
-                                self.make_connection_offset(a, &st_pos, &b.axes, &b.pos, age - d)
-                            else {
-                                continue;
-                            };
-                            shares.push((a.neuron, st_phase, b.neuron, b.phase_id, off, share));
-                        }
-                    }
-                }
-            }
-        }
-
-        // Batch-dispatch writes and shares to owning neurons via Thalamus
-        let mut by_holder: FxHashMap<NeuronId, Vec<ConnectionWrite>> = FxHashMap::default();
-        let mut order: Vec<NeuronId> = Vec::new();
-        let mut walks: FxHashMap<(NeuronId, PhaseId), Arc<Vec<Vec<NeuronId>>>> = FxHashMap::default();
-        let empty_walk: Arc<Vec<Vec<NeuronId>>> = Arc::new(Vec::new());
-
-        for (exposure, list) in [(true, writes), (false, shares)] {
-            for (holder, holder_phase, target_neuron, target_phase, offset, share) in list {
-                let walk = if share != 0.0 {
-                    walks
-                        .entry((target_neuron, target_phase))
-                        .or_insert_with(|| Arc::new(self.read_walk(target_neuron, target_phase)))
-                        .clone()
-                } else {
-                    empty_walk.clone()
-                };
-                if !by_holder.contains_key(&holder) {
-                    order.push(holder);
-                }
-                by_holder.entry(holder).or_default().push(ConnectionWrite {
-                    holder_phase,
-                    target_neuron,
-                    target_phase,
-                    offset,
-                    share,
-                    exposure,
-                    walk,
-                });
-            }
-        }
-
-        let tasks: Vec<(NeuronId, Vec<ConnectionWrite>)> = order
-            .into_iter()
-            .map(|nid| (nid, by_holder.remove(&nid).unwrap()))
-            .collect();
-        self.thalamus.connect_neurons(tasks);
-    }
-
-    /// R37 trial order: per base action dimension that `(target_neuron, target_phase)` acts in,
-    /// its base action neurons in declared order.
-    pub(crate) fn read_walk(&self, target_neuron: NeuronId, target_phase: PhaseId) -> Vec<Vec<NeuronId>> {
-        let mut dims: Vec<DimensionId> = Vec::new();
-        let Some(t) = self.thalamus.registry.get(target_neuron) else {
-            return Vec::new();
-        };
-        if t.kind == NeuronKind::Action {
-            if let Some(d) = t.dim {
-                dims.push(d);
-            }
-        } else if t.kind == NeuronKind::Inter {
-            let expanded = self.expand_from(target_neuron, target_phase, Position::zero(), FrameNumber::MIN);
-            for (n, _) in expanded {
-                if let Some(nn) = self.thalamus.registry.get(n) {
-                    if nn.kind == NeuronKind::Action {
-                        if let Some(d) = nn.dim {
-                            if !dims.contains(&d) {
-                                dims.push(d);
+                        for &(channel, action) in ran {
+                            if rw.channels.contains(&channel) {
+                                writes.push(OutcomeWrite::Share {
+                                    seq,
+                                    holder_phase: stance_phase,
+                                    offset_t,
+                                    frame,
+                                    target: Some(action),
+                                    reward,
+                                });
                             }
                         }
                     }
                 }
             }
-        }
-        dims.into_iter()
-            .map(|d| {
-                let dim = &self.dims[d as usize];
-                (0..dim.resolution).map(|b| dim.first + b).collect()
-            })
-            .collect()
-    }
-
-    // ───────────────────────────── infer (R36) ─────────────────────────────
-
-    /// §7.2 Infer at age 0: every activation standing at the current frame `fno` (both newly opened
-    /// activations and live temporal Calls extended to `fno`) reads its neuron's connections under
-    /// its current `phase_id`.
-    pub(crate) fn infer_board(&mut self) {
-        let fno = self.frame_no;
-        let mut reads: Vec<(ActivationId, NeuronId, PhaseId)> = Vec::new();
-        for (&aid, a) in &self.thalamus.board.activations {
-            if (a.pos[0] as FrameNumber) == fno {
-                reads.push((aid, a.neuron, a.phase_id));
+            if writes.is_empty() {
+                continue;
             }
-        }
-        let queries: Vec<(NeuronId, PhaseId)> = reads.iter().map(|&(_, n, p)| (n, p)).collect();
-        let results = self.thalamus.read_connections(queries);
-        for ((aid, _, _), conns) in reads.into_iter().zip(results) {
-            let infs = conns
-                .into_iter()
-                .map(|(target_neuron, target_phase, offset, strength, estimate)| crate::board::Inference {
-                    target_neuron,
-                    target_phase,
-                    offset,
-                    strength,
-                    estimate,
-                    struck: false,
-                })
-                .collect();
-            if let Some(a) = self.thalamus.board.act_mut(aid) {
-                a.inferences = infs;
+            if !by_holder.contains_key(&a.neuron) {
+                order.push(a.neuron);
             }
+            by_holder.entry(a.neuron).or_default().extend(writes);
         }
+
+        // Each neuron takes the writes of its own observations.
+        order.sort_unstable();
+        let tasks: Vec<(NeuronId, Vec<OutcomeWrite>)> =
+            order.into_iter().map(|nid| (nid, by_holder.remove(&nid).unwrap_or_default())).collect();
+        self.thalamus.record_outcomes(tasks);
     }
 }

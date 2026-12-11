@@ -1,5 +1,6 @@
 /// Finding (R53), Origin-Free Thread/Loop Fitting (D31, D54), and Self-Stripping live-Call extension (D34).
 
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::candidate_fit::CandidateFit;
@@ -402,12 +403,13 @@ fn fit_advancing_cycle(
     if fit.is_eligible() { Some(fit) } else { None }
 }
 
-/// Self-Stripping Rule (D34, Pass 1): attempt to extend an existing live uncovered Call `call_id`
-/// in place along active edges touching its current tip (`call.phase_id`, `call.step`).
+/// Self-Stripping Rule (D34, Pass 1): attempt to extend an existing live Call `call_id` in place
+/// along active edges touching its current tip (`call.phase_id`, `call.step`).
+/// An advancing cycle also extends under the Calls covering it.
 pub(super) fn fit_extend_live_call(thalamus: &Thalamus, call_id: ActivationId) -> Option<CandidateFit> {
     let board = &thalamus.board;
     let call = board.act(call_id)?;
-    if call.kind != NeuronKind::Inter || call.covered_by.is_some() {
+    if call.kind != NeuronKind::Inter {
         return None;
     }
     let inter = call.neuron;
@@ -419,7 +421,11 @@ pub(super) fn fit_extend_live_call(thalamus: &Thalamus, call_id: ActivationId) -
 
     // For open threads & closed spatial shapes, allow extending from ANY boundary bead of `call`
     // in EITHER direction (forward or backward) to swallow missing pieces arriving on later waves!
+    // Only an uncovered one extends.
     if !def.is_advancing_cycle() {
+        if call.covered_by.is_some() {
+            return None;
+        }
         return fit_extend_non_advancing_call(thalamus, call_id, inter, def);
     }
 
@@ -431,9 +437,16 @@ pub(super) fn fit_extend_live_call(thalamus: &Thalamus, call_id: ActivationId) -
         return None;
     }
     let first_rel = &def.rels[cur_bead];
-    let eids = board.edges_by_act.get(&call_id)?;
 
-    // Find best active edge touching `call_id` at its tip (`top.step == call.step`) whose stripped stack matches `first_rel`
+    // The edges of a covered Call stand on the Call that covers it at the apex.
+    let apex = board.find_apex(call_id);
+    let eids = board.edges_by_act.get(&apex)?;
+
+    // Find best active edge touching `call_id` at its tip (`step == call.step`) whose stack, stripped of
+    // the Call and of every Call covering it, matches `first_rel`
+    let is_at_tip = |f: &crate::board::ActivationState| {
+        f.activation_id == call_id && f.phase_id == call.phase_id && f.step == call.step
+    };
     let mut best_first: Option<(EdgeId, ActivationId, f32)> = None;
     for &eid in eids {
         let Some(edge) = board.edges.get(&eid) else {
@@ -442,19 +455,13 @@ pub(super) fn fit_extend_live_call(thalamus: &Thalamus, call_id: ActivationId) -
         let snap = edge.snapshot();
         let ta = edge.top_a();
         let tb = edge.top_b();
-        let (other_act, err_opt) = if ta.activation_id == call_id
-            && ta.phase_id == call.phase_id
-            && ta.step == call.step
-            && snap.end_a.len() >= 2
-        {
-            let stripped_a = &snap.end_a[..snap.end_a.len() - 1];
+        let at_a = edge.end_a.iter().position(is_at_tip).filter(|&i| i >= 1);
+        let at_b = edge.end_b.iter().position(is_at_tip).filter(|&i| i >= 1);
+        let (other_act, err_opt) = if let Some(i) = at_a {
+            let stripped_a = &snap.end_a[..i];
             (tb.activation_id, match_oriented(first_rel, stripped_a, &snap.end_b, &snap.offset))
-        } else if tb.activation_id == call_id
-            && tb.phase_id == call.phase_id
-            && tb.step == call.step
-            && snap.end_b.len() >= 2
-        {
-            let stripped_b = &snap.end_b[..snap.end_b.len() - 1];
+        } else if let Some(i) = at_b {
+            let stripped_b = &snap.end_b[..i];
             (ta.activation_id, match_oriented(first_rel, stripped_b, &snap.end_a, &snap.offset.negated()))
         } else {
             continue;
@@ -462,7 +469,7 @@ pub(super) fn fit_extend_live_call(thalamus: &Thalamus, call_id: ActivationId) -
         let Some(err) = err_opt else {
             continue;
         };
-        if other_act == call_id || call.covers.contains(&other_act) {
+        if other_act == call_id || other_act == apex || call.covers.contains(&other_act) {
             continue;
         }
         if board.act(other_act).map_or(true, |a| a.covered_by.is_some()) {
@@ -799,89 +806,115 @@ pub fn find_and_fit(
         }
     };
 
+    // 1. Self-Stripping live-Call notifications (D34): the Call on top of each end, and every covered Call beneath
+    //    it, which extends under its cover when it is an advancing cycle; each Call is fit at the first edge it is met.
     let mut checked_live_calls: FxHashSet<ActivationId> = FxHashSet::default();
-    // Avoid fitting the exact same `(inter, rel_idx, edge_id)` multiple times
-    let mut checked_anchors: FxHashSet<(NeuronId, usize, EdgeId)> = FxHashSet::default();
-
-    for &eid in edge_ids {
-        let Some(edge) = board.edges.get(&eid) else {
-            continue;
-        };
-        let ta = edge.top_a();
-        let tb = edge.top_b();
-        let snap = edge.snapshot();
-
-        // 1. Self-Stripping live-Call notifications (D34)
-        for end_top in [ta, tb] {
-            if let Some(act) = board.act(end_top.activation_id) {
-                if act.kind == NeuronKind::Inter && act.covered_by.is_none() {
-                    if only_inter.map_or(true, |o| o == act.neuron)
-                        && checked_live_calls.insert(end_top.activation_id)
-                    {
-                        if let Some(fit) = fit_extend_live_call(thalamus, end_top.activation_id) {
-                            record(fit);
-                        }
-                    }
-                }
-            }
-        }
-
-        // 2. Outgoing `listeners` lookup from BOTH ends (`+offset` from `a`, `-offset` from `b`, R53)
-        let mut candidate_inters: Vec<NeuronId> = Vec::new();
-        if let Some(only) = only_inter {
-            candidate_inters.push(only);
-        } else {
-            if let Some(na) = thalamus.neuron(ta.neuron_id) {
-                if let Some(list) = na.listeners.get(&(tb.neuron_id, edge.offset.clone())) {
-                    candidate_inters.extend(list.iter().copied());
-                }
-            }
-            if let Some(nb) = thalamus.neuron(tb.neuron_id) {
-                if let Some(list) = nb.listeners.get(&(ta.neuron_id, edge.offset.negated())) {
-                    candidate_inters.extend(list.iter().copied());
-                }
-            }
-            candidate_inters.sort_unstable();
-            candidate_inters.dedup();
-        }
-
-        for inter in candidate_inters {
-            if !thalamus.registry.is_alive(inter) {
-                continue;
-            }
-            let Some(def) = thalamus.def_of(inter) else {
-                continue;
+    let live_calls: Vec<Vec<ActivationId>> = edge_ids
+        .iter()
+        .map(|eid| {
+            let Some(edge) = board.edges.get(eid) else {
+                return Vec::new();
             };
-            if def.is_empty() {
-                continue;
-            }
-            for (r_idx, rel) in def.rels.iter().enumerate() {
-                if !checked_anchors.insert((inter, r_idx, eid)) {
-                    continue;
-                }
-                // Try matching forward (`ta -> tb`, `+offset`) and reversed (`tb -> ta`, `-offset`)
-                let mut attempts = Vec::with_capacity(2);
-                if let Some(err) = match_oriented(rel, &snap.end_a, &snap.end_b, &snap.offset) {
-                    attempts.push((ta.activation_id, tb.activation_id, err));
-                }
-                if let Some(err) = match_oriented(rel, &snap.end_b, &snap.end_a, &snap.offset.negated()) {
-                    attempts.push((tb.activation_id, ta.activation_id, err));
-                }
-                for (a_act, b_act, err) in attempts {
-                    let fit_opt = if !def.is_cycle {
-                        fit_open_thread(thalamus, inter, def, r_idx, eid, a_act, b_act, err)
-                    } else if def.is_closed_shape() {
-                        fit_closed_shape(thalamus, inter, def, r_idx, eid, a_act, b_act, err)
-                    } else {
-                        fit_advancing_cycle(thalamus, inter, def, r_idx, a_act)
-                    };
-                    if let Some(fit) = fit_opt {
-                        record(fit);
-                    }
-                }
-            }
+            edge.end_a
+                .iter()
+                .chain(edge.end_b.iter())
+                .filter(|frame| {
+                    board.act(frame.activation_id).map_or(false, |act| {
+                        act.kind == NeuronKind::Inter && only_inter.map_or(true, |o| o == act.neuron)
+                    })
+                })
+                .map(|frame| frame.activation_id)
+                .filter(|&aid| checked_live_calls.insert(aid))
+                .collect()
+        })
+        .collect();
+    // An edge listed twice is anchored only the first time: its anchors are all checked then.
+    let mut checked_edges: FxHashSet<EdgeId> = FxHashSet::default();
+    let first_time: Vec<bool> = edge_ids.iter().map(|&eid| checked_edges.insert(eid)).collect();
+
+    // 2. Every fit is read side by side, each edge's in the order one pass over the edges reads them.
+    let read = |at: usize| {
+        let live: Vec<CandidateFit> =
+            live_calls[at].iter().filter_map(|&aid| fit_extend_live_call(thalamus, aid)).collect();
+        let anchored = if first_time[at] { fit_anchored(thalamus, edge_ids[at], only_inter) } else { Vec::new() };
+        (live, anchored)
+    };
+    let fits: Vec<(Vec<CandidateFit>, Vec<CandidateFit>)> = if edge_ids.len() >= 16 {
+        (0..edge_ids.len()).into_par_iter().map(read).collect()
+    } else {
+        (0..edge_ids.len()).map(read).collect()
+    };
+    for (live, anchored) in fits {
+        for fit in live.into_iter().chain(anchored) {
+            record(fit);
         }
     }
 
     best_by_key.into_values().collect()
+}
+
+/// The fits anchored on one standing edge: every function listening at either end, at each of its relations the
+/// edge matches, forward and reversed, in that order.
+fn fit_anchored(thalamus: &Thalamus, eid: EdgeId, only_inter: Option<NeuronId>) -> Vec<CandidateFit> {
+    let mut found = Vec::new();
+    let Some(edge) = thalamus.board.edges.get(&eid) else {
+        return found;
+    };
+    let ta = edge.top_a();
+    let tb = edge.top_b();
+    let snap = edge.snapshot();
+
+    // 2. Outgoing `listeners` lookup from BOTH ends (`+offset` from `a`, `-offset` from `b`, R53)
+    let mut candidate_inters: Vec<NeuronId> = Vec::new();
+    if let Some(only) = only_inter {
+        candidate_inters.push(only);
+    } else {
+        if let Some(na) = thalamus.neuron(ta.neuron_id) {
+            if let Some(list) = na.listeners.get(&(tb.neuron_id, edge.offset.clone())) {
+                candidate_inters.extend(list.iter().copied());
+            }
+        }
+        if let Some(nb) = thalamus.neuron(tb.neuron_id) {
+            if let Some(list) = nb.listeners.get(&(ta.neuron_id, edge.offset.negated())) {
+                candidate_inters.extend(list.iter().copied());
+            }
+        }
+        candidate_inters.sort_unstable();
+        candidate_inters.dedup();
+    }
+
+    for inter in candidate_inters {
+        if !thalamus.registry.is_alive(inter) {
+            continue;
+        }
+        let Some(def) = thalamus.def_of(inter) else {
+            continue;
+        };
+        if def.is_empty() {
+            continue;
+        }
+        for (r_idx, rel) in def.rels.iter().enumerate() {
+            // Try matching forward (`ta -> tb`, `+offset`) and reversed (`tb -> ta`, `-offset`)
+            let mut attempts = Vec::with_capacity(2);
+            if let Some(err) = match_oriented(rel, &snap.end_a, &snap.end_b, &snap.offset) {
+                attempts.push((ta.activation_id, tb.activation_id, err));
+            }
+            if let Some(err) = match_oriented(rel, &snap.end_b, &snap.end_a, &snap.offset.negated()) {
+                attempts.push((tb.activation_id, ta.activation_id, err));
+            }
+            for (a_act, b_act, err) in attempts {
+                let fit_opt = if !def.is_cycle {
+                    fit_open_thread(thalamus, inter, def, r_idx, eid, a_act, b_act, err)
+                } else if def.is_closed_shape() {
+                    fit_closed_shape(thalamus, inter, def, r_idx, eid, a_act, b_act, err)
+                } else {
+                    fit_advancing_cycle(thalamus, inter, def, r_idx, a_act)
+                };
+                if let Some(fit) = fit_opt {
+                    found.push(fit);
+                }
+            }
+        }
+    }
+    found
 }

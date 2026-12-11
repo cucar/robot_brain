@@ -16,7 +16,12 @@ impl Brain {
         let mut pending: FxHashMap<ActivationId, PendingCallData> = FxHashMap::default();
         let mut activity = FrameActivity::default();
 
-        let extra_probe_edges = self.spawn_and_notify_base_edges(&mut activity);
+        let mut extra_probe_edges = self.spawn_and_notify_base_edges(&mut activity);
+
+        // A function that changed in the previous frame's Pass 2a is tested again on the edges already
+        // standing at its live Calls, so a newly joined relation covers from this frame on (R50).
+        let mutated = std::mem::take(&mut self.mutated_defs);
+        extra_probe_edges.extend(self.list_edges_at_live_calls(&mutated));
 
         // Pass 1: Recognize to fixed point (zero definition mutations)
         let mut waves = self.run_pass1_waves(&extra_probe_edges, &mut pending, &mut activity);
@@ -35,8 +40,37 @@ impl Brain {
         self.last_stats.levels = waves;
     }
 
+    /// Active edges incident on the live Calls of `inters`, wherever those Calls sit in an edge's stack.
+    fn list_edges_at_live_calls(&self, inters: &[NeuronId]) -> Vec<EdgeId> {
+
+        if inters.is_empty() {
+            return Vec::new();
+        }
+        let board = &self.thalamus.board;
+        let mut edges: Vec<EdgeId> = Vec::new();
+        for call in board.activations.values().filter(|a| inters.contains(&a.neuron)) {
+
+            // The edges of a covered Call stand on the Call that covers it at the apex.
+            let apex = board.find_apex(call.id);
+            let Some(eids) = board.edges_by_act.get(&apex) else {
+                continue;
+            };
+            for &eid in eids {
+                let touches = board.edge(eid).map_or(false, |e| {
+                    e.end_a.iter().chain(e.end_b.iter()).any(|f| f.activation_id == call.id)
+                });
+                if touches {
+                    edges.push(eid);
+                }
+            }
+        }
+        edges.sort_unstable();
+        edges.dedup();
+        edges
+    }
+
     /// Spawn canonical base edges for the current frame and append newly arrived edges
-    /// onto already-activated prior-frame activations' live `HistoryRow`s (Edge Case 2).
+    /// onto already-activated prior-frame activations' live observations (Edge Case 2).
     fn spawn_and_notify_base_edges(&mut self, activity: &mut FrameActivity) -> Vec<EdgeId> {
         let prior_notifies = self.thalamus.board.spawn_base_edges(self.frame_no, &self.policy);
         let mut extra_probe_edges = Vec::with_capacity(prior_notifies.len());
@@ -74,7 +108,8 @@ impl Brain {
 
         for wave in 0..MAX_WAVES {
             // Stop once no new activations or in-place Call extensions remain to probe.
-            if self.thalamus.board.unactivated.is_empty() && extended_acts.is_empty() {
+            let has_standing_probes = wave == 0 && !extra_probe_edges.is_empty();
+            if self.thalamus.board.unactivated.is_empty() && extended_acts.is_empty() && !has_standing_probes {
                 break;
             }
             waves = wave + 1;
@@ -106,11 +141,12 @@ impl Brain {
                 break;
             }
 
-            // Queue any in-place extended Calls so the next wave probes their newly lifted edges.
+            // Queue any in-place extended Calls so the next wave probes their newly lifted edges,
+            // which stand on the Call covering them at the apex.
             for e in &elected {
                 if e.is_extension {
                     activity.record_inter(e.neuron);
-                    extended_acts.push(e.call_id);
+                    extended_acts.push(e.apex);
                 }
             }
 
@@ -202,8 +238,8 @@ impl Brain {
         batch
     }
 
-    /// Apply elected Calls: update `covered_by` on covered children's live rows, synchronize
-    /// lifted edges on already-activated peers' live rows, record live extensions in place, and
+    /// Apply elected Calls: update `covered_by` on covered children's live observations, synchronize
+    /// lifted edges on already-activated peers' live observations, record live extensions in place, and
     /// stash `(inner, absorbed)` for brand-new Calls awaiting batch activation.
     /// Returns any peer interneurons whose live rows received lifted-edge updates.
     pub(super) fn apply_elected_calls(
@@ -244,17 +280,6 @@ impl Brain {
                     }
                 }
             }
-            // Update `max_reach_t` and `span_s` from the call's reach
-            if let Some(call) = self.thalamus.board.act(e.call_id) {
-                let rt = call.reach_t;
-                let entry = self.reach_of.entry(e.neuron).or_insert(1);
-                if rt > *entry {
-                    *entry = rt;
-                }
-                if rt > self.span_s {
-                    self.span_s = rt;
-                }
-            }
             if e.is_extension {
                 if self.learning {
                     let row_seq = self.thalamus.board.act(e.call_id).and_then(|a| a.row_seq);
@@ -262,6 +287,26 @@ impl Brain {
                         if let Some(n) = self.thalamus.neuron_mut(e.neuron) {
                             n.record_live_extension(seq, &e.inner, &e.absorbed, &e.consumed_edges);
                         }
+                    }
+
+                    // Each Call covering the extended one drops the consumed edges from its live
+                    // observation and takes the edges that are now inside it.
+                    for &ancestor in &e.covering {
+                        let Some((an, aseq)) =
+                            self.thalamus.board.act(ancestor).and_then(|a| Some((a.neuron, a.row_seq?)))
+                        else {
+                            continue;
+                        };
+                        let absorbed: Vec<_> = e
+                            .ancestor_absorbed
+                            .iter()
+                            .filter(|(by, _)| *by == ancestor)
+                            .map(|(_, snap)| snap.clone())
+                            .collect();
+                        if let Some(n) = self.thalamus.neuron_mut(an) {
+                            n.record_live_extension(aseq, &[], &absorbed, &e.consumed_edges);
+                        }
+                        touched_peer_inters.push(an);
                     }
                 }
             } else {

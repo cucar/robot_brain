@@ -173,10 +173,11 @@ pub(crate) fn describe_activation(
     with_relations: bool,
     dims: usize,
 ) -> ActivationOut {
+    let window_t = board.t();
     let reach: Vec<i32> = (0..dims)
         .map(|d| {
             if d == 0 {
-                a.reach_t
+                window_t - 1
             } else if a.axes.has(d) {
                 (a.hi[d] - a.lo[d] + 1).max(1)
             } else {

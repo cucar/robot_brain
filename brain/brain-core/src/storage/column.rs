@@ -2,6 +2,7 @@
 ///
 /// Columns never share mutable state, so a `Region` fans out over its columns in parallel with Rayon.
 
+use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use crate::storage::Neuron;
@@ -44,7 +45,8 @@ impl Column {
             .collect()
     }
 
-    pub fn run_living<R>(&mut self, op: &(impl Fn(&mut Neuron) -> R + Sync)) -> Vec<R> {
-        self.neurons.values_mut().filter(|n| n.alive).map(|n| op(n)).collect()
+    /// Run `op` on every living neuron, side by side; the results come in the neurons' order.
+    pub fn run_living<R: Send>(&mut self, op: &(impl Fn(&mut Neuron) -> R + Sync)) -> Vec<R> {
+        self.neurons.par_iter_mut().filter(|(_, n)| n.alive).map(|(_, n)| op(n)).collect()
     }
 }

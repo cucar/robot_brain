@@ -16,10 +16,11 @@ pub type DimensionId = u32;
 pub type ChannelId = u32;
 pub type FrameNumber = i64;
 
-/// Safety guards against runaway loops.
+/// Safety guards against runaway loops and default board window size.
 pub const MAX_LAPS: u32 = 4096;
 pub const MAX_CALL_DEPTH: usize = 256;
 pub const MAX_WAVES: usize = 512;
+pub const DEFAULT_T: i32 = 10;
 
 /// The three kinds the neighborhood policy distinguishes (D50).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
@@ -41,11 +42,15 @@ pub struct NeuronDim {
     pub first: NeuronId,
 }
 
-/// An activation dimension: an axis with its radius (D1, R4).
+/// An activation dimension: an axis with its radius and its board window size (D1, D9, R4).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ActivationDim {
     pub name: String,
     pub radius: i32,
+    /// size (number of points) along this axis: `T` frames for time, the extent for a spatial axis.
+    /// `0` on a spatial axis declares no bound. board window size in one dimension.
+    #[serde(default)]
+    pub size: i32,
 }
 
 /// A channel: its neuron dimensions and the axes it is laid out over (D3).
@@ -71,7 +76,7 @@ pub struct Reward {
     pub reward: f64,
     /// Action channels it pays; empty means every channel.
     pub channels: Vec<ChannelId>,
-    /// Span of frames, counted back from the arriving frame; 0 means the longest window.
+    /// Span of frames, counted back from the arriving frame; 0 means the temporal board window `T`.
     pub frames: u32,
 }
 

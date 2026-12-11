@@ -1,6 +1,7 @@
-use crate::brain::Brain;
+use crate::brain::{Brain, Output};
 use crate::core::{Offset, Policy, Position};
 use crate::dictionary::{match_oriented, FuncRelation};
+use crate::storage::OutcomeTarget;
 use crate::types::*;
 
 /// Helper: build a 1-channel letter brain (time-only, policy = allOn).
@@ -405,4 +406,996 @@ fn test_r38_decommission_and_backup_roundtrip() {
         w_rest.iter().find(|w| w.dim == dim).map(|w| w.bucket),
         w_orig.iter().find(|w| w.dim == dim).map(|w| w.bucket),
     );
+}
+
+// ───────────────────────────── Board window (D9) ─────────────────────────────
+
+#[test]
+fn test_board_window_keeps_the_last_t_frames() {
+    let (brain, dim) = letter_brain(64);
+    let mut brain = brain.with_t(4);
+    assert_eq!(Brain::new(8, Policy::all_on(), 1, 1, true).t, crate::brain::DEFAULT_T);
+    assert_eq!(crate::brain::DEFAULT_T, 10);
+
+    // Eight distinct letters: no function is built, so only base activations stand on the board.
+    for c in "abcdefgh".chars() {
+        brain.process_frame(&[Input { dim, bucket: letter_bucket(c), pos: Position::zero() }], Vec::new());
+    }
+    let board = brain.get_board();
+    assert_eq!(board.origin[0], 8);
+    let mut frames: Vec<i32> = board.activations.values().map(|a| a.pos[0]).collect();
+    frames.sort_unstable();
+    assert_eq!(frames, vec![5, 6, 7, 8], "the window holds frames f-(T-1)..=f");
+
+    // An edge lives only while both of its base activations stand inside the window.
+    assert_eq!(board.edges.len(), 3);
+    for e in board.edges.values() {
+        assert!(board.activations.contains_key(&e.base_a) && board.activations.contains_key(&e.base_b));
+    }
+    let listed: Vec<FrameNumber> = board.frames.iter().map(|f| f.no).collect();
+    assert_eq!(listed, vec![5, 6, 7, 8]);
+}
+
+#[test]
+fn test_call_lives_while_one_covered_position_is_inside_the_window() {
+    let (brain, dim) = letter_brain(64);
+    let mut brain = brain.with_t(4);
+
+    // An unbroken alternation grows one Call far longer than the window.
+    for i in 0..30 {
+        let c = if i % 2 == 0 { 'x' } else { 'y' };
+        brain.process_frame(&[Input { dim, bucket: letter_bucket(c), pos: Position::zero() }], Vec::new());
+    }
+    {
+        let board = brain.get_board();
+        let calls: Vec<_> = board.activations.values().filter(|a| a.kind == NeuronKind::Inter).collect();
+        assert_eq!(calls.len(), 1);
+        let call = calls[0];
+        assert!(call.lo[0] < 27, "the Call's earliest covered frame scrolled off long ago");
+        assert_eq!(call.hi[0], 30);
+        assert_eq!(call.pos[0], 30);
+
+        // The extended Call is listed under the frame its tip stands in, and under no other frame.
+        for fr in &board.frames {
+            assert_eq!(fr.acts.contains(&call.id), fr.no == 30, "frame {} lists the Call", fr.no);
+        }
+        // Only the covered base activations still inside the window remain.
+        let mut base: Vec<i32> =
+            board.activations.values().filter(|a| a.kind != NeuronKind::Inter).map(|a| a.pos[0]).collect();
+        base.sort_unstable();
+        assert_eq!(base, vec![27, 28, 29, 30]);
+    }
+
+    // The alternation stops: the Call leaves once its latest covered frame is older than the window.
+    for (i, c) in "abcd".chars().enumerate() {
+        brain.process_frame(&[Input { dim, bucket: letter_bucket(c), pos: Position::zero() }], Vec::new());
+        let calls = brain.get_board().activations.values().filter(|a| a.kind == NeuronKind::Inter).count();
+        assert_eq!(calls, if i < 3 { 1 } else { 0 }, "frame {}", brain.frame_no);
+    }
+}
+
+#[test]
+fn test_coordinate_shift_scrolls_space_like_time() {
+    let mut brain = Brain::new(64, Policy::all_on(), 1, 1, true);
+    let ax = brain.declare_axis_window("x", 3);
+    let ay = brain.declare_axis_window("y", 1);
+    let ch = brain.declare_channel("image", Some(("pixel", 2)), None, &[ax, ay]);
+    let dim = brain.channels[ch as usize].event.unwrap();
+    let row = |buckets: [u32; 3]| -> Vec<Input> {
+        (0..3).map(|x| Input { dim, bucket: buckets[x as usize], pos: Position::from_slice(&[0, x, 0]) }).collect()
+    };
+    let columns = |brain: &Brain, frame: i32| -> Vec<i32> {
+        let board = brain.get_board();
+        let base = board.activations.values().filter(|a| a.kind != NeuronKind::Inter && a.pos[0] == frame);
+        let mut xs: Vec<i32> = base.map(|a| a.pos[1]).collect();
+        xs.sort_unstable();
+        xs
+    };
+
+    // A static sensor: the window stays over columns 0..3.
+    brain.process_frame(&row([1, 0, 1]), Vec::new());
+    assert_eq!(brain.get_board().origin.to_vec(3), vec![1, 0, 0]);
+    assert_eq!(columns(&brain, 1), vec![0, 1, 2]);
+
+    // The sensor moves one column: the window is over columns 1..4, and the leftmost column of frame 1 scrolls off.
+    brain.process_frame_with_shift(&row([0, 1, 1]), Vec::new(), &Offset::from_slice(&[1, 1, 0]));
+    assert_eq!(brain.get_board().origin.to_vec(3), vec![2, 1, 0]);
+    assert_eq!(columns(&brain, 1), vec![1, 2]);
+    assert_eq!(columns(&brain, 2), vec![1, 2, 3], "inputs are laid out in window coordinates");
+
+    // Two more columns: nothing of frame 1 is left inside the window, while it is still inside in time.
+    brain.process_frame_with_shift(&row([1, 1, 0]), Vec::new(), &Offset::from_slice(&[1, 2, 0]));
+    assert_eq!(brain.get_board().origin.to_vec(3), vec![3, 3, 0]);
+    assert_eq!(columns(&brain, 1), Vec::<i32>::new());
+    assert_eq!(columns(&brain, 2), vec![3]);
+    assert_eq!(columns(&brain, 3), vec![3, 4, 5], "nothing stands outside the window, seen or guessed");
+    let board = brain.get_board();
+    for e in board.edges.values() {
+        assert!(board.activations.contains_key(&e.base_a) && board.activations.contains_key(&e.base_b));
+    }
+}
+
+// ───────────────────────────── Observation rewards and voting (§7.1, §8.4) ─────────────────────────────
+
+/// Helper: two event channels and one action dimension, with no neighborhoods, so only base events vote.
+/// With `T = 1` an event records the frame after it and votes for the frame after it, and nothing else.
+fn reward_brain(action: ActionPolicy) -> (Brain, ChannelId, DimensionId, DimensionId, DimensionId) {
+    let mut policy = Policy::events_to_actions();
+    policy.past = [[false; 3]; 3];
+    policy.action = action;
+    let mut b = Brain::new(64, policy, 1, 1, true).with_t(1);
+    let cha = b.declare_channel("a", Some(("a", 4)), Some(("act", 3)), &[]);
+    let chb = b.declare_channel("b", Some(("b", 4)), None, &[]);
+    let ea = b.channels[cha as usize].event.unwrap();
+    let act = b.channels[cha as usize].action.unwrap();
+    let eb = b.channels[chb as usize].event.unwrap();
+    (b, cha, ea, eb, act)
+}
+
+/// Helper: show the situation `(a, b)`, then run `action` with `reward` in the frame after it.
+/// Returns what the machine output for the action dimension on the situation's frame.
+fn teach_lesson(
+    brain: &mut Brain,
+    dims: (ChannelId, DimensionId, DimensionId, DimensionId),
+    situation: (Option<u32>, Option<u32>),
+    lesson: Option<(u32, f64)>,
+) -> Option<Output> {
+    let (cha, ea, eb, act) = dims;
+    let mut inputs = Vec::new();
+    if let Some(a) = situation.0 {
+        inputs.push(Input { dim: ea, bucket: a, pos: Position::zero() });
+    }
+    if let Some(b) = situation.1 {
+        inputs.push(Input { dim: eb, bucket: b, pos: Position::zero() });
+    }
+    let said = brain.process_frame(&inputs, Vec::new()).into_iter().find(|o| o.dim == act);
+
+    // The frame after: the resting events, and the action the world ran with its reward.
+    let mut inputs = vec![
+        Input { dim: ea, bucket: 3, pos: Position::zero() },
+        Input { dim: eb, bucket: 3, pos: Position::zero() },
+    ];
+    let mut rewards = Vec::new();
+    if let Some((bucket, reward)) = lesson {
+        inputs.push(Input { dim: act, bucket, pos: Position::zero() });
+        rewards.push(Reward { reward, channels: vec![cha], frames: 1 });
+    }
+    brain.process_frame(&inputs, rewards);
+    said
+}
+
+#[test]
+fn test_votes_normalize_by_mean_magnitude_and_weigh_by_evidence() {
+    let (mut brain, cha, ea, eb, act) = reward_brain(ActionPolicy::LeastBad);
+    let dims = (cha, ea, eb, act);
+
+    // The voter a0 saw large rewards: action 0 paid +4 twice, action 1 paid -1 once.
+    teach_lesson(&mut brain, dims, (Some(0), None), Some((0, 4.0)));
+    teach_lesson(&mut brain, dims, (Some(0), None), Some((0, 4.0)));
+    teach_lesson(&mut brain, dims, (Some(0), None), Some((1, -1.0)));
+    // The voter b0 saw small rewards: action 0 paid -1, action 1 paid +0.5.
+    teach_lesson(&mut brain, dims, (None, Some(0)), Some((0, -1.0)));
+    teach_lesson(&mut brain, dims, (None, Some(0)), Some((1, 0.5)));
+
+    // What each neuron's observations hold one frame ahead: count, summed reward, summed reward magnitude.
+    let a0 = brain.find_base_neuron(ea, 0);
+    let b0 = brain.find_base_neuron(eb, 0);
+    let act0 = brain.find_base_neuron(act, 0);
+    let act1 = brain.find_base_neuron(act, 1);
+    let tally = |brain: &Brain, holder: NeuronId, target: NeuronId| {
+        let tallies = brain.thalamus.neuron(holder).unwrap().tally_outcomes(0, 1);
+        tallies.into_iter().find(|t| t.target.read_neuron() == Some(target)).map(|t| (t.count, t.total, t.abs_total))
+    };
+    assert_eq!(tally(&brain, a0, act0), Some((2, 8.0, 8.0)));
+    assert_eq!(tally(&brain, a0, act1), Some((1, -1.0, 1.0)));
+    assert_eq!(tally(&brain, b0, act0), Some((1, -1.0, 1.0)));
+    assert_eq!(tally(&brain, b0, act1), Some((1, 0.5, 0.5)));
+
+    // Each voter alone: its best action, output with its mean reward in reward units.
+    let said = teach_lesson(&mut brain, dims, (Some(0), None), None).expect("a0 votes");
+    assert_eq!((said.bucket, said.voters), (0, 1));
+    assert!((said.estimate - 4.0).abs() < 1e-9, "mean of +4 and +4, got {}", said.estimate);
+    let said = teach_lesson(&mut brain, dims, (None, Some(0)), None).expect("b0 votes");
+    assert_eq!((said.bucket, said.voters), (1, 1));
+    assert!((said.estimate - 0.5).abs() < 1e-9, "got {}", said.estimate);
+
+    // Both together.
+    // a0's mean magnitude is (4 + 4 + 1) / 3 = 3: action 0 stands at 4/3, action 1 at -1/3.
+    // b0's mean magnitude is (1 + 0.5) / 2 = 0.75: action 0 stands at -4/3, action 1 at 2/3.
+    // a0 saw action 0 twice, so it weighs sqrt(2) there; every other count is 1.
+    // Action 0: (sqrt(2) * 4/3 - 4/3) / (sqrt(2) + 1) = 0.2288. Action 1: (-1/3 + 2/3) / 2 = 0.1667.
+    // With every voter weighing the same, action 0 would stand at 0 and action 1 would win.
+    let said = teach_lesson(&mut brain, dims, (Some(0), Some(0)), None).expect("both vote");
+    assert_eq!((said.bucket, said.voters), (0, 2));
+    let root = 2f64.sqrt();
+    let expected = (root * 4.0 - 1.0) / (root + 1.0);
+    assert!((said.estimate - expected).abs() < 1e-9, "weighted raw mean {expected}, got {}", said.estimate);
+}
+
+#[test]
+fn test_a_call_weighs_its_height_against_a_base_voter() {
+    let mut brain = Brain::new(64, Policy::events_to_actions(), 1, 1, true).with_t(2);
+    let ax = brain.declare_axis("x", 1);
+    let letters = brain.declare_channel("letters", Some(("letter", 26)), None, &[ax]);
+    let motor = brain.declare_channel("motor", None, Some(("act", 2)), &[]);
+    let dim = brain.channels[letters as usize].event.unwrap();
+    let act = brain.channels[motor as usize].action.unwrap();
+    let letter = |c: char, x: i32| Input { dim, bucket: letter_bucket(c), pos: Position::from_slice(&[0, x]) };
+
+    // At x = 0 the letters alternate x, y; far from them, at x = 5, a q stands on every y frame.
+    // Every frame carries the action the world ran for the frame before it, with its reward.
+    // After an x frame: action 1 pays +1, action 0 pays -1. After a y frame: action 0 pays +1, action 1 pays -1.
+    let lap: [(char, bool, u32, f64); 4] = [('x', false, 0, 1.0), ('y', true, 1, 1.0), ('x', false, 1, -1.0), ('y', true, 0, -1.0)];
+    let show = |brain: &mut Brain, c: char, with_q: bool, ran: u32, reward: f64| -> Option<Output> {
+        let mut inputs = vec![letter(c, 0), Input { dim: act, bucket: ran, pos: Position::zero() }];
+        if with_q {
+            inputs.push(letter('q', 5));
+        }
+        let rewards = vec![Reward { reward, channels: vec![motor], frames: 1 }];
+        brain.process_frame(&inputs, rewards).into_iter().find(|o| o.dim == act)
+    };
+    // The last y frame is shown without its q, so only the q of the frame voted on stands inside the window.
+    for round in 0..12 {
+        for (bar, (c, with_q, ran, reward)) in lap.into_iter().enumerate() {
+            show(&mut brain, c, with_q && !(round == 11 && bar == 3), ran, reward);
+        }
+    }
+
+    // An x frame on which the q stands too: the Call over the alternation and the q both vote, both covering the frame.
+    let said = show(&mut brain, 'x', true, 0, 1.0).expect("the action is output");
+    let fno = brain.frame_no;
+    let calls: Vec<(NeuronId, PhaseId, u32)> = brain
+        .thalamus
+        .board
+        .activations
+        .values()
+        .filter(|a| a.kind == NeuronKind::Inter && a.pos[0] as FrameNumber == fno && a.on_apex())
+        .map(|a| (a.neuron, a.phase_id, a.height))
+        .collect();
+    assert_eq!(calls.len(), 1, "one Call stands over the alternation");
+    let (call, phase, height) = calls[0];
+    assert_eq!(height, 1);
+    let q = brain.find_base_neuron(dim, letter_bucket('q'));
+    let act1 = brain.find_base_neuron(act, 1);
+    let read = |holder: NeuronId, holder_phase: PhaseId| -> (u32, f64, f64, u32) {
+        let tallies = brain.thalamus.neuron(holder).unwrap().tally_outcomes(holder_phase, 1);
+        let count: u32 = tallies.iter().map(|t| t.count).sum();
+        let magnitude: f64 = tallies.iter().map(|t| t.abs_total).sum();
+        let one = tallies.iter().find(|t| t.target.read_neuron() == Some(act1)).expect("action 1 was observed");
+        (one.count, one.total / one.count as f64, magnitude / count as f64, count)
+    };
+
+    // The Call at this phase saw action 1 pay +1 every time; the q saw it pay -1 every time, and at least as often.
+    let (call_count, call_mean, call_scale, _) = read(call, phase);
+    let (q_count, q_mean, q_scale, _) = read(q, 0);
+    assert_eq!((call_mean, call_scale), (1.0, 1.0));
+    assert_eq!((q_mean, q_scale), (-1.0, 1.0));
+    assert!(q_count >= call_count && call_count > 0, "q {q_count}, Call {call_count}");
+
+    // The Call weighs sqrt(count) * (1 + 1), the q sqrt(count) * (1 + 0): action 1 wins on the Call's height.
+    // On evidence alone the q would outweigh the Call or tie it, and action 0 would win.
+    let call_weight = (call_count as f64).sqrt() * 2.0;
+    let q_weight = (q_count as f64).sqrt();
+    let expected = (call_weight - q_weight) / (call_weight + q_weight);
+    assert!(expected > 0.0);
+    assert_eq!((said.bucket, said.voters), (1, 2));
+    assert!((said.estimate - expected).abs() < 1e-9, "expected {expected}, got {}", said.estimate);
+}
+
+#[test]
+fn test_all_negative_tries_the_untried_action_and_writes_no_observation() {
+    for policy in [ActionPolicy::LeastBad, ActionPolicy::Nothing] {
+        let (mut brain, cha, ea, eb, act) = reward_brain(policy);
+        let dims = (cha, ea, eb, act);
+        let a1 = brain.find_base_neuron(ea, 1);
+        let act2 = brain.find_base_neuron(act, 2);
+
+        // Both tried actions lost.
+        teach_lesson(&mut brain, dims, (Some(1), None), Some((0, -1.0)));
+        teach_lesson(&mut brain, dims, (Some(1), None), Some((1, -2.0)));
+        let count_actions = |brain: &Brain| -> usize {
+            let history = &brain.thalamus.neuron(a1).unwrap().history;
+            history.iter().map(|o| o.rewards.iter().filter(|r| r.target.read_neuron().is_some()).count()).sum()
+        };
+        let held = count_actions(&brain);
+        assert_eq!(held, 2);
+
+        // Every candidate is negative and action 2 is untried: the machine outputs it, at estimate 0.
+        let said = teach_lesson(&mut brain, dims, (Some(1), None), None).expect("the untried action is output");
+        assert_eq!(said.bucket, 2);
+        assert_eq!(said.estimate, 0.0);
+
+        // Nothing was written for it: the world did not run it, so no observation names it.
+        assert_eq!(count_actions(&brain), held);
+        let names_untried = |brain: &Brain| {
+            brain.thalamus.neuron(a1).unwrap().history.iter().any(|o| o.rewards.iter().any(|r| r.target.read_neuron() == Some(act2)))
+        };
+        assert!(!names_untried(&brain));
+        let said = teach_lesson(&mut brain, dims, (Some(1), None), None).expect("still untried, output again");
+        assert_eq!(said.bucket, 2);
+
+        // The world runs it and it loses the most: now every action is tried and every one is negative.
+        teach_lesson(&mut brain, dims, (Some(1), None), Some((2, -4.0)));
+        assert!(names_untried(&brain));
+        assert_eq!(count_actions(&brain), held + 1);
+        let said = teach_lesson(&mut brain, dims, (Some(1), None), None);
+        match policy {
+            ActionPolicy::LeastBad => {
+                let said = said.expect("the least bad is output");
+                assert_eq!(said.bucket, 0);
+                assert!((said.estimate + 1.0).abs() < 1e-9, "its mean reward -1, got {}", said.estimate);
+            }
+            ActionPolicy::Nothing => assert!(said.is_none(), "nothing is output"),
+        }
+    }
+}
+
+#[test]
+fn test_outcomes_record_across_the_window_and_unscoped_rewards_span_t() {
+    let mut policy = Policy::events_to_actions();
+    policy.past = [[false; 3]; 3];
+    let mut brain = Brain::new(64, policy, 1, 1, true).with_t(3);
+    let ch = brain.declare_channel("a", Some(("a", 4)), Some(("act", 3)), &[]);
+    let ea = brain.channels[ch as usize].event.unwrap();
+    let act = brain.channels[ch as usize].action.unwrap();
+    let event = |bucket| Input { dim: ea, bucket, pos: Position::zero() };
+    let action = |bucket| Input { dim: act, bucket, pos: Position::zero() };
+
+    // Frame 1 the event; frames 2, 3 and 4 an action each; one unscoped reward of 3 arrives in frame 3.
+    brain.process_frame(&[event(0)], Vec::new());
+    brain.process_frame(&[action(0)], Vec::new());
+    brain.process_frame(&[action(1)], vec![Reward { reward: 3.0, channels: Vec::new(), frames: 0 }]);
+    brain.process_frame(&[action(2)], Vec::new());
+    brain.process_frame(&[action(2)], Vec::new());
+
+    // The event recorded what stood 1, 2 and 3 frames after it, and nothing past the window.
+    let e0 = brain.find_base_neuron(ea, 0);
+    let read = |offset_t: i32| -> Vec<(NeuronId, f64)> {
+        let tallies = brain.thalamus.neuron(e0).unwrap().tally_outcomes(0, offset_t);
+        tallies.into_iter().filter_map(|t| t.target.read_neuron().map(|n| (n, t.total))).collect()
+    };
+    // The span is T = 3: the frame of the reward takes 3 * 3/3, the frame before it 3 * 2/3.
+    assert_eq!(read(1), vec![(brain.find_base_neuron(act, 0), 2.0)]);
+    assert_eq!(read(2), vec![(brain.find_base_neuron(act, 1), 3.0)]);
+    assert_eq!(read(3), vec![(brain.find_base_neuron(act, 2), 0.0)]);
+    assert_eq!(read(4), Vec::new());
+    assert_eq!(brain.thalamus.neuron(e0).unwrap().history.len(), 1);
+    assert_eq!(brain.thalamus.neuron(e0).unwrap().history[0].rewards.len(), 3);
+}
+
+#[test]
+fn test_an_older_voter_bridges_an_unseen_frame_and_weighs_less_than_one_covering_the_frame() {
+    let mut policy = Policy::events_to_actions();
+    policy.past = [[false; 3]; 3];
+    let mut brain = Brain::new(64, policy, 1, 1, true).with_t(2);
+    let cha = brain.declare_channel("a", Some(("a", 4)), Some(("act", 2)), &[]);
+    let chb = brain.declare_channel("b", Some(("b", 4)), None, &[]);
+    let ea = brain.channels[cha as usize].event.unwrap();
+    let act = brain.channels[cha as usize].action.unwrap();
+    let eb = brain.channels[chb as usize].event.unwrap();
+
+    // A lesson is three frames: a0 or nothing, then b0 or nothing, then the action the world ran with its reward.
+    // Returns what the machine output for the action on the lesson's second frame.
+    let teach = |brain: &mut Brain, with_a: bool, with_b: bool, lesson: Option<(u32, f64)>| -> Option<Output> {
+        let first: Vec<Input> = if with_a { vec![Input { dim: ea, bucket: 0, pos: Position::zero() }] } else { Vec::new() };
+        let second: Vec<Input> = if with_b { vec![Input { dim: eb, bucket: 0, pos: Position::zero() }] } else { Vec::new() };
+        brain.process_frame(&first, Vec::new());
+        let said = brain.process_frame(&second, Vec::new()).into_iter().find(|o| o.dim == act);
+        let mut third = Vec::new();
+        let mut rewards = Vec::new();
+        if let Some((bucket, reward)) = lesson {
+            third.push(Input { dim: act, bucket, pos: Position::zero() });
+            rewards.push(Reward { reward, channels: vec![cha], frames: 1 });
+        }
+        brain.process_frame(&third, rewards);
+        said
+    };
+
+    // a0 learns what pays two frames after it: action 0 pays +1, action 1 pays -1.
+    teach(&mut brain, true, false, Some((0, 1.0)));
+    teach(&mut brain, true, false, Some((1, -1.0)));
+    // b0 learns the opposite for the frame right after it: action 1 pays +1, action 0 pays -1.
+    teach(&mut brain, false, true, Some((1, 1.0)));
+    teach(&mut brain, false, true, Some((0, -1.0)));
+
+    // a0, then a frame in which nothing is seen: a0 no longer covers the current frame, yet it still votes.
+    let said = teach(&mut brain, true, false, None).expect("a0 votes across the unseen frame");
+    assert_eq!((said.bucket, said.voters), (0, 1));
+    assert!((said.estimate - 1.0).abs() < 1e-9, "its own mean reward, got {}", said.estimate);
+
+    // a0, then b0: the two hold the same evidence for opposite actions.
+    // b0 covers the current frame and weighs 1; a0 last covered the frame before and weighs 1/2.
+    // Action 1: (1 * 1 + 1/2 * -1) / (1 + 1/2) = 1/3. Action 0: -1/3.
+    // At equal weights the two would tie at 0 and the lower bucket, action 0, would be output.
+    let said = teach(&mut brain, true, true, None).expect("both vote");
+    assert_eq!((said.bucket, said.voters), (1, 2));
+    assert!((said.estimate - 1.0 / 3.0).abs() < 1e-9, "got {}", said.estimate);
+}
+
+// ───────────────────────────── Inline-Merge (R54) ─────────────────────────────
+
+#[test]
+fn test_inline_merge_rewrites_history_board_and_reward_phases() {
+    let mut brain = Brain::new(4, Policy::events_to_actions(), 1, 1, true);
+    let ch = brain.declare_channel("letters", Some(("letter", 26)), Some(("act", 2)), &[]);
+    let dim = brain.channels[ch as usize].event.unwrap();
+    let act = brain.channels[ch as usize].action.unwrap();
+    let letter = |c: char| brain.find_base_neuron(dim, letter_bucket(c));
+    let (a, b, c, d) = (letter('a'), letter('b'), letter('c'), letter('d'));
+
+    // Every frame carries one letter and one rewarded action, so every observation holds reward outcomes.
+    let show = |brain: &mut Brain, bucket: u32| {
+        brain.process_frame(
+            &[Input { dim, bucket, pos: Position::zero() }, Input { dim: act, bucket: 0, pos: Position::zero() }],
+            vec![Reward { reward: 1.0, channels: vec![ch], frames: 1 }],
+        );
+    };
+    let fillers = |lap: u32| [4 + lap % 22, 4 + (lap * 5 + 7) % 22];
+    let name_beads = |brain: &Brain, inter: NeuronId| -> Vec<NeuronId> {
+        let def = brain.def_of(inter).unwrap();
+        (0..def.bead_count()).map(|i| def.bead_neuron(i)).collect()
+    };
+
+    // "cd" alone, then "ab" alone, each between letters that never repeat: two threads, c → d and a → b.
+    for lap in 0..10 {
+        let pair = if lap < 5 { [2, 3] } else { [0, 1] };
+        for bucket in pair.into_iter().chain(fillers(lap)) {
+            show(&mut brain, bucket);
+        }
+    }
+    let dictionary = brain.get_dictionary_entries();
+    assert_eq!(dictionary.len(), 2);
+    assert!(dictionary.iter().all(|e| !e.def.is_cycle));
+    let first = dictionary.iter().find(|e| e.def.bead_neuron(0) == c).unwrap().inter;
+    let second = dictionary.iter().find(|e| e.def.bead_neuron(0) == a).unwrap().inter;
+    assert_eq!(name_beads(&brain, first), vec![c, d]);
+    assert_eq!(name_beads(&brain, second), vec![a, b]);
+
+    // Then "cdab": a third thread is built over the two, and from then on covers every call of both.
+    let mut over: Option<NeuronId> = None;
+    let mut second_bead: PhaseId = 0;
+    let mut recorded_before = 0usize;
+    let mut merged = false;
+    'laps: for lap in 10..34 {
+        for bucket in [2, 3, 0, 1].into_iter().chain(fillers(lap)) {
+            show(&mut brain, bucket);
+            if brain.def_of(first).is_none() && brain.def_of(second).is_none() {
+                merged = true;
+                break 'laps;
+            }
+            let third = brain.get_dictionary_entries().into_iter().find(|e| e.inter != first && e.inter != second);
+            let Some(third) = third else {
+                continue;
+            };
+            assert_eq!(name_beads(&brain, third.inter), vec![first, second]);
+            over = Some(third.inter);
+            second_bead = third.def.phases[1];
+
+            // Until the merge, a call of the third thread stands at the bead of the second, and records there.
+            let n = brain.thalamus.neuron(third.inter).unwrap();
+            assert!(n.history.iter().all(|o| o.rewards.iter().all(|r| r.holder_phase == second_bead)));
+            recorded_before = n.history.iter().map(|o| o.rewards.len()).sum();
+        }
+    }
+    assert!(merged, "both threads are spliced into the third");
+    let over = over.expect("the third thread was built");
+    assert!(recorded_before > 0, "the third thread held reward outcomes before the merge");
+
+    // The dictionary: one thread c → d → a → b, holding the relations of all three.
+    let dictionary = brain.get_dictionary_entries();
+    assert_eq!(dictionary.len(), 1);
+    assert_eq!(dictionary[0].inter, over);
+    let def = &dictionary[0].def;
+    assert!(!def.is_cycle);
+    assert_eq!(name_beads(&brain, over), vec![c, d, a, b]);
+    let tip_phase = *def.phases.back().unwrap();
+    assert!(!def.phases.contains(&second_bead), "the bead of the second thread is gone");
+
+    // History: no stack of any neuron names a spliced thread, stacked under the third or bare.
+    let is_spliced = |id: NeuronId| id == first || id == second;
+    let names_spliced = |stack: &Vec<NeuronState>| stack.iter().any(|s| is_spliced(s.neuron_id));
+    for neuron in brain.thalamus.export_all_neurons() {
+        for o in &neuron.history {
+            assert!(!o.covered_by.is_some_and(is_spliced), "neuron #{} is still covered by a spliced thread", neuron.id);
+            for e in o.edges.iter().chain(o.absorbed.iter()) {
+                assert!(!names_spliced(&e.end_a) && !names_spliced(&e.end_b), "neuron #{} holds a stale stack", neuron.id);
+            }
+            assert!(o.rewards.iter().all(|r| r.target.read_neuron().map_or(true, |n| !is_spliced(n))));
+        }
+    }
+    for base in [a, b, c, d] {
+        let n = brain.thalamus.neuron(base).unwrap();
+        assert_eq!(n.history.back().unwrap().covered_by, Some(over), "base neuron #{}", base);
+    }
+
+    // Rewards: what the third thread recorded at the bead of the second now stands at the bead of `b`.
+    let n = brain.thalamus.neuron(over).unwrap();
+    let held: Vec<PhaseId> = n.history.iter().flat_map(|o| o.rewards.iter().map(|r| r.holder_phase)).collect();
+    assert!(held.len() >= recorded_before, "no outcome was dropped by the merge");
+    assert!(held.iter().all(|&phase| phase == tip_phase), "holder phases {:?}, tip {}", held, tip_phase);
+    assert!(n.history.iter().all(|o| o.phase == tip_phase));
+    assert!(!n.tally_outcomes(tip_phase, 1).is_empty(), "the merged thread votes with what it recorded before");
+    assert!(n.tally_outcomes(second_bead, 1).is_empty());
+
+    // The board: no call of a spliced thread is left, and each live call of the third covers c, d, a, b itself.
+    let board = brain.get_board();
+    assert!(board.activations.values().all(|x| !is_spliced(x.neuron)));
+    let calls: Vec<_> = board.activations.values().filter(|x| x.neuron == over).collect();
+    assert_eq!(calls.len(), 2, "this lap's call and the lap before's are both inside the window");
+    for call in calls {
+        let covered: Vec<NeuronId> = call.covers.iter().map(|id| board.activations[id].neuron).collect();
+        assert_eq!(covered, vec![c, d, a, b]);
+        assert_eq!(call.phase_id, tip_phase);
+        assert_eq!(call.stretch_count, 4);
+        for (step, id) in call.covers.iter().enumerate() {
+            let state = board.activations[id].covered_by.expect("covered");
+            assert_eq!((state.activation_id, state.neuron_id), (call.id, over));
+            assert_eq!(state.phase_id, def.phases[step]);
+        }
+    }
+    for e in board.edges.values() {
+        assert!(e.end_a.iter().chain(e.end_b.iter()).all(|s| !is_spliced(s.neuron_id)), "an edge stack names a spliced thread");
+    }
+
+    // The next laps are each covered by one call of the merged thread, and no function is added.
+    for lap in 34..38 {
+        for bucket in [2, 3, 0, 1].into_iter().chain(fillers(lap)) {
+            show(&mut brain, bucket);
+        }
+        let board = brain.get_board();
+        let newest = board.activations.values().filter(|x| x.neuron == over).max_by_key(|x| x.pos[0]).unwrap();
+        assert_eq!(newest.covers.len(), 4);
+        assert_eq!(newest.hi[0] - newest.lo[0], 3);
+    }
+    assert_eq!(brain.get_dictionary_entries().len(), 1);
+    assert_eq!(name_beads(&brain, over), vec![c, d, a, b]);
+}
+
+// ───────────────────────────── Covered advancing cycles (D34) ─────────────────────────────
+
+#[test]
+fn test_covered_advancing_cycle_extends_under_its_cover() {
+    let (mut brain, dim) = letter_brain(64);
+    let pattern: Vec<char> = "zxyxyxy".chars().collect();
+    let show = |brain: &mut Brain, c: char| {
+        brain.process_frame(&[Input { dim, bucket: letter_bucket(c), pos: Position::zero() }], Vec::new());
+    };
+
+    // The lap is a `z` and three laps of the alternation: a cycle of the alternation, and a cycle over it.
+    for _ in 0..12 {
+        for &c in &pattern {
+            show(&mut brain, c);
+        }
+    }
+    let dictionary = brain.get_dictionary_entries();
+    assert_eq!(dictionary.len(), 2);
+    assert!(dictionary.iter().all(|e| e.def.is_cycle));
+    let inner = dictionary.iter().find(|e| e.def.bead_neuron(0) < 26).unwrap().inter;
+    let outer = dictionary.iter().find(|e| e.inter != inner).unwrap().inter;
+
+    // One more lap: z, x, y, x.
+    // At the second x the alternation's Call stands at its first relation and the outer Call covers it there.
+    for &c in &pattern[..4] {
+        show(&mut brain, c);
+    }
+    let covered_at = brain.frame_no as i32;
+    let (outer_call, inner_call, outer_phase) = {
+        let board = brain.get_board();
+        let outer_calls: Vec<_> = board.activations.values().filter(|x| x.neuron == outer).collect();
+        assert_eq!(outer_calls.len(), 1);
+        let oc = outer_calls[0];
+        assert!(oc.covered_by.is_none());
+        assert_eq!(oc.pos[0], covered_at);
+        let ic = board
+            .activations
+            .values()
+            .find(|x| x.neuron == inner && x.pos[0] == covered_at)
+            .expect("the alternation's Call of this lap");
+        assert_eq!(ic.covered_by.map(|s| s.activation_id), Some(oc.id));
+        assert_eq!(ic.covered_frame, Some(covered_at as FrameNumber));
+        (oc.id, ic.id, oc.phase_id)
+    };
+    let stretch_at_cover = brain.get_board().activations[&inner_call].stretch_count;
+
+    // y, x, y: the covered Call keeps extending, one activation a frame, under the cover it already has.
+    for (i, &c) in pattern[4..].iter().enumerate() {
+        show(&mut brain, c);
+        let now = brain.frame_no as i32;
+        let board = brain.get_board();
+        let ic = &board.activations[&inner_call];
+        let oc = &board.activations[&outer_call];
+        assert_eq!(ic.covered_by.map(|s| s.activation_id), Some(outer_call), "still covered");
+        assert_eq!(ic.pos[0], now, "the covered Call's tip follows the input");
+        assert_eq!(ic.hi[0], now);
+        assert_eq!(ic.stretch_count, stretch_at_cover + 1 + i as u32);
+        let newest = board.activations.values().find(|x| x.kind != NeuronKind::Inter && x.pos[0] == now).unwrap();
+        assert_eq!(newest.covered_by.map(|s| s.activation_id), Some(inner_call));
+
+        // The cover keeps its anchor and its phase, and only its bounds grow.
+        assert_eq!(oc.pos[0], covered_at, "the covering Call's anchor stays where its bead matched");
+        assert_eq!(oc.phase_id, outer_phase);
+        assert_eq!(oc.hi[0], now, "the covering Call's bounds take in the new position");
+        assert!(oc.covered_by.is_none());
+        assert_eq!(board.activations.values().filter(|x| x.covered_by.is_none()).count(), 1, "one Call on the apex");
+    }
+    let lap_before = brain.get_board().activations[&outer_call].lap;
+
+    // The next z: the edge leaving the covered Call's new tip was lifted onto the cover, which extends onto it.
+    show(&mut brain, 'z');
+    let now = brain.frame_no as i32;
+    let board = brain.get_board();
+    let oc = &board.activations[&outer_call];
+    assert_eq!(oc.pos[0], now);
+    assert_eq!(oc.lap, lap_before + 1);
+    assert_ne!(oc.phase_id, outer_phase);
+    let z = board.activations.values().find(|x| x.kind != NeuronKind::Inter && x.pos[0] == now).unwrap();
+    assert_eq!(z.covered_by.map(|s| s.activation_id), Some(outer_call));
+    assert_eq!(board.activations.values().filter(|x| x.covered_by.is_none()).count(), 1);
+    assert_eq!(brain.get_dictionary_entries().len(), 2, "no function was added for the covered stretch");
+}
+
+// ───────────────────────────── Voting under a cover (R46, R48) ─────────────────────────────
+
+/// Helper: a letter brain with one action, taught laps of `zxyxyxy`.
+/// Every frame carries the action the world ran and its reward: action 1 is right on a `z` frame, action 0 on any other.
+/// The world runs action 0 through one lap and action 1 through the next, so every stance sees both.
+/// Returns the brain, the letter and action dimensions, the channel, and the two functions: the alternation's and the one over it.
+fn teach_covered_laps(laps: usize) -> (Brain, DimensionId, DimensionId, ChannelId, NeuronId, NeuronId) {
+    let mut brain = Brain::new(64, Policy::events_to_actions(), 1, 1, true);
+    let ch = brain.declare_channel("letters", Some(("letter", 26)), Some(("act", 2)), &[]);
+    let dim = brain.channels[ch as usize].event.unwrap();
+    let act = brain.channels[ch as usize].action.unwrap();
+    for lap in 0..laps {
+        for c in "zxyxyxy".chars() {
+            show_rewarded_letter(&mut brain, (dim, act, ch), c, (lap % 2) as u32);
+        }
+    }
+    let dictionary = brain.get_dictionary_entries();
+    assert_eq!(dictionary.len(), 2);
+    let inner = dictionary.iter().find(|e| e.def.bead_neuron(0) < 26).unwrap().inter;
+    let outer = dictionary.iter().find(|e| e.inter != inner).unwrap().inter;
+    (brain, dim, act, ch, inner, outer)
+}
+
+/// Helper: one frame of a letter, the action the world ran, and its reward.
+/// Returns what the machine output for the action of the frame after.
+fn show_rewarded_letter(brain: &mut Brain, dims: (DimensionId, DimensionId, ChannelId), c: char, ran: u32) -> Option<Output> {
+    let (dim, act, ch) = dims;
+    let right = if c == 'z' { 1 } else { 0 };
+    let reward = if ran == right { 1.0 } else { -1.0 };
+    let inputs = [
+        Input { dim, bucket: letter_bucket(c), pos: Position::zero() },
+        Input { dim: act, bucket: ran, pos: Position::zero() },
+    ];
+    let rewards = vec![Reward { reward, channels: vec![ch], frames: 1 }];
+    brain.process_frame(&inputs, rewards).into_iter().find(|o| o.dim == act)
+}
+
+/// Helper: mean reward per action bucket that a neuron's observations hold at `(holder_phase, offset_t)`.
+fn read_action_means(brain: &Brain, act: DimensionId, holder: NeuronId, holder_phase: PhaseId, offset_t: i32) -> [Option<f64>; 2] {
+    let tallies = brain.thalamus.neuron(holder).unwrap().tally_outcomes(holder_phase, offset_t);
+    let mut means = [None, None];
+    for bucket in 0..2u32 {
+        let target = brain.find_base_neuron(act, bucket);
+        means[bucket as usize] = tallies.iter().find(|t| t.target.read_neuron() == Some(target)).map(|t| t.mean());
+    }
+    means
+}
+
+#[test]
+fn test_a_cover_anchored_earlier_votes_at_its_offset_and_silences_its_child() {
+    let (mut brain, dim, act, ch, inner, outer) = teach_covered_laps(20);
+    let dims = (dim, act, ch);
+
+    // One more lap up to its last y: z, x, y, x, y, x, y.
+    // The cover took the alternation's Call at the second x and has stood there since, three frames back.
+    let mut said = None;
+    for c in "zxyxyxy".chars() {
+        said = show_rewarded_letter(&mut brain, dims, c, 0);
+    }
+    let fno = brain.frame_no as i32;
+    let (cover_phase, child_phase) = {
+        let board = brain.get_board();
+        let covers: Vec<_> = board.activations.values().filter(|a| a.neuron == outer && a.hi[0] == fno).collect();
+        assert_eq!(covers.len(), 1);
+        let cover = covers[0];
+        assert_eq!(cover.pos[0], fno - 3, "the cover's anchor is three frames old");
+        assert!(cover.covered_by.is_none());
+        let child = board.activations.values().find(|a| a.neuron == inner && a.pos[0] == fno).expect("the alternation's Call");
+        assert_eq!(child.covered_by.map(|s| s.activation_id), Some(cover.id));
+        (cover.phase_id, child.phase_id)
+    };
+
+    // The cover recorded what follows at each offset from its anchor: a z comes 4 frames on, so action 1 is right there.
+    // At 2 and 3 frames on an x or a y comes, and action 0 is right.
+    let at_four = read_action_means(&brain, act, outer, cover_phase, 4);
+    assert!(at_four[0].unwrap() < 0.0 && at_four[1] == Some(1.0), "{at_four:?}");
+    assert_eq!(read_action_means(&brain, act, outer, cover_phase, 2), [Some(1.0), Some(-1.0)]);
+    assert_eq!(read_action_means(&brain, act, outer, cover_phase, 3), [Some(1.0), Some(-1.0)]);
+
+    // The alternation's Call holds outcomes of its own for the frame ahead, and they speak against action 1.
+    let child_means = read_action_means(&brain, act, inner, child_phase, 1);
+    assert!(child_means[1].unwrap() < 0.0, "{child_means:?}");
+
+    // The cover votes at its offset of 4 and the Call under it is silent: action 1 is output, by one voter,
+    // at the cover's own mean reward.
+    let said = said.expect("the action is output");
+    assert_eq!((said.bucket, said.voters), (1, 1));
+    assert!((said.estimate - 1.0).abs() < 1e-9, "got {}", said.estimate);
+}
+
+#[test]
+fn test_a_call_votes_across_unseen_frames_at_a_share_that_falls_with_its_gap() {
+    let (mut brain, dim, act, ch, _inner, outer) = teach_covered_laps(20);
+    let dims = (dim, act, ch);
+
+    // One more lap up to its second y: z, x, y, x, y. The cover is one frame old and votes for the x ahead.
+    let mut said = None;
+    for c in "zxyxy".chars() {
+        said = show_rewarded_letter(&mut brain, dims, c, 0);
+    }
+    let last_shown = brain.frame_no as i32;
+    assert_eq!(said.map(|o| o.bucket), Some(0));
+
+    // Then nothing is shown for two frames, where an x and a y would have stood.
+    // The cover still votes at its growing offset: action 0 for the y, then action 1 for the z four frames after its anchor.
+    for (gap, bucket) in [(1, 0u32), (2, 1u32)] {
+        let said = brain.process_frame(&[], Vec::new()).into_iter().find(|o| o.dim == act).expect("the cover votes");
+        let fno = brain.frame_no as i32;
+        let board = brain.get_board();
+        let cover = board.activations.values().find(|a| a.neuron == outer && a.hi[0] == last_shown).expect("the cover");
+        assert_eq!(fno - cover.hi[0], gap);
+        assert_eq!((said.bucket, said.voters), (bucket, 1));
+
+        // Its share is what its observations give the action, times 1 / (gap + 1).
+        let tallies = brain.thalamus.neuron(outer).unwrap().tally_outcomes(cover.phase_id, fno + 1 - cover.pos[0]);
+        let seen: u32 = tallies.iter().map(|t| t.count).sum();
+        let named = tallies.iter().find(|t| t.target.read_neuron() == Some(brain.find_base_neuron(act, bucket))).unwrap().count;
+        let expected = named as f64 / seen as f64 / (gap + 1) as f64;
+        assert!((said.share - expected).abs() < 1e-12, "share {} against {expected}", said.share);
+    }
+}
+
+// ───────────────────────────── Silence as an outcome (ActionPolicy::Nothing) ─────────────────────────────
+
+#[test]
+fn test_silence_is_recorded_and_outvotes_a_stale_action_only_under_the_nothing_policy() {
+    for action in [ActionPolicy::Nothing, ActionPolicy::LeastBad] {
+        let mut policy = Policy::events_to_actions();
+        policy.past = [[false; 3]; 3];
+        policy.action = action;
+        let mut brain = Brain::new(64, policy, 1, 1, true).with_t(2);
+        let ch = brain.declare_channel("cue", Some(("cue", 2)), Some(("act", 2)), &[]);
+        let cue = brain.channels[ch as usize].event.unwrap();
+        let act = brain.channels[ch as usize].action.unwrap();
+        let go = brain.find_base_neuron(cue, 0);
+        let tap = brain.find_base_neuron(act, 0);
+
+        // One frame: a go or no cue, and a rewarded tap or no action. Returns the output for the action of the frame after.
+        let show = |brain: &mut Brain, with_go: bool, with_tap: bool| -> Option<Output> {
+            let mut inputs = Vec::new();
+            let mut rewards = Vec::new();
+            if with_go {
+                inputs.push(Input { dim: cue, bucket: 0, pos: Position::zero() });
+            }
+            if with_tap {
+                inputs.push(Input { dim: act, bucket: 0, pos: Position::zero() });
+                rewards.push(Reward { reward: 1.0, channels: vec![ch], frames: 1 });
+            }
+            brain.process_frame(&inputs, rewards).into_iter().find(|o| o.dim == act)
+        };
+
+        // Three short stretches: go, then a tap, then nothing.
+        for _ in 0..3 {
+            show(&mut brain, true, false);
+            show(&mut brain, false, true);
+            show(&mut brain, false, false);
+        }
+        // One long stretch: go, go, and a tap after each, then nothing.
+        show(&mut brain, true, false);
+        show(&mut brain, true, true);
+        show(&mut brain, false, true);
+        show(&mut brain, false, false);
+
+        // What a go holds two frames on: the tap of the long stretch once, and under Nothing the silence four times.
+        let two_on: Vec<(OutcomeTarget, u32)> =
+            brain.thalamus.neuron(go).unwrap().tally_outcomes(0, 2).into_iter().map(|t| (t.target, t.count)).collect();
+        let silent = two_on.iter().find(|(target, _)| *target == OutcomeTarget::Silent(act)).map(|(_, count)| *count);
+        let tapped = two_on.iter().find(|(target, _)| target.read_neuron() == Some(tap)).map(|(_, count)| *count);
+        assert_eq!(tapped, Some(1));
+        match action {
+            ActionPolicy::Nothing => assert_eq!(silent, Some(4)),
+            ActionPolicy::LeastBad => {
+                assert_eq!(silent, None);
+                let rewards = brain.thalamus.neuron(go).unwrap().history.iter().flat_map(|o| o.rewards.iter());
+                assert!(rewards.into_iter().all(|r| r.target.read_neuron().is_some()), "no silence is recorded");
+            }
+        }
+
+        // A go: a tap is output for the frame after, under either policy.
+        let said = show(&mut brain, true, false).expect("a tap after the go");
+        assert_eq!(said.bucket, 0);
+
+        // The tap runs and no cue is shown: only the go of the frame before votes, for two frames after it.
+        // Its one rewarded tap there is a stale vote.
+        // Under Nothing its four silences hold the larger share and nothing is output; under LeastBad the tap is output.
+        let said = show(&mut brain, false, true);
+        match action {
+            ActionPolicy::Nothing => assert!(said.is_none(), "the electorate expects silence"),
+            ActionPolicy::LeastBad => assert_eq!(said.map(|o| o.bucket), Some(0)),
+        }
+    }
+}
+
+#[test]
+fn test_a_call_that_expects_silence_silences_the_activations_under_it() {
+    let mut policy = Policy::events_to_actions();
+    policy.action = ActionPolicy::Nothing;
+    let mut brain = Brain::new(64, policy, 1, 1, true).with_t(2);
+    let ch = brain.declare_channel("letters", Some(("letter", 26)), Some(("act", 2)), &[]);
+    let dim = brain.channels[ch as usize].event.unwrap();
+    let act = brain.channels[ch as usize].action.unwrap();
+    let b = brain.find_base_neuron(dim, letter_bucket('b'));
+    let tap = brain.find_base_neuron(act, 0);
+    let show_letter = |brain: &mut Brain, c: char| -> Option<Output> {
+        let inputs = [Input { dim, bucket: letter_bucket(c), pos: Position::zero() }];
+        brain.process_frame(&inputs, Vec::new()).into_iter().find(|o| o.dim == act)
+    };
+    let show_tap = |brain: &mut Brain| {
+        let inputs = [Input { dim: act, bucket: 0, pos: Position::zero() }];
+        brain.process_frame(&inputs, vec![Reward { reward: 1.0, channels: vec![ch], frames: 1 }]);
+    };
+    let rest = |brain: &mut Brain| {
+        brain.process_frame(&[], Vec::new());
+        brain.process_frame(&[], Vec::new());
+    };
+
+    // A b alone is followed by a rewarded tap.
+    for _ in 0..3 {
+        show_letter(&mut brain, 'b');
+        show_tap(&mut brain);
+        rest(&mut brain);
+    }
+
+    // "ab" is followed by a tap too until a function stands over it; from then on "ab" is followed by nothing.
+    let mut covered_laps = 0;
+    for _ in 0..12 {
+        show_letter(&mut brain, 'a');
+        show_letter(&mut brain, 'b');
+        if brain.get_dictionary_entries().is_empty() {
+            show_tap(&mut brain);
+        } else {
+            brain.process_frame(&[], Vec::new());
+            covered_laps += 1;
+        }
+        rest(&mut brain);
+        if covered_laps == 4 {
+            break;
+        }
+    }
+    assert_eq!(covered_laps, 4);
+    let function = brain.get_dictionary_entries()[0].inter;
+
+    // "ab" once more: the Call over it covers the b, and holds only silence for the frame after.
+    show_letter(&mut brain, 'a');
+    let said = show_letter(&mut brain, 'b');
+    let fno = brain.frame_no as i32;
+    let (call_phase, covers_b) = {
+        let board = brain.get_board();
+        let call = board.activations.values().find(|x| x.neuron == function && x.pos[0] == fno).expect("the Call");
+        let newest = board.activations.values().find(|x| x.neuron == b && x.pos[0] == fno).unwrap();
+        (call.phase_id, newest.covered_by.map(|s| s.activation_id) == Some(call.id))
+    };
+    assert!(covers_b);
+    let held: Vec<OutcomeTarget> =
+        brain.thalamus.neuron(function).unwrap().tally_outcomes(call_phase, 1).into_iter().map(|t| t.target).collect();
+    assert_eq!(held, vec![OutcomeTarget::Silent(act)]);
+
+    // The b holds a rewarded tap for the frame after, and more often than silence.
+    let of_b = brain.thalamus.neuron(b).unwrap().tally_outcomes(0, 1);
+    let taps = of_b.iter().find(|t| t.target.read_neuron() == Some(tap)).map_or(0, |t| t.count);
+    let silences = of_b.iter().find(|t| t.target == OutcomeTarget::Silent(act)).map_or(0, |t| t.count);
+    assert!(taps > silences, "taps {taps}, silences {silences}");
+
+    // The Call speaks in the action dimension, so the b and the a under it are silent: one voter, and nothing is output.
+    assert!(said.is_none());
+    assert_eq!((brain.last_stats.voters, brain.last_stats.voters_above_base), (1, 1));
+    brain.process_frame(&[], Vec::new());
+    rest(&mut brain);
+
+    // A b alone is under no Call and still outputs its tap.
+    let said = show_letter(&mut brain, 'b').expect("the b votes for itself");
+    assert_eq!((said.bucket, said.voters), (0, 1));
+}
+
+// ───────────────────────────── Bugs 1 and 3 ─────────────────────────────
+
+#[test]
+fn test_six_bar_lap_closes_its_cycle_without_a_wrapper() {
+    let mut brain = Brain::new(256, Policy::events_to_actions(), 1, 1, true);
+    let ch = brain.declare_channel("price", Some(("move", 2)), Some(("position", 2)), &[]);
+    let ev = brain.channels[ch as usize].event.unwrap();
+    let ac = brain.channels[ch as usize].action.unwrap();
+    let lap = [1.0, -2.0, -3.0, 2.0, 3.0, -1.0];
+    let bars = 30 * lap.len();
+    let mut said: Option<u32> = None;
+    let mut right_in_last_ten_laps = 0;
+
+    // The world runs what the machine said for the bar, or the right position while it says nothing.
+    for k in 0..bars {
+        let change = lap[k % lap.len()];
+        let up = if change > 0.0 { 1 } else { 0 };
+        let action = said.unwrap_or(up);
+        if said.is_some() && action == up && k + 10 * lap.len() >= bars {
+            right_in_last_ten_laps += 1;
+        }
+        let reward = if action == 1 { change } else { -change };
+        let outputs = brain.process_frame(
+            &[Input { dim: ev, bucket: up, pos: Position::zero() }, Input { dim: ac, bucket: action, pos: Position::zero() }],
+            vec![Reward { reward, channels: vec![ch], frames: 1 }],
+        );
+        said = outputs.iter().find(|o| o.dim == ac).map(|o| o.bucket);
+    }
+
+    // The relation that closes the lap is fitted on the frame after it joins, so the lap's Call keeps extending.
+    // No second Call of the lap is ever opened, and no function of the lap's function following itself is built.
+    let dictionary = brain.get_dictionary_entries();
+    assert_eq!(dictionary.len(), 2, "{:?}", dictionary.iter().map(|e| e.description.clone()).collect::<Vec<_>>());
+    let cycles: Vec<_> = dictionary.iter().filter(|e| e.def.is_cycle).collect();
+    assert_eq!(cycles.len(), 1);
+    let lap_function = cycles[0];
+    assert_eq!(lap_function.def.rels.len(), 4);
+    for e in &dictionary {
+        for r in e.def.rels.iter() {
+            assert!(
+                !(r.top_a().neuron_id == lap_function.inter && r.top_b().neuron_id == lap_function.inter),
+                "a function of the lap following itself: {}",
+                e.description
+            );
+        }
+    }
+    let board = brain.get_board();
+    assert_eq!(board.activations.values().filter(|x| x.neuron == lap_function.inter).count(), 1);
+    assert_eq!(board.activations.values().filter(|x| x.covered_by.is_none() && x.kind == NeuronKind::Inter).count(), 1);
+    assert_eq!(right_in_last_ten_laps, 60, "every bar of the last ten laps is right");
+}
+
+#[test]
+fn test_calls_at_different_laps_do_not_seal_a_one_relation_cycle() {
+    let (mut brain, dim) = letter_brain(64);
+
+    // A stretch of seven and a stretch of five of the same alternation, meeting at x x.
+    let pattern: Vec<char> = "xyxyxyxxyxyx".chars().collect();
+    let mut one_relation: Option<(NeuronId, bool)> = None;
+    for _ in 0..30 {
+        for &c in &pattern {
+            brain.process_frame(&[Input { dim, bucket: letter_bucket(c), pos: Position::zero() }], Vec::new());
+            if one_relation.is_none() {
+                let entry = brain.get_dictionary_entries().into_iter().find(|e| e.def.bead_neuron(0) >= 26);
+                one_relation = entry.filter(|e| e.def.rels.len() == 1).map(|e| (e.inter, e.def.is_cycle));
+            }
+        }
+    }
+    let dictionary = brain.get_dictionary_entries();
+    assert_eq!(dictionary.len(), 2, "{:?}", dictionary.iter().map(|e| e.description.clone()).collect::<Vec<_>>());
+    let alternation = dictionary.iter().find(|e| e.def.bead_neuron(0) < 26).unwrap();
+    let over = dictionary.iter().find(|e| e.inter != alternation.inter).unwrap();
+
+    // The relation from one stretch's Call to the next joins Calls at different laps: it is born a thread.
+    let (first, born_cycle) = one_relation.expect("the function over the alternation starts with one relation");
+    assert_eq!(first, over.inter);
+    assert!(!born_cycle, "ends at different laps are not the same end");
+
+    // The other transition joins it, and the two close the whole twelve-frame lap as one cycle.
+    assert!(over.def.is_cycle);
+    assert_eq!(over.def.rels.len(), 2);
+    for r in over.def.rels.iter() {
+        assert_eq!(r.top_a().neuron_id, alternation.inter);
+        assert_eq!(r.top_b().neuron_id, alternation.inter);
+        assert_ne!(r.end_a, r.end_b);
+    }
+    let laps: Vec<u32> = over.def.rels.iter().map(|r| r.top_a().lap).collect();
+    assert_ne!(laps[0], laps[1], "the two stretches end at different laps");
+    let board = brain.get_board();
+    assert_eq!(board.activations.values().filter(|x| x.covered_by.is_none()).count(), 1, "one Call on the apex");
 }

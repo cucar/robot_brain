@@ -1,4 +1,4 @@
-  image 100/200 | last 100: spoke 99 right 83 (83.8% of spoken) , functions added 45 retired 0 | neurons 57 functions 45 | apex/image 2.9 |  so far
-  image 200/200 | last 100: spoke 100 right 100 (100.0% of spoken) , functions added 0 retired 0 | neurons 57 functions 45 | apex/image 1.9 |  so far
+  image 100/200 | last 100: spoke 99 right 82 (82.8% of spoken) , functions added 45 retired 4 | neurons 56 functions 44 | apex/image 3.0 |  so far
+  image 200/200 | last 100: spoke 100 right 100 (100.0% of spoken) , functions added 1 retired 0 | neurons 57 functions 45 | apex/image 2.0 |  so far
 
 ⏱️  Total Execution Time: 

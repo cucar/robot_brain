@@ -24,6 +24,7 @@ impl JsBrain {
     pub fn new(options: Option<BrainOptions>) -> Result<Self> {
         let options = options.unwrap_or(BrainOptions {
             h: None,
+            t: None,
             policy: None,
             action_policy: None,
             regions: None,
@@ -34,13 +35,16 @@ impl JsBrain {
         let h = options.h.unwrap_or(256) as usize;
         let regions = options.regions.unwrap_or(1) as usize;
         let columns = options.columns.unwrap_or(1) as usize;
-        let brain = CoreBrain::new(h, policy, regions, columns, options.learning.unwrap_or(true));
+        let mut brain = CoreBrain::new(h, policy, regions, columns, options.learning.unwrap_or(true));
+        if let Some(t) = options.t {
+            brain = brain.with_t(t as i32);
+        }
         Ok(JsBrain { inner: RefCell::new(brain) })
     }
 
     #[napi]
-    pub fn declare_axis(&self, name: String) -> u32 {
-        self.inner.borrow_mut().declare_axis(&name, 1) as u32
+    pub fn declare_axis(&self, name: String, window: Option<u32>) -> u32 {
+        self.inner.borrow_mut().declare_axis_window(&name, window.unwrap_or(0) as i32) as u32
     }
 
     #[napi]
@@ -80,11 +84,21 @@ impl JsBrain {
     }
 
     #[napi]
-    pub fn process_frame(&self, inputs: Vec<InputSpec>, rewards: Vec<RewardSpec>) -> Vec<OutputSpec> {
+    pub fn process_frame(
+        &self,
+        inputs: Vec<InputSpec>,
+        rewards: Vec<RewardSpec>,
+        shift: Option<Vec<i32>>,
+    ) -> Vec<OutputSpec> {
         let inputs: Vec<Input> = inputs.iter().map(make_input).collect();
         let rewards: Vec<Reward> = rewards.iter().map(make_reward).collect();
         let mut brain = self.inner.borrow_mut();
-        let winners = brain.process_frame(&inputs, rewards);
+
+        // The shift names each spatial axis in index order; time always advances by one frame.
+        let moved = shift.unwrap_or_default();
+        let dims = brain.act_dims.len();
+        let shift = Offset::make(dims, |d| if d == 0 { 1 } else { moved.get(d - 1).copied().unwrap_or(0) });
+        let winners = brain.process_frame_with_shift(&inputs, rewards, &shift);
         let dims = brain.act_dims.len();
         winners.iter().map(|w| describe_output(w, dims)).collect()
     }
@@ -116,7 +130,7 @@ impl JsBrain {
 
     #[napi]
     pub fn get_longest_reach(&self) -> i32 {
-        self.inner.borrow().max_reach_t
+        self.inner.borrow().t
     }
 
     #[napi]

@@ -174,12 +174,12 @@ node apps/mnist/jobs/test.js --image-size 14 --silent-black --train-images <n> -
 
 | benchmark | training images × episodes | right | functions | the dictionary last changed | run time |
 |---|---|---|---|---|---|
-| `mnist-1x60` | 1 × 60 | 1/1 in the last episode; 59/60 over the run | 7 | episode 6 | about 0.2 s |
-| `mnist-10x20` | 10 × 20 | 10/10 in the last episode; 183/200 over the run | 45 | episode 11 | about 0.3 s |
-| `mnist-100` | 100 × 10 | 99/100 in the last episode; 781/1,000 over the run | 293 | episode 10 (still changing) | about 4.7 s |
-| `mnist-1000` | 1,000 × 1 | 254/1,000 | 264 | still changing | about 4.5 s |
+| `mnist-1x60` | 1 × 60 | 1/1 in the last episode; 59/60 over the run | 9 | episode 11 | about 0.2 s |
+| `mnist-10x20` | 10 × 20 | 10/10 in the last episode; 182/200 over the run | 45 | episode 16 | about 0.4 s |
+| `mnist-100` | 100 × 10 | 99/100 in the last episode; 777/1,000 over the run | 296 | episode 10 (still changing) | about 2.9 s |
+| `mnist-1000` | 1,000 × 1 | 236/1,000 | 275 | still changing | about 3.1 s |
 
-One image shown again and again is said right from the second episode on, and its dictionary settles at episode 6;
+One image shown again and again is said right from the second episode on, and its dictionary settles at episode 11;
 ten images are all right from the fourth episode on.
 
 The data are the four raw (gunzipped) idx files of the standard MNIST set; their MD5 sums:

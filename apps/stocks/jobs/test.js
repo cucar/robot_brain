@@ -7,8 +7,8 @@
  *
  * usage: node apps/stocks/jobs/test.js [--symbols A,B,...] [--episodes 1] [--max-positions 1]
  *        [--transaction-cost 0] [--initial-capital 15000] [--min-price 0] [--max-price 5000] [--holdout 0]
- *        [--offset 0] [--max-frames N] [--timeframe 1D] [--volume] [--every N] [--random-baseline] [--seed 1]
- *        [--history-depth 256] [--save-brain <label>] [--load-brain <label>] [--disable-learning]
+ *        [--offset 0] [--max-frames N] [--timeframe 1D] [--volume] [--move-buckets 2] [--every N] [--random-baseline] [--seed 1]
+ *        [--history-depth 256] [--skip-negative-estimates] [--save-brain <label>] [--load-brain <label>] [--disable-learning]
  */
 import path from 'node:path';
 import { runJob, readFlag, readNumber } from 'robot-brain';
@@ -37,8 +37,10 @@ class StockTestJob extends LapChannelsJob {
 			folder: path.join(DATA_ROOT, readFlag('--timeframe', '1D')),
 			symbols: readFlag('--symbols')?.split(',') ?? SYMBOLS,
 			every: readNumber('--every', 0),
+			values: process.argv.includes('--values'),
 			all4: false,
 			volume: process.argv.includes('--volume'),
+			moveBuckets: readNumber('--move-buckets', 2),
 			offset: readNumber('--offset', 0),
 			holdout: readNumber('--holdout', 0),
 			maxFrames: readNumber('--max-frames', null),
@@ -51,6 +53,7 @@ class StockTestJob extends LapChannelsJob {
 				initialCapital: readNumber('--initial-capital', 15000),
 				minPrice: readNumber('--min-price', 0),
 				maxPrice: readNumber('--max-price', 5000),
+				skipNegative: process.argv.includes('--skip-negative-estimates'),
 			},
 		});
 	}

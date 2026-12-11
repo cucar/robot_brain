@@ -8,8 +8,8 @@ hollow:
   hollow showing  2: said 0 | levels 2 | on the apex 4 | functions 2 | dictionary same
   hollow showing  3: said 0 | levels 3 | on the apex 2 | functions 4 | dictionary changed
   hollow showing  4: said 0 | levels 3 | on the apex 2 | functions 4 | dictionary changed
-  hollow showing  5: said 0 | levels 4 | on the apex 1 | functions 4 | dictionary same
-  hollow showing  6: said 0 | levels 4 | on the apex 1 | functions 4 | dictionary changed
+  hollow showing  5: said 0 | levels 4 | on the apex 1 | functions 4 | dictionary changed
+  hollow showing  6: said 0 | levels 4 | on the apex 1 | functions 4 | dictionary same
   hollow showing  7: said 0 | levels 4 | on the apex 1 | functions 4 | dictionary same
   hollow showing  8: said 0 | levels 4 | on the apex 1 | functions 4 | dictionary same
   hollow showing  9: said 0 | levels 4 | on the apex 1 | functions 4 | dictionary same
@@ -39,7 +39,7 @@ hollow:
       #14@p2(lap=0) at (4, 4) | the call #14 of f14 | f14 | covers [#12@p0(lap=4)@0,4 #13@p0(lap=2)@3,0 #15@p1(lap=0)@4,4] | stands for 16 pixels
     relations between what stands on the apex: 0
 NEVERCALLED hollow 0 of 4
-  hollow: the dictionary last changed at showing 6 (unchanged over the last 24 showings)
+  hollow: the dictionary last changed at showing 5 (unchanged over the last 25 showings)
   dictionary: 4 functions
     f12: origin black, interneuron #12
       black sees black at (+0, +1)   [#0→#0[0, 0, 1]]
@@ -48,6 +48,6 @@ NEVERCALLED hollow 0 of 4
     f14: origin the call #12 of f12, interneuron #14
       the call #12 of f12 sees the call #13 of f13 at (+1, +0)   [#12→#13[0, 1, 0]]
       the call #13 of f13 sees the call #15 of f15 at (+1, +1)   [#13→#15[0, 1, 1]]
-      the call #15 of f15 sees the call #12 of f12 at (-1, -1)   [#15→#12[0, -1, -1]]
+      the call #15 of f15 sees the call #12 of f12 at (-1, +0)   [#15→#12[0, -1, 0]]
     f15: origin the call #13 of f13, interneuron #15
       the call #13 of f13 sees the call #12 of f12 at (+1, -1)   [#13→#12[0, 1, -1]]

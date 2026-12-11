@@ -12,7 +12,7 @@ event dimension `cue` (go, stop) and an action dimension `act` (tap, done). For 
 A stretch shows go in frames 0, 1 and 2, stop in frame 3, and no cue after.
 
 - **Teaching:** the world runs tap itself in frames 1, 2 and 3 and done in frame 4, each rewarded. Then it shows
-  nothing and runs nothing for 8 frames, longer than any reach. Six stretches.
+  nothing and runs nothing for 8 frames. Six stretches.
 - **Test:** three stretches of 3, 5 and 2 go frames. The world shows the cues, runs nothing itself, and executes what
   the brain outputs. A tap in the frame after a go and done in the frame after a stop are rewarded 1; any other
   action −1.
@@ -31,8 +31,8 @@ dictionary and every living neuron with its connections.
 **Expected output** (the end of the test table):
 ```
 right 37/37
-longest reach in time seen: 2 (silence 8)
-guessed activations that stood: []
+longest reach in time seen: 10 (silence 8)
+guessed activations that stood: [(6, "done")]
 dictionary: 2 functions
 ```
 

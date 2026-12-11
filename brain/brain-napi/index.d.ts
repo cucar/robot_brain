@@ -5,6 +5,8 @@
 export interface BrainOptions {
   /** The depth of every neuron's history (default 256). */
   h?: number
+  /** The temporal board window in frames (default 10): how long an activation stays open, records outcomes and votes. */
+  t?: number
   /** The neighborhood policy: "eventsToActions" (default) or "allOn". */
   policy?: string
   /** What an action dimension outputs when every candidate is negative: "leastBad" (default) or "nothing". */
@@ -126,7 +128,7 @@ export interface BoardRelationOut {
 }
 /**
  * An open activation on the board: `frame` is the frame it is recorded under, `time` the frame it stands at, and
- * `reach` its reach in time first, then on each spatial axis.
+ * `reach` the frames it stays open after the one it stands at, then its extent on each spatial axis.
  */
 export interface ActivationOut {
   index: number
@@ -155,17 +157,20 @@ export interface FrameOut {
 export declare class Brain {
   /** Create a brain from its options. */
   constructor(options?: BrainOptions | undefined | null)
-  /** Declare a spatial axis; returns its index (1 or 2). */
-  declareAxis(name: string): number
+  /** Declare a spatial axis, with the size of its board window when it has one; returns its index (1 or 2). */
+  declareAxis(name: string, window?: number | undefined | null): number
   /** Declare a channel; its base neurons are made in declaration order. */
   declareChannel(spec: ChannelSpec): ChannelIds
   /** The spatial axes declared, by name, in index order from 1. */
   listAxes(): Array<string>
   /** The channels declared, in id order. */
   listChannels(): Array<ChannelOut>
-  /** Process one frame: what was reported and what ran, with the rewards; returns the output for the frame ahead. */
-  processFrame(inputs: Array<InputSpec>, rewards: Array<RewardSpec>): Array<OutputSpec>
-  /** Clear every open activation; keep the dictionary and the connections. */
+  /**
+   * Process one frame: what was reported and what ran, with the rewards; returns the output for the frame ahead.
+   * `shift` is how far the sensor moved on each spatial axis since the last frame (none by default).
+   */
+  processFrame(inputs: Array<InputSpec>, rewards: Array<RewardSpec>, shift?: Array<number> | undefined | null): Array<OutputSpec>
+  /** Clear every open activation; keep the dictionary and the recorded outcomes. */
   resetContext(): void
   /** The counts of the last frame. */
   getStats(): StatsOut
@@ -175,7 +180,7 @@ export declare class Brain {
   countLivingNeurons(): number
   /** How many neurons were ever allotted, living or not. */
   countNeurons(): number
-  /** The longest reach in time among the activations still open. */
+  /** The temporal board window in frames. */
   getLongestReach(): number
   /** The base neuron of a dimension's value. */
   findBaseNeuron(dim: number, bucket: number): number

@@ -8,7 +8,7 @@ use rustc_hash::FxHashMap;
 use super::neuron_dump::NeuronDump;
 use super::types::{BrainDump, ContextDump};
 use crate::board::Board;
-use crate::brain::{Brain, FrameStats};
+use crate::brain::{Brain, FrameStats, DEFAULT_T};
 use crate::storage::Neuron;
 use crate::types::*;
 
@@ -113,8 +113,7 @@ impl Brain {
             frame_no: self.frame_no,
             alive: self.alive,
             base_count: self.base_count,
-            max_reach_t: self.max_reach_t,
-            span_s: self.span_s,
+            t: self.t,
             act_dims: self.act_dims.clone(),
             dims: self.dims.clone(),
             channels: self.channels.clone(),
@@ -126,7 +125,6 @@ impl Brain {
                 .map(NeuronDump::from_neuron)
                 .collect(),
             ledger: self.ledger.clone(),
-            reach_of: self.reach_of.iter().map(|(&k, &v)| (k, v)).collect(),
         };
         let path = folder.join("brain.json");
         let file = File::create(&path).map_err(|e| format!("Failed to create {}: {}", path.display(), e))?;
@@ -155,14 +153,14 @@ impl Brain {
         self.frame_no = dump.frame_no;
         self.alive = dump.alive;
         self.base_count = dump.base_count;
-        self.max_reach_t = dump.max_reach_t;
-        self.span_s = dump.span_s;
+        self.t = if dump.t >= 1 { dump.t } else { DEFAULT_T };
         self.act_dims = dump.act_dims;
+        self.act_dims[0].size = self.t;
         self.dims = dump.dims;
         self.channels = dump.channels;
         self.ledger = dump.ledger;
-        self.reach_of = dump.reach_of.into_iter().collect();
         self.last_stats = FrameStats::default();
+        self.thalamus.board.size = self.act_dims.iter().map(|d| d.size).collect();
 
         let neurons: Vec<Neuron> = dump.neurons.into_iter().map(NeuronDump::into_neuron).collect();
         self.thalamus.import_all_neurons(dump.facts, neurons);
@@ -181,6 +179,7 @@ impl Brain {
             frames: b.frames.iter().cloned().collect(),
             edges: b.edges.values().cloned().collect(),
             pending_weak: self.pending_weak.clone(),
+            origin: b.origin.clone(),
         };
         let path = folder.join("context.json");
         let file = File::create(&path).map_err(|e| format!("Failed to create {}: {}", path.display(), e))?;
@@ -201,6 +200,8 @@ impl Brain {
             .map_err(|e| format!("Failed to parse {}: {}", path.display(), e))?;
 
         let mut board = Board::new();
+        board.size = self.thalamus.board.size.clone();
+        board.origin = dump.origin;
         board.next_act_id = dump.next_act_id;
         board.next_edge_id = dump.next_edge_id;
         board.frames = VecDeque::from(dump.frames);

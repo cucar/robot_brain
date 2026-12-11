@@ -5,22 +5,24 @@
 /// 1. Open frame on `Board`, admit strong world inputs + weak pending predictions (`R40`).
 /// 2. `recognize_frame()`: Pass 1 (recognize to fixed point) -> Pass 2 (`Update`: Leave / Cut-Split /
 ///    Inline-Merge / Join; `Create` waves).
-/// 3. `connect_board()` (§7.1) & `infer_board()` (§7.2).
+/// 3. `record_outcomes()` (§7.1): apex outcomes and reward shares onto live `Observation.rewards`.
 /// 4. `reap()` (`R38` decommissioning & lower-stack scrubbing).
-/// 5. `select()` (§8 matching, 1-to-1 electorate inhibition, share-weighted resolution).
-/// 6. Update board retention span `S` and `board.prune_before(keep_from)` (`D9`).
+/// 5. `select()` (§8 live voting from `Observation.rewards`, 1-to-1 electorate inhibition, resolution).
+/// 6. `board.prune_outside()` (`D9`): whatever left the board `(T, X, Y, …)` goes.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::board::Board;
 use crate::brain::{DictionaryEntry, FrameStats, Output};
 use crate::core::{Axes, Offset, Policy, Position};
-use crate::dictionary::FuncDef;
-use crate::storage::{NeuronFacts, Registry, Thalamus};
+use crate::dictionary::{FuncDef, FuncRelation};
+use crate::storage::{NeuronFacts, OutcomeTarget, Registry, Thalamus};
 use crate::types::*;
 
 pub struct Brain {
     pub h: usize,
+    /// Temporal board window `T` (D9): frames an activation stays alive, records outcomes, and votes.
+    pub t: i32,
     pub policy: Policy,
     /// Optional `R50` same-channel tie-break during Greedy Cover & Create (default `true`).
     pub same_channel_tiebreak: bool,
@@ -34,43 +36,63 @@ pub struct Brain {
     pub base_count: u32,
     pub frame_no: FrameNumber,
     pub(crate) pending_weak: Vec<(NeuronId, Position)>,
-    pub max_reach_t: i32,
-    pub span_s: i32,
     pub(crate) ledger: Vec<NeuronId>,
-    pub(crate) reach_of: FxHashMap<NeuronId, i32>,
+    /// Interneurons whose function changed in this frame's Pass 2a; the next frame's Pass 1 probes their live Calls.
+    pub(crate) mutated_defs: Vec<NeuronId>,
     pub last_stats: FrameStats,
     pub last_winners: Vec<Output>,
+    /// Create's raw strengths, each with the history versions of the relation's two top neurons it was read at:
+    /// each stays while those two histories stay as they were.
+    pub(crate) strengths: FxHashMap<FuncRelation, (u64, u64, f32)>,
 }
 
 impl Brain {
     /// Create a fresh UCAR `Brain` (`h` = history depth, `R4` sole free parameter).
     pub fn new(h: usize, policy: Policy, regions: usize, columns: usize, learning: bool) -> Self {
+        let thalamus = Thalamus::new(regions, columns);
         Brain {
             h: h.max(1),
+            t: DEFAULT_T,
             policy,
             same_channel_tiebreak: true,
             learning,
-            act_dims: vec![ActivationDim { name: "time".into(), radius: 1 }],
+            act_dims: vec![ActivationDim { name: "time".into(), radius: 1, size: DEFAULT_T }],
             dims: Vec::new(),
             channels: Vec::new(),
-            thalamus: Thalamus::new(regions, columns),
+            thalamus,
             alive: 0,
             max_neurons: usize::MAX,
             base_count: 0,
             frame_no: 0,
             pending_weak: Vec::new(),
-            max_reach_t: 1,
-            span_s: 1,
             ledger: Vec::new(),
-            reach_of: FxHashMap::default(),
+            mutated_defs: Vec::new(),
             last_stats: FrameStats::default(),
             last_winners: Vec::new(),
+            strengths: FxHashMap::default(),
         }
     }
 
-    /// Declare a spatial activation dimension (`D1`). Returns its index (`1..`).
+    /// Declare the temporal board window `T` (`D9`, default `10`), before the first frame.
+    pub fn with_t(mut self, t: i32) -> Self {
+        assert!(self.frame_no == 0, "the board window is declared before the first frame");
+        self.t = t.max(1);
+        self.act_dims[0].size = self.t;
+        self.thalamus.board.set_t(self.t);
+        self
+    }
+
+    /// Declare a spatial activation dimension (`D1`) with no bound on its board window. Returns its index (`1..`).
     pub fn declare_axis(&mut self, name: &str, _radius: i32) -> usize {
-        self.act_dims.push(ActivationDim { name: name.into(), radius: 1 });
+        self.declare_axis_window(name, 0)
+    }
+
+    /// Declare a spatial activation dimension (`D1`) whose board window holds `[0..window)` (`D9`).
+    /// A `window` of `0` declares no bound. Returns its index (`1..`).
+    pub fn declare_axis_window(&mut self, name: &str, window: i32) -> usize {
+        let window = window.max(0);
+        self.act_dims.push(ActivationDim { name: name.into(), radius: 1, size: window });
+        self.thalamus.board.push_axis_size(window);
         self.act_dims.len() - 1
     }
 
@@ -134,46 +156,35 @@ impl Brain {
     }
 
     /// Clear all ephemeral board activations, edges, and pending weak predictions; keep learned
-    /// functions, histories, and connections.
+    /// functions and histories.
     pub fn reset_context(&mut self) {
         self.thalamus.board.clear();
         self.pending_weak.clear();
-    }
-
-    /// Board retention span `S` (`D9`): longest temporal reach among living interneurons (at least 1).
-    pub(crate) fn measure_board_span(&self) -> i32 {
-        let mut best = 1i32;
-        for &rt in self.reach_of.values() {
-            if rt > best {
-                best = rt;
-            }
-        }
-        for inter in self.thalamus.living_interneurons() {
-            let Some(def) = self.thalamus.def_of(inter) else {
-                continue;
-            };
-            let mut span_t = 0i32;
-            for r in &def.rels {
-                span_t += r.offset[0].abs();
-            }
-            if span_t + 1 > best {
-                best = span_t + 1;
-            }
-        }
-        best
+        self.mutated_defs.clear();
     }
 
     // ───────────────────────────── Process Frame ─────────────────────────────
 
-    /// Process one frame of world inputs and rewards; returns resolved winners for `frame_no + 1`.
+    /// Process one frame from a static sensor: `Δt = +1` and no spatial shift (D9).
     pub fn process_frame(&mut self, inputs: &[Input], rewards: Vec<Reward>) -> Vec<Output> {
+        let shift = Offset::make(self.act_dims.len(), |d| if d == 0 { 1 } else { 0 });
+        self.process_frame_with_shift(inputs, rewards, &shift)
+    }
+
+    /// Process one frame of world inputs and rewards arriving with the per-axis coordinate shift
+    /// `(Δt, Δx, Δy, …)` (`Δt = +1` always); returns resolved winners for `frame_no + 1`.
+    pub fn process_frame_with_shift(&mut self, inputs: &[Input], rewards: Vec<Reward>, shift: &Offset) -> Vec<Output> {
         let start = std::time::Instant::now();
         self.frame_no += 1;
         let fno = self.frame_no;
         self.last_stats = FrameStats { frame: fno, ..Default::default() };
 
+        // 0. Slide the board window: live coordinates shift by `(-Δt, -Δx, -Δy)` against the new origin (D9)
+        self.thalamus.board.shift(fno, shift);
+        let origin = self.thalamus.board.origin.clone();
+
         // 1. Open frame and admit strong inputs + weak predictions (D40, R40)
-        self.thalamus.board.open_frame(fno, rewards);
+        self.thalamus.board.start_frame(fno, rewards);
         let mut reported: FxHashSet<(DimensionId, Position)> = FxHashSet::default();
         let mut base_count = 0usize;
         for inp in inputs {
@@ -181,12 +192,23 @@ impl Brain {
             if inp.bucket >= dim.resolution {
                 continue;
             }
-            let pos = inp.pos.with(0, fno as i32);
+            let nid = dim.first + inp.bucket;
+            let facts = self.thalamus.registry[nid].clone();
+
+            // The input is laid out in window coordinates; the board keeps it offset by the cumulative origin.
+            let dlen = inp.pos.len().max(origin.len()).max(1);
+            let pos = Position::make(dlen, |d| {
+                if d == 0 {
+                    fno as i32
+                } else if facts.axes.has(d) {
+                    inp.pos[d] + origin[d]
+                } else {
+                    inp.pos[d]
+                }
+            });
             if !reported.insert((inp.dim, pos.clone())) {
                 continue;
             }
-            let nid = dim.first + inp.bucket;
-            let facts = self.thalamus.registry[nid].clone();
             self.thalamus.board.add_base_activation(
                 nid,
                 facts.kind,
@@ -210,6 +232,11 @@ impl Brain {
             if reported.contains(&(dim_id, pos.clone())) {
                 continue;
             }
+
+            // A guess the sensor has since moved away from stands outside the board window (D9).
+            if !self.thalamus.board.is_inside(&facts.axes, &pos, &pos) {
+                continue;
+            }
             self.thalamus.board.add_base_activation(
                 nid,
                 facts.kind,
@@ -224,23 +251,26 @@ impl Brain {
         self.last_stats.base_acts = base_count;
 
         // 2. Unified Pass 1 (Recognize) + Pass 2 (Update & Create)
-        self.span_s = self.measure_board_span();
         self.recognize_frame();
 
-        // 3. Connect (§7.1) and Infer (§7.2)
-        self.connect_board();
-        self.infer_board();
+        // 3. Record apex outcomes and reward shares onto live observations (§7.1)
+        self.record_outcomes();
 
         // 4. Decommission due interneurons (R38)
         if self.learning {
             self.reap();
         }
 
-        // 5. Selection (§8)
+        // 5. Selection (§8): winners are output in window coordinates and held on the board's own
         let winners = self.select();
         self.pending_weak = winners
             .iter()
-            .map(|w| (self.find_base_neuron(w.dim, w.bucket), w.pos.clone()))
+            .map(|w| {
+                let nid = self.find_base_neuron(w.dim, w.bucket);
+                let axes = &self.thalamus.registry[nid].axes;
+                let held = Position::make(w.pos.len().max(origin.len()), |d| if d >= 1 && axes.has(d) { w.pos[d] + origin[d] } else { w.pos[d] });
+                (nid, held)
+            })
             .collect();
 
         // 6. Stats & board pruning (D9)
@@ -253,18 +283,8 @@ impl Brain {
             .count();
         self.last_stats.neurons = self.alive;
         self.last_stats.patterns = self.thalamus.count_functions();
-        self.last_stats.connections = self.thalamus.count_connections();
-
-        let mut longest = 1i32;
-        for a in self.thalamus.board.activations.values() {
-            if (a.pos[0] as FrameNumber) + (a.reach_t as FrameNumber) >= fno {
-                longest = longest.max(a.reach_t);
-            }
-        }
-        self.max_reach_t = longest;
-        self.span_s = self.measure_board_span();
-        let keep_from = fno - self.max_reach_t.max(self.span_s) as FrameNumber - 1;
-        self.thalamus.board.prune_before(keep_from);
+        self.last_stats.connections = self.thalamus.count_outcomes();
+        self.thalamus.board.prune_outside();
 
         self.last_stats.elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
         self.last_winners = winners.clone();
@@ -348,7 +368,8 @@ impl Brain {
         v
     }
 
-    /// Human-readable description of named neurons: kind, history count, functions, and first 16 connections.
+    /// Human-readable description of named neurons: kind, observation count, functions, and the first 16
+    /// reward outcomes tallied over `H` (count and mean reward per holder phase, target and offset).
     pub fn describe_neurons(&mut self, ids: &[NeuronId]) -> Vec<String> {
         let held = self.thalamus.inspect_neurons(ids.to_vec());
         let dims = self.act_dims.len();
@@ -366,16 +387,19 @@ impl Brain {
                 if let Some(def) = self.thalamus.def_of(id) {
                     s.push_str(&format!("  is {}\n", def.describe(id, dims)));
                 }
-                for ((own_p, tgt_n, tgt_p, off), c) in conns.into_iter().take(16) {
+                for tally in conns.into_iter().take(16) {
+                    let target = match tally.target {
+                        OutcomeTarget::Neuron(neuron, phase) => format!("#{}@p{}", neuron, phase),
+                        OutcomeTarget::Silent(dim) => format!("silent dim{}", dim),
+                    };
                     s.push_str(&format!(
-                        "    #{}@p{} -> #{}@p{} @{:?} s={:.0} est={:+.2}\n",
+                        "    #{}@p{} -> {} @{:?} s={} est={:+.2}\n",
                         id,
-                        own_p,
-                        tgt_n,
-                        tgt_p,
-                        off.to_vec(dims.max(off.len())),
-                        c.strength,
-                        c.estimate()
+                        tally.holder_phase,
+                        target,
+                        tally.offset.to_vec(dims.max(tally.offset.len())),
+                        tally.count,
+                        tally.mean()
                     ));
                 }
                 s

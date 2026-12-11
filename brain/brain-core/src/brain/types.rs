@@ -11,6 +11,7 @@ pub struct Output {
     pub bucket: u32,
     pub pos: Position,
     pub kind: NeuronKind,
+    /// Expected reward of an action in reward units; `0.0` for an event and for an untried action (R37).
     pub estimate: f64,
     pub share: f64,
     pub voters: usize,
@@ -51,8 +52,25 @@ pub(crate) struct ApexEntry {
     pub(crate) pos: Position,
 }
 
-/// Running share and share-weighted estimate of one bucket during resolution (R47).
+/// What one voter proposes for one base symbol at one position of the frame ahead (R46):
+/// how often its observations were followed by that symbol there, and with what rewards.
+/// A `bucket` of `None` proposes silence in an action dimension: how often nothing ran there.
+#[derive(Clone)]
+pub(crate) struct Proposal {
+    pub(crate) dim: DimensionId,
+    pub(crate) pos: Position,
+    pub(crate) bucket: Option<u32>,
+    pub(crate) count: u32,
+    pub(crate) total: f64,
+    pub(crate) abs_total: f64,
+}
+
+/// Running resolution state of one candidate bucket (R47): accumulated voter share,
+/// the weighted sums of its normalized and raw mean rewards, and the sum of the weights.
+#[derive(Default)]
 pub(crate) struct Cand {
     pub(crate) share: f64,
-    pub(crate) weighted: f64,
+    pub(crate) norm_weighted: f64,
+    pub(crate) raw_weighted: f64,
+    pub(crate) weight_sum: f64,
 }

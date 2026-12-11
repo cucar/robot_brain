@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::board::{ActivationState, Inference};
+use crate::board::ActivationState;
 use crate::core::{Axes, Position};
 use crate::types::*;
 
@@ -11,13 +11,12 @@ pub struct Activation {
     pub neuron: NeuronId,
     pub kind: NeuronKind,
     pub axes: Axes,
-    /// Latest covered frame's spacetime position (matches `phase_id`, used for board retention D9 & connections D25).
+    /// Anchor position where the current `phase_id` matched: the stance of reward outcomes (D25).
     pub pos: Position,
-    /// Bounding box across all covered children (used for spatial reach in connections D25).
+    /// Bounds across every covered position: the activation lives while they meet the board window (D9).
     pub lo: Position,
     pub hi: Position,
     pub opened_at: FrameNumber,
-    pub reach_t: i32,
     pub strong: bool,
     /// Hierarchy height (`0` for base, `1 + max(child.height)` for Calls).
     pub height: u32,
@@ -32,16 +31,18 @@ pub struct Activation {
     /// Ordered child `ActId`s covered by this Call (empty for base).
     pub covers: Vec<ActivationId>,
     /// Prior `(frame, phase_id, pos)` tips held by an in-place extended temporal Call on recent frames,
-    /// so `connect_board` writes exact `(prev_phase -> next_phase)` transitions and reward attribution.
+    /// so reward outcomes record exact `(prev_phase -> next_phase)` transitions at each stance.
     pub past_tips: Vec<(FrameNumber, PhaseId, Position)>,
     /// Covering parent Call's `ActivationState` (`None` iff uncovered / on apex).
     pub covered_by: Option<ActivationState>,
     /// Age (in frames) at which this activation was covered (`None` until covered).
     pub covered_at: Option<u32>,
-    /// `RowSeq` of this activation's `HistoryRow` on its neuron (`None` until activated).
+    /// Frame in which this activation was covered (`None` until covered).
+    #[serde(default)]
+    pub covered_frame: Option<FrameNumber>,
+    /// `RowSeq` of this activation's `Observation` on its neuron (`None` until activated).
     pub row_seq: Option<RowSeq>,
     pub activated: bool,
-    pub inferences: Vec<Inference>,
 }
 
 impl Activation {
@@ -55,11 +56,5 @@ impl Activation {
     #[inline]
     pub fn on_apex(&self) -> bool {
         self.covered_by.is_none()
-    }
-
-    /// Whether another activation at `other_pos` on spatial axis `d >= 1` falls within this activation's reach.
-    #[inline]
-    pub fn sees_spatial(&self, d: usize, other_coord: i32) -> bool {
-        other_coord >= self.lo[d] - 1 && other_coord <= self.hi[d] + 1
     }
 }

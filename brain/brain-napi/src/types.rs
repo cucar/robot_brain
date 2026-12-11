@@ -5,6 +5,7 @@ use napi_derive::napi;
 #[napi(object)]
 pub struct BrainOptions {
     pub h: Option<u32>,
+    pub t: Option<u32>,
     pub policy: Option<String>,
     pub action_policy: Option<String>,
     pub regions: Option<u32>,

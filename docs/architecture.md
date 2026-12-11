@@ -15,7 +15,7 @@ names the code that carries it out.
 | The addon | `brain/brain-napi` (Rust, N-API) | Exposes the core to Node.js as the `Brain` class, with typed options, inputs, rewards and reads |
 | The library | `libs/node` (`robot-brain`) | Re-exports the addon, with the `Job` class and the runner every job uses |
 | The jobs | `apps/*/jobs` | Each declares its channels and runs its frames: stocks, text, MNIST, shapes, tap |
-| The benchmarks | `apps/benchmarks` | Runs 23 jobs with fixed settings and compares them with their saved outputs in `docs/benchmarks/output` |
+| The benchmarks | `apps/benchmarks` | Runs 21 jobs with fixed settings and compares them with their saved outputs in `docs/benchmarks/output` |
 
 The addon is built with `brain/build.ps1` (or `build.sh`), which compiles `brain-napi` in release mode and copies the
 library to `brain/brain-napi/brain-napi.node`.

@@ -94,14 +94,28 @@ fn score_end_stack(rel_stack: &[NeuronState], obs_stack: &[NeuronState]) -> (f32
     //             = m + n - 2 * matched_count + mismatched_among_matched`.
     // Because we want minimum `error = unit_errors / union_units`, minimizing `(unit_errors, union_units)`
     // is exact for these small stacks!
-    let mut best_err = vec![vec![f32::INFINITY; n + 1]; m + 1];
-    let mut best_units = vec![vec![usize::MAX; n + 1]; m + 1];
-    best_err[0][0] = 0.0;
-    best_units[0][0] = 0;
+    // The two tables, row-major with `n + 1` columns: on the stack for small stacks, on the heap past that.
+    const SMALL: usize = 81;
+    let width = n + 1;
+    let cells = (m + 1) * width;
+    let mut small_err = [f32::INFINITY; SMALL];
+    let mut small_units = [usize::MAX; SMALL];
+    let mut large_err: Vec<f32> = Vec::new();
+    let mut large_units: Vec<usize> = Vec::new();
+    let (best_err, best_units): (&mut [f32], &mut [usize]) = if cells <= SMALL {
+        (&mut small_err[..cells], &mut small_units[..cells])
+    } else {
+        large_err.resize(cells, f32::INFINITY);
+        large_units.resize(cells, usize::MAX);
+        (&mut large_err[..], &mut large_units[..])
+    };
+    let at = |i: usize, j: usize| i * width + j;
+    best_err[0] = 0.0;
+    best_units[0] = 0;
     for i in 0..=m {
         for j in 0..=n {
-            let cur_e = best_err[i][j];
-            let cur_u = best_units[i][j];
+            let cur_e = best_err[at(i, j)];
+            let cur_u = best_units[at(i, j)];
             if !cur_e.is_finite() {
                 continue;
             }
@@ -114,38 +128,35 @@ fn score_end_stack(rel_stack: &[NeuronState], obs_stack: &[NeuronState]) -> (f32
                 };
                 let ne = cur_e + frame_err;
                 let nu = cur_u + 1;
-                if ne < best_err[i + 1][j + 1]
-                    || (ne == best_err[i + 1][j + 1] && nu < best_units[i + 1][j + 1])
-                {
-                    best_err[i + 1][j + 1] = ne;
-                    best_units[i + 1][j + 1] = nu;
+                let to = at(i + 1, j + 1);
+                if ne < best_err[to] || (ne == best_err[to] && nu < best_units[to]) {
+                    best_err[to] = ne;
+                    best_units[to] = nu;
                 }
             }
             // Option 2: missing level (in rel_stack, absent from obs_stack)
             if i < m {
                 let ne = cur_e + 1.0;
                 let nu = cur_u + 1;
-                if ne < best_err[i + 1][j]
-                    || (ne == best_err[i + 1][j] && nu < best_units[i + 1][j])
-                {
-                    best_err[i + 1][j] = ne;
-                    best_units[i + 1][j] = nu;
+                let to = at(i + 1, j);
+                if ne < best_err[to] || (ne == best_err[to] && nu < best_units[to]) {
+                    best_err[to] = ne;
+                    best_units[to] = nu;
                 }
             }
             // Option 3: extra level (in obs_stack, absent from rel_stack)
             if j < n {
                 let ne = cur_e + 1.0;
                 let nu = cur_u + 1;
-                if ne < best_err[i][j + 1]
-                    || (ne == best_err[i][j + 1] && nu < best_units[i][j + 1])
-                {
-                    best_err[i][j + 1] = ne;
-                    best_units[i][j + 1] = nu;
+                let to = at(i, j + 1);
+                if ne < best_err[to] || (ne == best_err[to] && nu < best_units[to]) {
+                    best_err[to] = ne;
+                    best_units[to] = nu;
                 }
             }
         }
     }
-    (best_err[m][n], best_units[m][n])
+    (best_err[at(m, n)], best_units[at(m, n)])
 }
 
 /// Match `rel` against an oriented concrete observation `(obs_a, obs_b, obs_off)` (D34).

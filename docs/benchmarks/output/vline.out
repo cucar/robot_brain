@@ -10,9 +10,9 @@ vline:
   vline showing  2: said 0 | levels 3 | on the apex 5 | functions 3 | dictionary changed
   vline showing  3: said 0 | levels 4 | on the apex 3 | functions 5 | dictionary changed
   vline showing  4: said 0 | levels 4 | on the apex 3 | functions 5 | dictionary changed
-  vline showing  5: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
-  vline showing  6: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary changed
-  vline showing  7: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary changed
+  vline showing  5: said 0 | levels 4 | on the apex 1 | functions 5 | dictionary changed
+  vline showing  6: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
+  vline showing  7: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
   vline showing  8: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
   vline showing  9: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
   vline showing 10: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
@@ -41,7 +41,7 @@ vline:
       #15@p1(lap=0) at (2, 0) | the call #15 of f15 | f15 | covers [#16@p1(lap=0)@2,6 #14@p0(lap=1)@1,6 B@2,0] | stands for 35 pixels
     relations between what stands on the apex: 0
 NEVERCALLED vline 0 of 5
-  vline: the dictionary last changed at showing 7 (unchanged over the last 23 showings)
+  vline: the dictionary last changed at showing 5 (unchanged over the last 25 showings)
   dictionary: 5 functions
     f12: origin black, interneuron #12
       black sees black at (+0, +1)   [#0→#0[0, 0, 1]]

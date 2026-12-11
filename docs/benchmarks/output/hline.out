@@ -8,8 +8,8 @@ hline:
   hline showing  2: said 0 | levels 3 | on the apex 5 | functions 3 | dictionary changed
   hline showing  3: said 0 | levels 4 | on the apex 3 | functions 5 | dictionary changed
   hline showing  4: said 0 | levels 4 | on the apex 3 | functions 5 | dictionary changed
-  hline showing  5: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
-  hline showing  6: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary changed
+  hline showing  5: said 0 | levels 4 | on the apex 1 | functions 5 | dictionary changed
+  hline showing  6: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
   hline showing  7: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
   hline showing  8: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
   hline showing  9: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
@@ -39,7 +39,7 @@ hline:
       #15@p1(lap=0) at (0, 2) | the call #15 of f15 | f15 | covers [#16@p1(lap=0)@6,2 #14@p0(lap=1)@6,1 B@0,2] | stands for 35 pixels
     relations between what stands on the apex: 0
 NEVERCALLED hline 0 of 5
-  hline: the dictionary last changed at showing 6 (unchanged over the last 24 showings)
+  hline: the dictionary last changed at showing 5 (unchanged over the last 25 showings)
   dictionary: 5 functions
     f12: origin black, interneuron #12
       black sees black at (+1, +0)   [#0→#0[0, 1, 0]]

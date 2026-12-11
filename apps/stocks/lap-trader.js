@@ -22,14 +22,16 @@ export class LapTrader {
 	 * @param {number} settings.initialCapital - the cash each lap starts with
 	 * @param {number} settings.minPrice - where more stocks say own than there are positions, none priced below this is bought
 	 * @param {number} settings.maxPrice - and none priced at this or above
+	 * @param {boolean} settings.skipNegative - whether a stock whose own has a negative estimate stays out
 	 */
-	constructor(symbols, { maxPositions, costPercent, initialCapital, minPrice, maxPrice }) {
+	constructor(symbols, { maxPositions, costPercent, initialCapital, minPrice, maxPrice, skipNegative }) {
 		this.symbols = symbols;
 		this.maxPositions = maxPositions;
 		this.costRate = costPercent / 100;
 		this.initialCapital = initialCapital;
 		this.minPrice = minPrice;
 		this.maxPrice = maxPrice;
+		this.skipNegative = skipNegative ?? false;
 		this.startLap();
 	}
 
@@ -76,12 +78,12 @@ export class LapTrader {
 	}
 
 	/**
-	 * The stocks to own: those whose action is own, with a price.
+	 * The stocks to own: those whose action is own, with a price, and with skipNegative, an estimate of 0 or more.
 	 * With more than the positions allow: the best by estimate, then the higher price, then the symbol, within the
 	 * price limits.
 	 */
 	chooseOwned(actions, estimates, prices) {
-		let owned = this.symbols.map((_, i) => i).filter(i => actions[i] === 1 && prices[i] > 0);
+		let owned = this.symbols.map((_, i) => i).filter(i => actions[i] === 1 && prices[i] > 0 && !(this.skipNegative && estimates[i] < 0));
 		if (owned.length <= this.maxPositions) return owned;
 		owned.sort((a, b) => Math.exp(estimates[b]) - Math.exp(estimates[a]) || prices[b] - prices[a] || compareText(this.symbols[a], this.symbols[b]));
 		owned = owned.filter(i => prices[i] >= this.minPrice && prices[i] < this.maxPrice);

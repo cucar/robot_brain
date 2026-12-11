@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::{EdgeSnapshot, Offset};
 use crate::dictionary::{match_oriented, match_snap_either, FuncDef, FuncRelation};
-use crate::storage::{ActivateItem, Conn, ConnectionWrite, HistoryRow};
+use crate::storage::{ActivateItem, Observation, OutcomeTally, OutcomeTarget, OutcomeWrite};
 use crate::types::*;
 
 /// Durable neuron state owned inside a `Column`.
@@ -33,15 +33,16 @@ pub struct Neuron {
     pub listeners: FxHashMap<(NeuronId, Offset), Vec<NeuronId>>,
     /// Back-references `(parent_interneuron, min_stack_depth)` where `0` = top level, `> 0` = deeper in stack.
     pub used_by: Vec<(NeuronId, u32)>,
-    /// Bounded ring buffer of the last `H` activations (oldest first, D18).
-    pub history: VecDeque<HistoryRow>,
+    /// Bounded ring buffer of the last `H` observations (oldest first, D18): neighborhoods and rewards.
+    pub history: VecDeque<Observation>,
     pub next_row_seq: RowSeq,
     /// Outside edge index `(neighbor_top_neuron, offset) -> Vec<RowSeq>` (D47).
     pub hist_index: FxHashMap<(NeuronId, Offset), Vec<RowSeq>>,
     /// Calls only: inside relation hit/miss index `RelId -> Vec<(RowSeq, f32)>` (D47).
     pub inner_index: FxHashMap<RelId, Vec<(RowSeq, f32)>>,
-    /// Future connections `(holder_phase, target_neuron, target_phase, offset) -> Conn` (D25).
-    pub connections: FxHashMap<(PhaseId, NeuronId, PhaseId, Offset), Conn>,
+    /// Bumped by every change to `history` or its indexes, so a value read from them can be kept until it changes.
+    #[serde(skip)]
+    pub hist_version: u64,
 }
 
 impl Neuron {
@@ -59,7 +60,7 @@ impl Neuron {
             next_row_seq: 1,
             hist_index: FxHashMap::default(),
             inner_index: FxHashMap::default(),
-            connections: FxHashMap::default(),
+            hist_version: 0,
         }
     }
 
@@ -77,6 +78,7 @@ impl Neuron {
 
     /// Clear everything when decommissioned (R38).
     pub fn clear(&mut self) {
+        self.hist_version += 1;
         self.alive = false;
         self.def = None;
         self.listeners.clear();
@@ -84,7 +86,6 @@ impl Neuron {
         self.history.clear();
         self.hist_index.clear();
         self.inner_index.clear();
-        self.connections.clear();
     }
 
     // ── Listener & used_by registration ─────────────────────────────────────
@@ -119,7 +120,8 @@ impl Neuron {
 
     // ── History & index management (D18, D47, R20) ──────────────────────────
 
-    fn find_row_mut(&mut self, seq: RowSeq) -> Option<&mut HistoryRow> {
+    fn find_row_mut(&mut self, seq: RowSeq) -> Option<&mut Observation> {
+        self.hist_version += 1;
         let first = self.history.front()?.seq;
         if seq < first {
             return None;
@@ -128,7 +130,17 @@ impl Neuron {
         self.history.get_mut(idx).filter(|r| r.seq == seq)
     }
 
-    pub fn find_row(&self, seq: RowSeq) -> Option<&HistoryRow> {
+    /// A row whose change no strength reads (its rewards, inner hits or absorbed edges): the version stays.
+    fn find_row_keeping_version(&mut self, seq: RowSeq) -> Option<&mut Observation> {
+        let first = self.history.front()?.seq;
+        if seq < first {
+            return None;
+        }
+        let idx = (seq - first) as usize;
+        self.history.get_mut(idx).filter(|r| r.seq == seq)
+    }
+
+    pub fn find_row(&self, seq: RowSeq) -> Option<&Observation> {
         let first = self.history.front()?.seq;
         if seq < first {
             return None;
@@ -140,6 +152,7 @@ impl Neuron {
     /// Admit a batch of newly activated items (evicting oldest rows if `len > H`),
     /// returning each item's assigned `(ActId, RowSeq)`.
     pub fn activate_batch(&mut self, items: Vec<ActivateItem>, learning: bool) -> Vec<(ActivationId, RowSeq)> {
+        self.hist_version += 1;
         let mut out = Vec::with_capacity(items.len());
         if !learning {
             return out;
@@ -152,7 +165,7 @@ impl Neuron {
             }
             let seq = self.next_row_seq;
             self.next_row_seq += 1;
-            let row = HistoryRow {
+            let row = Observation {
                 seq,
                 act: item.act,
                 phase: item.phase,
@@ -160,6 +173,7 @@ impl Neuron {
                 edges: item.edges,
                 absorbed: item.absorbed,
                 inner: item.inner,
+                rewards: Vec::new(),
             };
             self.index_row(&row);
             self.history.push_back(row);
@@ -168,7 +182,8 @@ impl Neuron {
         out
     }
 
-    fn index_row(&mut self, row: &HistoryRow) {
+    fn index_row(&mut self, row: &Observation) {
+        self.hist_version += 1;
         let mut seen_keys: FxHashSet<(NeuronId, Offset)> = FxHashSet::default();
         for snap in &row.edges {
             if let Some(tb) = snap.top_b() {
@@ -183,7 +198,8 @@ impl Neuron {
         }
     }
 
-    fn unindex_row(&mut self, row: &HistoryRow) {
+    fn unindex_row(&mut self, row: &Observation) {
+        self.hist_version += 1;
         let mut seen_keys: FxHashSet<(NeuronId, Offset)> = FxHashSet::default();
         for snap in &row.edges {
             if let Some(tb) = snap.top_b() {
@@ -213,16 +229,18 @@ impl Neuron {
 
     /// Rebuild `hist_index` and `inner_index` cleanly from `self.history` (used after `R38` / stack rewrites / load).
     pub fn rebuild_indexes(&mut self) {
+        self.hist_version += 1;
         self.hist_index.clear();
         self.inner_index.clear();
-        let rows: Vec<HistoryRow> = self.history.iter().cloned().collect();
+        let rows = std::mem::take(&mut self.history);
         for row in &rows {
             self.index_row(row);
         }
+        self.history = rows;
     }
 
     /// Live causal update (Edge Case 2): append a newly arrived outside edge or replace a lifted
-    /// edge in place on an activation's existing `HistoryRow`, keeping `hist_index` exact.
+    /// edge in place on an activation's existing `Observation`, keeping `hist_index` exact.
     pub fn append_live_edge(&mut self, seq: RowSeq, snap: EdgeSnapshot) {
         let new_key = snap.top_b().map(|tb| (tb.neuron_id, snap.offset.clone()));
         let mut stale_old_key: Option<(NeuronId, Offset)> = None;
@@ -274,8 +292,12 @@ impl Neuron {
         consumed_edges: &[EdgeId],
     ) {
         let mut stale_keys: Vec<(NeuronId, Offset)> = Vec::new();
+        // Only consumed edges change what a strength reads; new inner hits and absorbed edges keep the version.
+        if !consumed_edges.is_empty() {
+            self.hist_version += 1;
+        }
         {
-            let Some(row) = self.find_row_mut(seq) else {
+            let Some(row) = self.find_row_keeping_version(seq) else {
                 return;
             };
             if !consumed_edges.is_empty() {
@@ -331,7 +353,7 @@ impl Neuron {
         }
     }
 
-    /// Mark an activation's `HistoryRow.covered_by` once a parent Call covers it (D10, D18).
+    /// Mark an activation's `Observation.covered_by` once a parent Call covers it (D10, D18).
     pub fn set_covered_by(&mut self, seq: RowSeq, parent: NeuronId) {
         if let Some(row) = self.find_row_mut(seq) {
             row.covered_by = Some(parent);
@@ -368,6 +390,8 @@ impl Neuron {
         if seqs.is_empty() {
             return 0.0;
         }
+        // Only an edge whose far top is `rel`'s far top, or `for_func` to strip off, can match.
+        let rb = rel.top_b().neuron_id;
         let mut total = 0.0f32;
         for seq in seqs {
             let Some(row) = self.find_row(seq) else {
@@ -383,6 +407,12 @@ impl Neuron {
             }
             let mut best_gain = 0.0f32;
             for snap in &row.edges {
+                let Some(far) = snap.end_b.last().map(|tb| tb.neuron_id) else {
+                    continue;
+                };
+                if far != rb && Some(far) != for_func {
+                    continue;
+                }
                 if let Some(err) = match_oriented(rel, &snap.end_a, &snap.end_b, &snap.offset) {
                     let g = 1.0 - err;
                     if g > best_gain {
@@ -390,7 +420,7 @@ impl Neuron {
                     }
                 }
                 if let Some(f_id) = for_func {
-                    if snap.end_b.len() >= 2 && snap.end_b.last().map_or(false, |tb| tb.neuron_id == f_id) {
+                    if snap.end_b.len() >= 2 && far == f_id {
                         let stripped_b = &snap.end_b[..snap.end_b.len() - 1];
                         if let Some(err) = match_oriented(rel, &snap.end_a, stripped_b, &snap.offset) {
                             let g = 1.0 - err;
@@ -469,7 +499,7 @@ impl Neuron {
     /// Call of `self.id` stands at the opposite end), or from both ends for `absorbed`.
     pub fn best_beside_match_in_row(
         &self,
-        row: &HistoryRow,
+        row: &Observation,
         rel: &FuncRelation,
         phase_a: PhaseId,
         phase_b: PhaseId,
@@ -527,33 +557,39 @@ impl Neuron {
 
     // ── Bounded H-row & stack maintenance (R38, Cut-Split, Inline-Merge) ────
 
-    /// `R38` lower-stack & history scrubbing when `dead_id` is decommissioned:
-    /// - Removes `dead_id` from `listeners`, `used_by`, and `connections`.
-    /// - In `history`: drops edges whose TOP neuron is `dead_id`, and strips `dead_id` from lower
+    /// `R38` lower-stack & history scrubbing when the neurons in `dead` are decommissioned, in one pass:
+    /// - Removes them from `listeners`, `used_by`, and the recorded reward outcomes.
+    /// - In `history`: drops edges whose TOP neuron is dead, and strips dead neurons from lower
     ///   stack positions (`[W, HBar, SubShape] -> [W, SubShape]`).
-    /// - Clears `covered_by` if it was `Some(dead_id)`.
-    pub fn forget_neuron(&mut self, dead_id: NeuronId) {
-        self.remove_listener_inter(dead_id);
-        self.listeners.retain(|(nb, _), _| *nb != dead_id);
-        self.remove_used_by(dead_id);
-        self.connections.retain(|(_, tgt, _, _), _| *tgt != dead_id);
+    /// - Clears `covered_by` if it was a dead neuron.
+    pub fn forget_neurons(&mut self, dead: &FxHashSet<NeuronId>) {
+        self.listeners.retain(|_, list| {
+            list.retain(|id| !dead.contains(id));
+            !list.is_empty()
+        });
+        self.listeners.retain(|(nb, _), _| !dead.contains(nb));
+        self.used_by.retain(|(p, _)| !dead.contains(p));
         let mut changed = false;
+        // Whether a row's cover changed: the history version moves on only where something a strength reads changed.
+        let mut uncovered = false;
         for row in &mut self.history {
-            if row.covered_by == Some(dead_id) {
+            if row.covered_by.map_or(false, |c| dead.contains(&c)) {
                 row.covered_by = None;
+                uncovered = true;
             }
+            row.rewards.retain(|o| o.target.read_neuron().map_or(true, |n| !dead.contains(&n)));
             for list in [&mut row.edges, &mut row.absorbed] {
                 let before = list.len();
                 list.retain_mut(|snap| {
-                    if snap.top_a().map_or(true, |f| f.neuron_id == dead_id)
-                        || snap.top_b().map_or(true, |f| f.neuron_id == dead_id)
+                    if snap.top_a().map_or(true, |f| dead.contains(&f.neuron_id))
+                        || snap.top_b().map_or(true, |f| dead.contains(&f.neuron_id))
                     {
                         return false;
                     }
                     let la = snap.end_a.len();
                     let lb = snap.end_b.len();
-                    snap.end_a.retain(|f| f.neuron_id != dead_id);
-                    snap.end_b.retain(|f| f.neuron_id != dead_id);
+                    snap.end_a.retain(|f| !dead.contains(&f.neuron_id));
+                    snap.end_b.retain(|f| !dead.contains(&f.neuron_id));
                     if snap.end_a.len() != la || snap.end_b.len() != lb {
                         changed = true;
                     }
@@ -566,6 +602,8 @@ impl Neuron {
         }
         if changed {
             self.rebuild_indexes();
+        } else if uncovered {
+            self.hist_version += 1;
         }
     }
 
@@ -577,6 +615,7 @@ impl Neuron {
         new_neuron: NeuronId,
         phase_map: &FxHashMap<PhaseId, PhaseId>,
     ) {
+        self.hist_version += 1;
         let mut hist_changed = false;
         for row in &mut self.history {
             for list in [&mut row.edges, &mut row.absorbed] {
@@ -600,19 +639,32 @@ impl Neuron {
         }
     }
 
-    /// Rewrite stack frames across `self.history` for `Inline-Merge`:
-    /// collapses `[..., child@p_i, parent@p_child, ...]` -> `[..., parent@mapped_p_i, ...]`.
+    /// Rewrite `self.history` for `Inline-Merge` of open thread `child` into `parent` (R54):
+    /// stacked `[..., child@p_i, parent@p_child, ...]` and bare `[..., child@p_i]` both become
+    /// `[..., parent@mapped_p_i, ...]`, and reward outcomes that named either follow the same map.
     pub fn rewrite_inline_merge(
         &mut self,
         child: NeuronId,
         parent: NeuronId,
         parent_child_phase: PhaseId,
         child_to_parent_phase: &FxHashMap<PhaseId, PhaseId>,
+        tip_phase: PhaseId,
     ) {
+        self.hist_version += 1;
+
+        let is_parent = self.id == parent;
         let mut hist_changed = false;
         for row in &mut self.history {
+
+            // An observation the child covered is covered by the parent from now on.
             if row.covered_by == Some(child) {
                 row.covered_by = Some(parent);
+                hist_changed = true;
+            }
+
+            // A parent observation that stood on the child bead now stands on the child's own tip bead.
+            if is_parent && row.phase == parent_child_phase {
+                row.phase = tip_phase;
             }
             for list in [&mut row.edges, &mut row.absorbed] {
                 for snap in list.iter_mut() {
@@ -623,39 +675,56 @@ impl Neuron {
                     }
                 }
             }
+
+            // Reward outcomes migrate with the splice: the holder phase on the parent, the target everywhere.
+            for outcome in row.rewards.iter_mut() {
+                if is_parent && outcome.holder_phase == parent_child_phase {
+                    outcome.holder_phase = tip_phase;
+                }
+                let OutcomeTarget::Neuron(target, phase) = outcome.target else {
+                    continue;
+                };
+                if target == child {
+                    let mapped = child_to_parent_phase.get(&phase).copied().unwrap_or(tip_phase);
+                    outcome.target = OutcomeTarget::Neuron(parent, mapped);
+                } else if target == parent && phase == parent_child_phase {
+                    outcome.target = OutcomeTarget::Neuron(parent, tip_phase);
+                }
+            }
         }
         if hist_changed {
             self.rebuild_indexes();
         }
     }
 
-    // ── Connections (D25, R31, R36, R37) ────────────────────────────────────
+    // ── Observation rewards (D25, R31, R33) ─────────────────────────────────
 
-    pub fn write_connections(&mut self, writes: &[ConnectionWrite]) {
-        for w in writes {
-            let key = (w.holder_phase, w.target_neuron, w.target_phase, w.offset.clone());
-            let mut turned_neg = false;
-            if w.exposure {
-                let c = self.connections.entry(key).or_default();
-                c.strength += 1.0;
-                c.earnings += w.share;
-                if w.share < 0.0 && c.estimate() < 0.0 {
-                    turned_neg = true;
+    /// Record apex outcomes and reward shares onto this neuron's live observations (§7.1).
+    /// A write whose observation has left `H` is dropped.
+    pub fn record_outcomes(&mut self, writes: Vec<OutcomeWrite>) {
+
+        for write in writes {
+            match write {
+
+                // A new occurrence is appended with the share of the frame it stood in.
+                OutcomeWrite::Record { seq, outcome } => {
+                    if let Some(row) = self.find_row_keeping_version(seq) {
+                        row.rewards.push(outcome);
+                    }
                 }
-            } else if let Some(c) = self.connections.get_mut(&key) {
-                c.earnings += w.share;
-                if w.share < 0.0 && c.estimate() < 0.0 {
-                    turned_neg = true;
-                }
-            }
-            // R37 exploration walk: when an estimate turns negative, wire the first untried base action
-            if turned_neg {
-                for dim_actions in w.walk.iter() {
-                    for &act_neuron in dim_actions {
-                        let candidate = (w.holder_phase, act_neuron, 0, w.offset.clone());
-                        if !self.connections.contains_key(&candidate) {
-                            self.connections.insert(candidate, Conn { strength: 1.0, earnings: 0.0 });
-                            break;
+
+                // An earlier-frame share adds into what that stance recorded for that frame.
+                OutcomeWrite::Share { seq, holder_phase, offset_t, frame, target, reward } => {
+                    let Some(row) = self.find_row_keeping_version(seq) else {
+                        continue;
+                    };
+                    for o in row.rewards.iter_mut() {
+                        let recorded = o.frame == frame && o.holder_phase == holder_phase && o.offset[0] == offset_t;
+                        let Some(named) = o.target.read_neuron() else {
+                            continue;
+                        };
+                        if recorded && target.map_or(true, |t| t == named) {
+                            o.reward += reward;
                         }
                     }
                 }
@@ -663,19 +732,72 @@ impl Neuron {
         }
     }
 
-    pub fn read_connections(&self, holder_phase: PhaseId) -> Vec<(NeuronId, PhaseId, Offset, f64, f64)> {
-        self.connections
-            .iter()
-            .filter(|((hp, _, _, _), _)| *hp == holder_phase)
-            .map(|((_, tn, tp, off), c)| (*tn, *tp, off.clone(), c.strength, c.estimate()))
-            .collect()
+    /// Tally the outcomes recorded across the `H` observations at `holder_phase` and temporal offset
+    /// `offset_t`, one entry per target and full offset (D25).
+    pub fn tally_outcomes(&self, holder_phase: PhaseId, offset_t: i32) -> Vec<OutcomeTally> {
+
+        let mut tallies: Vec<OutcomeTally> = Vec::new();
+        let mut slot_of: FxHashMap<(OutcomeTarget, Offset), usize> = FxHashMap::default();
+        for row in &self.history {
+            for o in &row.rewards {
+                if o.holder_phase != holder_phase || o.offset[0] != offset_t {
+                    continue;
+                }
+                let key = (o.target, o.offset.clone());
+                let at = *slot_of.entry(key).or_insert_with(|| {
+                    tallies.push(OutcomeTally {
+                        holder_phase,
+                        target: o.target,
+                        offset: o.offset.clone(),
+                        count: 0,
+                        total: 0.0,
+                        abs_total: 0.0,
+                    });
+                    tallies.len() - 1
+                });
+                let tally = &mut tallies[at];
+                tally.count += 1;
+                tally.total += o.reward;
+                tally.abs_total += o.reward.abs();
+            }
+        }
+        tallies
     }
 
-    /// Inspect helper for `describe_neurons` / debugging.
-    pub fn inspect(&self) -> (usize, Vec<((PhaseId, NeuronId, PhaseId, Offset), Conn)>) {
-        let mut conns: Vec<_> = self.connections.iter().map(|(k, v)| (k.clone(), *v)).collect();
-        conns.sort_by(|a, b| a.0.cmp(&b.0));
-        (self.history.len(), conns)
+    /// Number of reward outcomes held across the `H` observations.
+    pub fn count_outcomes(&self) -> usize {
+        self.history.iter().map(|row| row.rewards.len()).sum()
+    }
+
+    /// Inspect helper for `describe_neurons` / debugging: observation count and every outcome tally.
+    pub fn inspect(&self) -> (usize, Vec<OutcomeTally>) {
+
+        let mut tallies: Vec<OutcomeTally> = Vec::new();
+        let mut slot_of: FxHashMap<(PhaseId, OutcomeTarget, Offset), usize> = FxHashMap::default();
+        for row in &self.history {
+            for o in &row.rewards {
+                let key = (o.holder_phase, o.target, o.offset.clone());
+                let at = *slot_of.entry(key).or_insert_with(|| {
+                    tallies.push(OutcomeTally {
+                        holder_phase: o.holder_phase,
+                        target: o.target,
+                        offset: o.offset.clone(),
+                        count: 0,
+                        total: 0.0,
+                        abs_total: 0.0,
+                    });
+                    tallies.len() - 1
+                });
+                let tally = &mut tallies[at];
+                tally.count += 1;
+                tally.total += o.reward;
+                tally.abs_total += o.reward.abs();
+            }
+        }
+        tallies.sort_by(|a, b| {
+            (a.holder_phase, a.target, &a.offset).cmp(&(b.holder_phase, b.target, &b.offset))
+        });
+        (self.history.len(), tallies)
     }
 
     /// Check if any `FuncDef` on this neuron already holds a relation matching `cand` in either
@@ -700,7 +822,9 @@ impl Neuron {
     }
 }
 
-/// Collapse `[..., child@p_i, parent@p_child, ...]` -> `[..., parent@mapped_p_i, ...]` in a `NeuronState` stack.
+/// Relabel `child` frames of a `NeuronState` stack onto `parent` after an Inline-Merge (R54):
+/// stacked `[..., child@p_i, parent@p_child, ...]` collapses to `[..., parent@mapped_p_i, ...]`,
+/// and a `child@p_i` frame with no parent frame over it becomes `parent@mapped_p_i` in place.
 pub fn rewrite_stack_inline(
     stack: &mut Vec<NeuronState>,
     child: NeuronId,
@@ -708,21 +832,29 @@ pub fn rewrite_stack_inline(
     parent_child_phase: PhaseId,
     child_to_parent_phase: &FxHashMap<PhaseId, PhaseId>,
 ) -> bool {
+
     let mut changed = false;
     let mut i = 0;
-    while i + 1 < stack.len() {
-        if stack[i].neuron_id == child
-            && stack[i + 1].neuron_id == parent
-            && stack[i + 1].phase_id == parent_child_phase
-        {
-            if let Some(&mapped_p) = child_to_parent_phase.get(&stack[i].phase_id) {
-                stack[i + 1].phase_id = mapped_p;
-                stack.remove(i);
-                changed = true;
-                continue;
-            }
+    while i < stack.len() {
+        let mapped = (stack[i].neuron_id == child)
+            .then(|| child_to_parent_phase.get(&stack[i].phase_id).copied())
+            .flatten();
+        let Some(mapped_p) = mapped else {
+            i += 1;
+            continue;
+        };
+        let stacked = stack
+            .get(i + 1)
+            .map_or(false, |up| up.neuron_id == parent && up.phase_id == parent_child_phase);
+        if stacked {
+            stack[i + 1].phase_id = mapped_p;
+            stack.remove(i);
+        } else {
+            stack[i].neuron_id = parent;
+            stack[i].phase_id = mapped_p;
+            i += 1;
         }
-        i += 1;
+        changed = true;
     }
     changed
 }

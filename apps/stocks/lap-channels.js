@@ -114,6 +114,41 @@ function readMove(percent) {
 }
 
 /**
+ * The bucket a bar's percent falls in, with four buckets: 0 big down, 1 small down, 2 small up, 3 big up.
+ * A move is big when it is larger than the median, the middle size of the stock's moves before it; the first bar has
+ * none, and is small.
+ */
+function readBucket(percent, median) {
+	const big = median != null && Math.abs(percent) > median;
+	if (percent > 0) return big ? 3 : 2;
+	return big ? 0 : 1;
+}
+
+/**
+ * Per bar of a stock, the median size of its moves on the bars before it, null at the first; a filled bar is no
+ * move, and is left out.
+ */
+function readMedians(stock) {
+	const sizes = [];
+	return stock.moves.map((percent, bar) => {
+		const n = sizes.length;
+		const median = n === 0 ? null : n % 2 === 1 ? sizes[(n - 1) / 2] : (sizes[n / 2 - 1] + sizes[n / 2]) / 2;
+		if (!isFilled(stock, bar)) {
+			const size = Math.abs(percent);
+			let low = 0;
+			let high = n;
+			while (low < high) {
+				const mid = (low + high) >> 1;
+				if (sizes[mid] < size) low = mid + 1;
+				else high = mid;
+			}
+			sizes.splice(low, 0, size);
+		}
+		return median;
+	});
+}
+
+/**
  * A source of random numbers in [0, 1) from a seed, the same numbers for the same seed (mulberry32).
  */
 function makeRandom(seed) {
@@ -235,7 +270,8 @@ class NeuronFacts {
 /**
  * The job: its settings come from the job file that runs it.
  * The settings: `mode`, `cycles` (the laps), `folder` (the data), `symbols` (seq mode), `every` (a progress line every
- * that many frames, 0 for none), `all4` (the ALL4 lines), `volume` (the volume channels), `offset`, `holdout` and
+ * that many frames, 0 for none), `all4` (the ALL4 lines), `volume` (the volume channels), `moveBuckets` (2: up and
+ * down; 4: big and small down and up, split at the median), `offset`, `holdout` and
  * `maxFrames` (the rows of seq mode), `trader` (the LapTrader's settings), and `randomBaseline` with its `seed`.
  * The random baseline leaves the brain out: at each bar a coin, from the seed, says all out half the time, and the
  * other half own one stock picked at random; the trader trades on that as it would on the brain's actions.
@@ -253,10 +289,15 @@ export class LapChannelsJob extends Job {
 		this.cycle = cycle;
 		this.cycles = settings.cycles;
 		this.reportEvery = settings.every;
+		// whether each frame prints the trader's value, the cost it has paid and its trades
+		this.printValues = settings.values ?? false;
 		// how many activations a neuron remembers, 256 where the job names none
 		this.historyDepth = settings.historyDepth ?? 256;
 		// the stocks given a volume channel: with volume on, those whose data has volume
 		this.volumeSeries = settings.volume ? series.filter(s => s.volumes) : [];
+		// the buckets of a stock's move, and with four, the median that splits big from small at each bar
+		this.moveBuckets = settings.moveBuckets ?? 2;
+		this.medians = this.moveBuckets === 4 ? series.map(s => readMedians(s)) : null;
 		this.trader = new LapTrader(series.map(s => s.name), settings.trader);
 		this.random = settings.randomBaseline ? makeRandom(settings.seed ?? 1) : null;
 		this.prepareCounts();
@@ -294,7 +335,7 @@ export class LapChannelsJob extends Job {
 
 	declareChannels() {
 		for (const { name } of this.series) {
-			this.brain.declareChannel({ name, event: { name: 'move', resolution: 2 }, action: { name: 'position', resolution: 2 } });
+			this.brain.declareChannel({ name, event: { name: 'move', resolution: this.moveBuckets }, action: { name: 'position', resolution: 2 } });
 		}
 		for (const { name } of this.volumeSeries) this.brain.declareChannel({ name: `${name} volume`, event: { name: 'volume', resolution: 2 } });
 	}
@@ -322,6 +363,16 @@ export class LapChannelsJob extends Job {
 			this.noteDictionary(frameNumber);
 			this.readBoardAfterFrame(k, frameNumber);
 		}
+		if (this.prices.length > 0) this.printHoldings();
+	}
+
+	/**
+	 * After the last frame: each stock's last action, its estimate, and the shares the trader holds into the next bar.
+	 */
+	printHoldings() {
+		this.series.forEach(({ name }, i) => {
+			console.log(`HOLDINGS ${name} | action ${this.lastActions[i]} | estimate ${formatFixed(this.estimates[i], 6)} | shares ${this.trader.shares[i]}`);
+		});
 	}
 
 	/**
@@ -371,7 +422,8 @@ export class LapChannelsJob extends Job {
 			const move = readMove(percent);
 			const channel = this.channelList[i];
 			const action = this.pending[i] ?? move;
-			inputs.push({ dim: channel.eventDim, bucket: move });
+			const bucket = this.medians ? readBucket(percent, this.medians[i][k % stock.moves.length]) : move;
+			inputs.push({ dim: channel.eventDim, bucket });
 			inputs.push({ dim: channel.actionDim, bucket: action });
 			rewards.push({ reward: action === 1 ? percent : -percent, channels: [channel.channelId], frames: 1 });
 		});
@@ -407,6 +459,7 @@ export class LapChannelsJob extends Job {
 		const prices = this.prices.map(p => p[at]);
 		if (this.lastActions.some(a => a !== null)) this.trader.trade(this.lastActions, this.estimates, prices);
 		this.trader.recordValue(prices);
+		if (this.printValues) console.log(`VALUE frame ${k + 1} | value $${formatFixed(this.trader.readValue(prices), 2)} | transaction cost $${formatFixed(this.trader.costPaid, 2)} | trades ${this.trader.trades} | held ${this.trader.shares.filter(n => n > 0).length}`);
 		if (this.reportEvery > 0 && at % this.reportEvery === 0) this.printProgress(k, prices);
 		if (at === this.cycle) this.printTraderLap(k, prices);
 	}
@@ -585,7 +638,7 @@ export class LapChannelsJob extends Job {
 		console.log(`NEVERCALLED ${this.brain.countFunctionsNeverCalled()} of ${functions}`);
 		console.log(`  combination calls per frame, per cycle: ${this.combos.map((counts, c) => `${c + 1}:${counts.join('')}`).join(' ')}`);
 		if (this.isLapMode) this.printLaps();
-		new DictionaryReport(this.brain, this.neurons, this.series, this.channelList, this.volumeSeries, this.volumeChannels, this.calledLast).print();
+		new DictionaryReport(this.brain, this.neurons, this.series, this.channelList, this.volumeSeries, this.volumeChannels, this.calledLast, this.moveBuckets).print();
 		this.printApex();
 		console.log(`  ${formatFixed((Date.now() - this.clockStart) / 1000, 1)} s`);
 	}
@@ -648,8 +701,11 @@ export class LapChannelsJob extends Job {
  */
 class DictionaryReport {
 
-	constructor(brain, neurons, series, channelList, volumeSeries, volumeChannels, calledLast) {
+	constructor(brain, neurons, series, channelList, volumeSeries, volumeChannels, calledLast, moveBuckets) {
 		this.brain = brain;
+		// the stocks' move dimensions, and the name of each bucket of a move
+		this.moveDims = new Set(channelList.map(channel => channel.eventDim));
+		this.moveNames = moveBuckets === 4 ? ['⇊', '↓', '↑', '⇈'] : ['↓', '↑'];
 		this.neurons = neurons;
 		this.calledLast = calledLast;
 		this.functions = new Map(brain.getDictionary().map(f => [f.id, f]));
@@ -770,6 +826,7 @@ class DictionaryReport {
 		if (this.readPose(sym)) return `call(f${this.findFunctionOf(sym) ?? -1})`;
 		const neuron = this.neurons.read(sym);
 		const name = neuron.dim != null ? this.channelNames.get(neuron.dim) ?? '' : '';
+		if (neuron.kind === 'event' && this.moveDims.has(neuron.dim)) return `${name}${this.moveNames[neuron.bucket]}`;
 		if (neuron.kind === 'event') return `${name}${neuron.bucket === 1 ? '↑' : '↓'}`;
 		return `${name}:${neuron.bucket === 1 ? 'own' : 'out'}`;
 	}

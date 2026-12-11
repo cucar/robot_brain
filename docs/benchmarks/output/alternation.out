@@ -1,18 +1,18 @@
 f  1 x had -    | apex now [x] open before [] | says next -
 f  2 y had -    | apex now [y] open before [x@1] | says next -
-f  3 x had -    | apex now [x] open before [y@2] | says next y
-f  4 y had y ok | apex now [y] open before [x@3] | says next x
-f  5 x had x ok | apex now [x] open before [y@4] | says next y
-f  6 y had y ok | apex now [#26] open before [#26@4] | says next x
+f  3 x had -    | apex now [x] open before [x@1 y@2] | says next y
+f  4 y had y ok | apex now [y] open before [x@1 y@2 x@3] | says next x
+f  5 x had x ok | apex now [x] open before [x@1 y@2 x@3 y@4] | says next y
+f  6 y had y ok | apex now [#26] open before [#26@2 #26@4] | says next x
       dictionary: #26(thread): #23@p0(l0)→#24@p1(l0)[+1]
-f  7 x had x ok | apex now [x] open before [#26@6] | says next y
+f  7 x had x ok | apex now [x] open before [#26@2 #26@4 #26@6] | says next y
       dictionary: #26(cycle): #23@p0(l0)→#24@p1(l0)[+1] ; #24@p1(l0)→#23@p0(l0)[+1]
-f  8 y had y ok | apex now [y] open before [#26@6 x@7] | says next x
-f  9 x had x ok | apex now [#26] open before [] | says next y
-f 10 y had y ok | apex now [#26] open before [] | says next x
-f 11 x had x ok | apex now [#26] open before [] | says next y
-f 12 y had y ok | apex now [#26] open before [] | says next x
-f 13 x had x ok | apex now [#26] open before [] | says next y
+f  8 y had y ok | apex now [#26] open before [#26@2 #26@4] | says next x
+f  9 x had x ok | apex now [#26] open before [#26@2 #26@4] | says next y
+f 10 y had y ok | apex now [#26] open before [#26@2 #26@4] | says next x
+f 11 x had x ok | apex now [#26] open before [#26@2 #26@4] | says next y
+f 12 y had y ok | apex now [#26] open before [#26@4] | says next x
+f 13 x had x ok | apex now [#26] open before [#26@4] | says next y
 f 14 y had y ok | apex now [#26] open before [] | says next x
 f 15 x had x ok | apex now [#26] open before [] | says next y
 f 16 y had y ok | apex now [#26] open before [] | says next x
