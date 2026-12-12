@@ -10,8 +10,8 @@ vline:
   vline showing  2: said 0 | levels 3 | on the apex 5 | functions 3 | dictionary changed
   vline showing  3: said 0 | levels 4 | on the apex 3 | functions 5 | dictionary changed
   vline showing  4: said 0 | levels 4 | on the apex 3 | functions 5 | dictionary changed
-  vline showing  5: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
-  vline showing  6: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary changed
+  vline showing  5: said 0 | levels 4 | on the apex 1 | functions 5 | dictionary same
+  vline showing  6: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
   vline showing  7: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary changed
   vline showing  8: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
   vline showing  9: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
@@ -50,9 +50,9 @@ NEVERCALLED vline 0 of 5
     f14: origin the call #12 of f12, interneuron #14
       the call #12 of f12 sees the call #12 of f12 at (+1, +0)   [#12→#12[0, 1, 0]]
     f15: origin the call #16 of f16, interneuron #15
-      the call #16 of f16 sees the call #14 of f14 at (-1, -1)   [#16→#14[0, -1, -1]]
+      the call #16 of f16 sees the call #14 of f14 at (-1, +0)   [#16→#14[0, -1, 0]]
       the call #14 of f14 sees black at (+1, +0)   [#14→#0[0, 1, 0]]
-      black sees the call #16 of f16 at (+0, +1)   [#0→#16[0, 0, 1]]
+      black sees the call #16 of f16 at (+1, +0)   [#0→#16[0, 1, 0]]
     f16: origin the call #14 of f14, interneuron #16
       the call #14 of f14 sees the call #13 of f13 at (-1, -1)   [#14→#13[0, -1, -1]]
       the call #13 of f13 sees black at (+0, +1)   [#13→#0[0, 0, 1]]

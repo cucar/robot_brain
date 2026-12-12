@@ -73,13 +73,15 @@ class VariedTwoJob extends Job {
 	}
 
 	getBrainOptions() {
-		return { h: 2048, policy: 'eventsToActions' };
+		return {
+			h: 2048,
+			policy: 'eventsToActions',
+			activationDimensions: [{ name: 'x', size: SIZE }, { name: 'y', size: SIZE }],
+		};
 	}
 
 	declareChannels() {
-		const x = this.brain.declareAxis('x');
-		const y = this.brain.declareAxis('y');
-		this.brain.declareChannel({ name: 'image', event: { name: 'pixel', resolution: 2 }, axes: [x, y] });
+		this.brain.declareChannel({ name: 'image', event: { name: 'pixel', resolution: 2 }, activationDimensions: [1, 2] });
 		this.brain.declareChannel({ name: 'digit', action: { name: 'digit', resolution: 10 } });
 	}
 

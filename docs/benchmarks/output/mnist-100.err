@@ -1,12 +1,12 @@
-  image 100/1000 | last 100: spoke 99 right 12 (12.1% of spoken) , functions added 44 retired 0 | neurons 56 functions 44 | apex/image 5.6 |  so far
-  image 200/1000 | last 100: spoke 100 right 33 (33.0% of spoken) , functions added 51 retired 0 | neurons 107 functions 95 | apex/image 4.9 |  so far
-  image 300/1000 | last 100: spoke 100 right 65 (65.0% of spoken) , functions added 69 retired 0 | neurons 176 functions 164 | apex/image 4.4 |  so far
-  image 400/1000 | last 100: spoke 100 right 91 (91.0% of spoken) , functions added 70 retired 0 | neurons 246 functions 234 | apex/image 3.9 |  so far
-  image 500/1000 | last 100: spoke 100 right 89 (89.0% of spoken) , functions added 28 retired 0 | neurons 274 functions 262 | apex/image 3.5 |  so far
-  image 600/1000 | last 100: spoke 100 right 97 (97.0% of spoken) , functions added 22 retired 1 | neurons 295 functions 283 | apex/image 3.1 |  so far
-  image 700/1000 | last 100: spoke 100 right 98 (98.0% of spoken) , functions added 7 retired 0 | neurons 302 functions 290 | apex/image 2.8 |  so far
-  image 800/1000 | last 100: spoke 100 right 98 (98.0% of spoken) , functions added 2 retired 0 | neurons 304 functions 292 | apex/image 2.6 |  so far
-  image 900/1000 | last 100: spoke 100 right 99 (99.0% of spoken) , functions added 1 retired 0 | neurons 305 functions 293 | apex/image 2.4 |  so far
-  image 1000/1000 | last 100: spoke 100 right 99 (99.0% of spoken) , functions added 0 retired 0 | neurons 305 functions 293 | apex/image 2.3 |  so far
+  image 100/1000 | last 100: spoke 99 right 13 (13.1% of spoken) , functions added 43 retired 0 | neurons 55 functions 43 | apex/image 5.6 |  so far
+  image 200/1000 | last 100: spoke 100 right 33 (33.0% of spoken) , functions added 50 retired 0 | neurons 105 functions 93 | apex/image 4.9 |  so far
+  image 300/1000 | last 100: spoke 100 right 68 (68.0% of spoken) , functions added 74 retired 0 | neurons 179 functions 167 | apex/image 4.4 |  so far
+  image 400/1000 | last 100: spoke 100 right 90 (90.0% of spoken) , functions added 63 retired 4 | neurons 240 functions 228 | apex/image 3.9 |  so far
+  image 500/1000 | last 100: spoke 100 right 96 (96.0% of spoken) , functions added 20 retired 7 | neurons 258 functions 246 | apex/image 3.5 |  so far
+  image 600/1000 | last 100: spoke 100 right 98 (98.0% of spoken) , functions added 13 retired 2 | neurons 271 functions 259 | apex/image 3.2 |  so far
+  image 700/1000 | last 100: spoke 100 right 98 (98.0% of spoken) , functions added 10 retired 1 | neurons 280 functions 268 | apex/image 2.9 |  so far
+  image 800/1000 | last 100: spoke 100 right 98 (98.0% of spoken) , functions added 6 retired 0 | neurons 286 functions 274 | apex/image 2.7 |  so far
+  image 900/1000 | last 100: spoke 100 right 99 (99.0% of spoken) , functions added 2 retired 0 | neurons 288 functions 276 | apex/image 2.5 |  so far
+  image 1000/1000 | last 100: spoke 100 right 98 (98.0% of spoken) , functions added 2 retired 0 | neurons 290 functions 278 | apex/image 2.3 |  so far
 
 ⏱️  Total Execution Time:

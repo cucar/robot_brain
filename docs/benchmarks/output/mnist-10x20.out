@@ -1,70 +1,72 @@
 mnist: 14x14, black and white pixels, the black ones silent, the rest joined into one piece, 10 training images x 20 episodes (all taught), test 0, H=2048
 EPISODE 1 | dictionary changed | functions 7 | right 2/10 | calls on the apex per image 4.9
   episode  1: added 7 retired 0 | right 2/10 (spoke 9) | max levels 4 | neurons 19 functions 7 |  | digit:said 5:- 0:5 4:0 1:4 9:5 2:0 1:1 3:5 1:1 4:1
-EPISODE 2 | dictionary changed | functions 14 | right 4/10 | calls on the apex per image 4.2
-  episode  2: added 7 retired 0 | right 4/10 (spoke 10) | max levels 4 | neurons 26 functions 14 |  | digit:said 5:5 0:5 4:1 1:4 9:0 2:4 1:1 3:1 1:1 4:4
-EPISODE 3 | dictionary changed | functions 22 | right 7/10 | calls on the apex per image 3.5
-  episode  3: added 8 retired 0 | right 7/10 (spoke 10) | max levels 4 | neurons 34 functions 22 |  | digit:said 5:2 0:0 4:4 1:4 9:9 2:3 1:1 3:3 1:1 4:4
-EPISODE 4 | dictionary changed | functions 31 | right 10/10 | calls on the apex per image 2.7
-  episode  4: added 9 retired 0 | right 10/10 (spoke 10) | max levels 5 | neurons 43 functions 31 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
-EPISODE 5 | dictionary changed | functions 37 | right 10/10 | calls on the apex per image 2.1
-  episode  5: added 6 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 49 functions 37 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
-EPISODE 6 | dictionary changed | functions 37 | right 10/10 | calls on the apex per image 1.9
-  episode  6: added 0 retired 0 | right 10/10 (spoke 10) | max levels 5 | neurons 49 functions 37 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
-EPISODE 7 | dictionary changed | functions 42 | right 10/10 | calls on the apex per image 1.3
-  episode  7: added 5 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 54 functions 42 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
-EPISODE 8 | dictionary changed | functions 43 | right 10/10 | calls on the apex per image 1.4
-  episode  8: added 1 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 55 functions 43 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
-EPISODE 9 | dictionary changed | functions 45 | right 10/10 | calls on the apex per image 1.1
-  episode  9: added 2 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 57 functions 45 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
-EPISODE 10 | dictionary changed | functions 45 | right 10/10 | calls on the apex per image 1.1
-  episode 10: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 57 functions 45 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
-EPISODE 11 | dictionary changed | functions 45 | right 10/10 | calls on the apex per image 1.1
-  episode 11: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 57 functions 45 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
-EPISODE 12 | dictionary same | functions 45 | right 10/10 | calls on the apex per image 1.0
-  episode 12: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 57 functions 45 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
-EPISODE 13 | dictionary same | functions 45 | right 10/10 | calls on the apex per image 1.0
-  episode 13: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 57 functions 45 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
-EPISODE 14 | dictionary same | functions 45 | right 10/10 | calls on the apex per image 1.0
-  episode 14: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 57 functions 45 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
-EPISODE 15 | dictionary same | functions 45 | right 10/10 | calls on the apex per image 1.0
+EPISODE 2 | dictionary changed | functions 14 | right 3/10 | calls on the apex per image 4.0
+  episode  2: added 7 retired 0 | right 3/10 (spoke 10) | max levels 4 | neurons 26 functions 14 |  | digit:said 5:3 0:5 4:1 1:4 9:0 2:4 1:1 3:1 1:1 4:4
+EPISODE 3 | dictionary changed | functions 21 | right 8/10 | calls on the apex per image 3.3
+  episode  3: added 7 retired 0 | right 8/10 (spoke 10) | max levels 5 | neurons 33 functions 21 |  | digit:said 5:2 0:0 4:4 1:1 9:0 2:2 1:1 3:3 1:1 4:4
+EPISODE 4 | dictionary changed | functions 28 | right 10/10 | calls on the apex per image 2.6
+  episode  4: added 7 retired 0 | right 10/10 (spoke 10) | max levels 5 | neurons 40 functions 28 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
+EPISODE 5 | dictionary changed | functions 34 | right 10/10 | calls on the apex per image 2.0
+  episode  5: added 6 retired 1 | right 10/10 (spoke 10) | max levels 6 | neurons 46 functions 34 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
+EPISODE 6 | dictionary changed | functions 36 | right 10/10 | calls on the apex per image 1.5
+  episode  6: added 4 retired 2 | right 10/10 (spoke 10) | max levels 6 | neurons 48 functions 36 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
+EPISODE 7 | dictionary changed | functions 39 | right 10/10 | calls on the apex per image 1.4
+  episode  7: added 3 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 51 functions 39 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
+EPISODE 8 | dictionary changed | functions 40 | right 10/10 | calls on the apex per image 1.6
+  episode  8: added 1 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 52 functions 40 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
+EPISODE 9 | dictionary changed | functions 42 | right 10/10 | calls on the apex per image 1.4
+  episode  9: added 2 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 54 functions 42 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
+EPISODE 10 | dictionary changed | functions 43 | right 10/10 | calls on the apex per image 1.3
+  episode 10: added 1 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 55 functions 43 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
+EPISODE 11 | dictionary changed | functions 44 | right 10/10 | calls on the apex per image 1.2
+  episode 11: added 1 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 56 functions 44 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
+EPISODE 12 | dictionary same | functions 44 | right 10/10 | calls on the apex per image 1.0
+  episode 12: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 56 functions 44 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
+EPISODE 13 | dictionary same | functions 44 | right 10/10 | calls on the apex per image 1.0
+  episode 13: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 56 functions 44 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
+EPISODE 14 | dictionary changed | functions 45 | right 10/10 | calls on the apex per image 1.1
+  episode 14: added 1 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 57 functions 45 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
+EPISODE 15 | dictionary same | functions 45 | right 10/10 | calls on the apex per image 1.1
   episode 15: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 57 functions 45 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
-EPISODE 16 | dictionary same | functions 45 | right 10/10 | calls on the apex per image 1.0
-  episode 16: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 57 functions 45 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
-EPISODE 17 | dictionary same | functions 45 | right 10/10 | calls on the apex per image 1.0
-  episode 17: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 57 functions 45 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
-EPISODE 18 | dictionary same | functions 45 | right 10/10 | calls on the apex per image 1.0
-  episode 18: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 57 functions 45 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
-EPISODE 19 | dictionary same | functions 45 | right 10/10 | calls on the apex per image 1.0
-  episode 19: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 57 functions 45 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
+CHANGE episode 16 image 0 | started 1 | left 0 | changed 0
+    + f60 #60(thread): #40@p0(l0)→#59@p1(l0)[+0,+0,+1]
+EPISODE 16 | dictionary changed | functions 46 | right 10/10 | calls on the apex per image 1.0
+  episode 16: added 1 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 58 functions 46 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
+EPISODE 17 | dictionary same | functions 46 | right 10/10 | calls on the apex per image 1.0
+  episode 17: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 58 functions 46 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
+EPISODE 18 | dictionary same | functions 46 | right 10/10 | calls on the apex per image 1.0
+  episode 18: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 58 functions 46 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
+EPISODE 19 | dictionary same | functions 46 | right 10/10 | calls on the apex per image 1.0
+  episode 19: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 58 functions 46 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
 LASTEP image 0 (digit 5) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
 LASTEP image 1 (digit 0) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 2 (digit 4) | calls on the apex 1 | bare pixels on the apex 0 | levels 4
-LASTEP image 3 (digit 1) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
+LASTEP image 3 (digit 1) | calls on the apex 1 | bare pixels on the apex 0 | levels 4
 LASTEP image 4 (digit 9) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 5 (digit 2) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
 LASTEP image 6 (digit 1) | calls on the apex 1 | bare pixels on the apex 0 | levels 4
 LASTEP image 7 (digit 3) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
 LASTEP image 8 (digit 1) | calls on the apex 1 | bare pixels on the apex 0 | levels 3
-LASTEP image 9 (digit 4) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
-EPISODE 20 | dictionary same | functions 45 | right 10/10 | calls on the apex per image 1.0
-  episode 20: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 57 functions 45 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
-NEVERCALLED 0 of 45
-  train: 200 images | spoke 199 | right 183 (91.5% of all, 92.0% of spoken) | lessons 200 | apex/image 1.9 | neurons 57 functions 45
-  dictionary by (relations, nodes, cycle, has interneuron): {(1, 1, true, true): 11, (1, 2, false, true): 18, (2, 2, true, true): 1, (2, 3, false, true): 11, (3, 3, true, true): 4}
-    #32(cycle): #14@p0(l1)→#18@p1(l0)[+0,+1,-1] ; #18@p1(l0)→#33@p2(l0)[+0,+1,+1] ; #33@p2(l0)→#14@p0(l1)[+0,-1,+0]
-    #34(cycle): #27@p2(l0)→#17@p0(l1)[+0,-1,+1] ; #17@p0(l0)→#19@p1(l0)[+0,+0,+1] ; #19@p1(l0)→#27@p2(l0)[+0,+1,-1]
-    #42(cycle): #25@p0(l0)→#1@p1(l0)[+0,+1,-1] ; #1@p1(l0)→#41@p2(l0)[+0,+1,-1] ; #41@p2(l0)→#25@p0(l0)[+0,-1,+1]
-    #46(cycle): #20@p0(l0)→#28@p1(l0)[+0,+1,-1] ; #28@p1(l0)→#38@p2(l0)[+0,-1,+1] ; #38@p2(l0)→#20@p0(l0)[+0,-1,+1]
-    #22(thread): #12@p0(l3)→#13@p1(l0)[+0,+1,-1] ; #13@p1(l0)→#13@p3(l2)[+0,+1,-1]
-    #27(thread): #14@p0(l2)→#13@p1(l0)[+0,+1,+1] ; #13@p1(l4)→#20@p2(l0)[+0,-1,+0]
-    #29(thread): #1@p2(l0)→#15@p0(l0)[+0,+0,-1] ; #15@p0(l1)→#13@p1(l0)[+0,+1,+0]
-    #30(thread): #23@p3(l0)→#12@p0(l0)[+0,+0,+1] ; #12@p0(l0)→#15@p1(l1)[+0,+0,+1]
-    #36(thread): #37@p2(l0)→#13@p0(l2)[+0,+1,+0] ; #13@p0(l0)→#23@p1(l0)[+0,+1,-1]
-    #38(thread): #1@p2(l0)→#17@p0(l0)[+0,-1,-1] ; #17@p0(l1)→#1@p1(l0)[+0,+1,+0]
-    #39(cycle): #14@p0(l1)→#29@p1(l0)[+0,+1,-1] ; #29@p1(l0)→#14@p0(l1)[+0,-1,+0]
-    #43(thread): #44@p2(l0)→#26@p0(l1)[+0,-1,-1] ; #26@p0(l0)→#1@p1(l0)[+0,+1,+1]
-  test: 0 images | spoke 0 | right 0 (0.0%) | apex/image 0.0 | neurons 57 functions 45
+LASTEP image 9 (digit 4) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
+EPISODE 20 | dictionary same | functions 46 | right 10/10 | calls on the apex per image 1.0
+  episode 20: added 0 retired 0 | right 10/10 (spoke 10) | max levels 6 | neurons 58 functions 46 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:1 4:4
+NEVERCALLED 0 of 46
+  train: 200 images | spoke 199 | right 183 (91.5% of all, 92.0% of spoken) | lessons 200 | apex/image 1.9 | neurons 58 functions 46
+  dictionary by (relations, nodes, cycle, has interneuron): {(1, 1, true, true): 8, (1, 2, false, true): 25, (2, 2, true, true): 1, (2, 3, false, true): 10, (3, 4, false, true): 1, (4, 4, true, true): 1}
+    #27(cycle): #14@p0(l2)→#13@p1(l0)[+0,+1,+1] ; #13@p1(l4)→#21@p2(l0)[+0,-1,+0] ; #21@p2(l0)→#33@p3(l0)[+0,-1,+1] ; #33@p3(l0)→#14@p0(l0)[+0,+1,-1]
+    #30(thread): #36@p3(l0)→#29@p2(l0)[+0,+0,-1] ; #29@p2(l0)→#15@p0(l0)[+0,-1,+0] ; #15@p0(l0)→#1@p1(l0)[+0,+0,+1]
+    #17(cycle): #13@p0(l0)→#13@p1(l1)[+0,+1,-1] ; #13@p1(l0)→#13@p0(l1)[+0,+1,+0]
+    #18(thread): #14@p2(l1)→#1@p0(l0)[+0,+1,-1] ; #1@p0(l0)→#13@p1(l1)[+0,+1,-1]
+    #23(thread): #12@p0(l3)→#13@p1(l0)[+0,+1,-1] ; #13@p1(l0)→#13@p2(l2)[+0,+1,-1]
+    #32(thread): #18@p0(l0)→#13@p1(l0)[+0,+1,+1] ; #13@p1(l1)→#17@p2(l0)[+0,+1,+0]
+    #34(thread): #1@p0(l0)→#17@p1(l0)[+0,+1,-1] ; #17@p1(l1)→#24@p2(l0)[+0,+1,-1]
+    #39(thread): #24@p0(l0)→#12@p1(l0)[+0,+1,+1] ; #12@p1(l0)→#31@p3(l0)[+0,+1,+1]
+    #40(thread): #1@p3(l0)→#26@p0(l0)[+0,-1,-1] ; #26@p0(l1)→#1@p1(l0)[+0,+1,+1]
+    #42(thread): #13@p0(l2)→#22@p1(l0)[+0,+1,-1] ; #22@p1(l1)→#23@p2(l0)[+0,+1,+1]
+    #44(thread): #21@p2(l0)→#28@p0(l0)[+0,+1,-1] ; #28@p0(l0)→#1@p1(l0)[+0,+1,+1]
+    #55(thread): #40@p0(l0)→#41@p1(l0)[+0,+0,+1] ; #41@p1(l0)→#47@p2(l0)[+0,-1,+1]
+  test: 0 images | spoke 0 | right 0 (0.0%) | apex/image 0.0 | neurons 58 functions 46
   confusion (row = digit, column = said):
     0 [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     1 [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]

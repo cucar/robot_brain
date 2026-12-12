@@ -216,13 +216,15 @@ class MnistJob extends Job {
 	}
 
 	getBrainOptions() {
-		return { h: this.depth, policy: 'eventsToActions' };
+		return {
+			h: this.depth,
+			policy: 'eventsToActions',
+			activationDimensions: [{ name: 'x', size: this.size }, { name: 'y', size: this.size }],
+		};
 	}
 
 	declareChannels() {
-		const x = this.brain.declareAxis('x');
-		const y = this.brain.declareAxis('y');
-		this.brain.declareChannel({ name: 'image', event: { name: 'pixel', resolution: this.buckets }, axes: [x, y] });
+		this.brain.declareChannel({ name: 'image', event: { name: 'pixel', resolution: this.buckets }, activationDimensions: [1, 2] });
 		this.brain.declareChannel({ name: 'digit', action: { name: 'digit', resolution: DIGITS } });
 	}
 

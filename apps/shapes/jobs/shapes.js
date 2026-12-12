@@ -247,13 +247,16 @@ class ShapesJob extends Job {
 	}
 
 	getBrainOptions() {
-		return { h: 2048, policy: 'eventsToActions' };
+		const rows = makeShape(this.mode === 'teach23' ? 'two' : this.mode);
+		return {
+			h: 2048,
+			policy: 'eventsToActions',
+			activationDimensions: [{ name: 'x', size: rows[0].length }, { name: 'y', size: rows.length }],
+		};
 	}
 
 	declareChannels() {
-		const x = this.brain.declareAxis('x');
-		const y = this.brain.declareAxis('y');
-		this.brain.declareChannel({ name: 'image', event: { name: 'pixel', resolution: 2 }, axes: [x, y] });
+		this.brain.declareChannel({ name: 'image', event: { name: 'pixel', resolution: 2 }, activationDimensions: [1, 2] });
 		this.brain.declareChannel({ name: 'digit', action: { name: 'digit', resolution: 10 } });
 	}
 

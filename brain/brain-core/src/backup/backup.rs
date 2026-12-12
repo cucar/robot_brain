@@ -8,7 +8,8 @@ use rustc_hash::FxHashMap;
 use super::neuron_dump::NeuronDump;
 use super::types::{BrainDump, ContextDump};
 use crate::board::Board;
-use crate::brain::{Brain, FrameStats};
+use crate::brain::{Brain, FrameStats, DEFAULT_T};
+use crate::core::Position;
 use crate::storage::Neuron;
 use crate::types::*;
 
@@ -113,10 +114,8 @@ impl Brain {
             frame_no: self.frame_no,
             alive: self.alive,
             base_count: self.base_count,
-            max_reach_t: self.max_reach_t,
-            span_s: self.span_s,
-            act_dims: self.act_dims.clone(),
-            dims: self.dims.clone(),
+            activation_dimensions: self.activation_dimensions.clone(),
+            neuron_dimensions: self.neuron_dimensions.clone(),
             channels: self.channels.clone(),
             facts: self.thalamus.registry.facts.clone(),
             neurons: self
@@ -126,7 +125,6 @@ impl Brain {
                 .map(NeuronDump::from_neuron)
                 .collect(),
             ledger: self.ledger.clone(),
-            reach_of: self.reach_of.iter().map(|(&k, &v)| (k, v)).collect(),
         };
         let path = folder.join("brain.json");
         let file = File::create(&path).map_err(|e| format!("Failed to create {}: {}", path.display(), e))?;
@@ -155,14 +153,29 @@ impl Brain {
         self.frame_no = dump.frame_no;
         self.alive = dump.alive;
         self.base_count = dump.base_count;
-        self.max_reach_t = dump.max_reach_t;
-        self.span_s = dump.span_s;
-        self.act_dims = dump.act_dims;
-        self.dims = dump.dims;
+        self.activation_dimensions = dump.activation_dimensions;
+        if self.activation_dimensions.is_empty() {
+            self.activation_dimensions.push(ActivationDimension {
+                name: "time".into(),
+                radius: 1,
+                size: DEFAULT_T,
+            });
+        } else {
+            if self.activation_dimensions[0].size < 1 {
+                self.activation_dimensions[0].size = DEFAULT_T;
+            }
+            for d in &self.activation_dimensions[1..] {
+                if d.size < 1 {
+                    return Err(format!("activation dimension '{}' has invalid size {}", d.name, d.size));
+                }
+            }
+        }
+        self.neuron_dimensions = dump.neuron_dimensions;
         self.channels = dump.channels;
         self.ledger = dump.ledger;
-        self.reach_of = dump.reach_of.into_iter().collect();
         self.last_stats = FrameStats::default();
+        let board_size: Vec<i32> = self.activation_dimensions.iter().map(|d| d.size).collect();
+        self.thalamus.board = Board::new(board_size, self.policy.clone());
 
         let neurons: Vec<Neuron> = dump.neurons.into_iter().map(NeuronDump::into_neuron).collect();
         self.thalamus.import_all_neurons(dump.facts, neurons);
@@ -181,6 +194,7 @@ impl Brain {
             frames: b.frames.iter().cloned().collect(),
             edges: b.edges.values().cloned().collect(),
             pending_weak: self.pending_weak.clone(),
+            origin: b.origin.clone(),
         };
         let path = folder.join("context.json");
         let file = File::create(&path).map_err(|e| format!("Failed to create {}: {}", path.display(), e))?;
@@ -200,7 +214,8 @@ impl Brain {
         let dump: ContextDump = serde_json::from_reader(BufReader::new(file))
             .map_err(|e| format!("Failed to parse {}: {}", path.display(), e))?;
 
-        let mut board = Board::new();
+        let mut board = Board::new(self.thalamus.board.size.clone(), self.policy.clone());
+        board.origin = Position::make(board.size.len(), |d| Some(dump.origin[d]));
         board.next_act_id = dump.next_act_id;
         board.next_edge_id = dump.next_edge_id;
         board.frames = VecDeque::from(dump.frames);
@@ -216,8 +231,8 @@ impl Brain {
             board.edges.insert(eid, edge);
         }
         board.edges_by_act = edges_by_act;
-        // Rebuild `base_grid` from restored base activations
-        board.rebuild_base_grid();
+        // Rebuild `position_indexes` from restored base activations
+        board.rebuild_position_indexes();
         self.thalamus.board = board;
         self.pending_weak = dump.pending_weak;
         Ok(())

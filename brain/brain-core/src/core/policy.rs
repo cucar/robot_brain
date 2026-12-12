@@ -30,4 +30,17 @@ impl Policy {
         future[NeuronKind::Inter as usize][NeuronKind::Action as usize] = true;
         Policy { past, future, action: ActionPolicy::LeastBad }
     }
+
+    /// Whether `policy.past` permits two base neuron kinds to be neighbors (form an edge) in either direction.
+    #[inline]
+    pub fn allows_past_neighbors(&self, a: NeuronKind, b: NeuronKind) -> bool {
+        self.past[b as usize][a as usize] || self.past[a as usize][b as usize]
+    }
+
+    /// Whether `policy.past` permits `kind` to have any neighbor at all.
+    #[inline]
+    pub fn allows_any_past_neighbor(&self, kind: NeuronKind) -> bool {
+        let k = kind as usize;
+        (0..3).any(|other| self.past[k][other] || self.past[other][k])
+    }
 }

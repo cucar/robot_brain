@@ -1,4 +1,5 @@
-/// Origin-Free Expansion (R28):
+/// Origin-Free Expansion (R28), under construction:
+/// selection votes on base targets only, so nothing calls into this module yet.
 ///
 /// Expands an inferred `(neuron_id, phase_id)` standing at `at: Position` down to base `(NeuronId, Position)`
 /// symbols. Because every `Neuron` owns a monotonic `next_phase_id` across all of its `FuncDef`s,
@@ -16,6 +17,7 @@ use crate::dictionary::FuncDef;
 use crate::types::*;
 
 /// Read the `(neuron, phase_id)` of bead `bead_idx` in `def`.
+#[allow(dead_code)]
 #[inline]
 fn bead_symbol(def: &FuncDef, bead_idx: usize) -> (NeuronId, PhaseId) {
     if bead_idx < def.rels.len() {
@@ -27,6 +29,7 @@ fn bead_symbol(def: &FuncDef, bead_idx: usize) -> (NeuronId, PhaseId) {
     }
 }
 
+#[allow(dead_code)]
 impl Brain {
     /// Find interneuron `neuron`'s `FuncDef` and the anchor bead index of `phase_id`.
     /// Falls back to bead 0 if `phase_id` was removed by Leave/Cut-Split.

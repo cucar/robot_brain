@@ -3,7 +3,7 @@
 use napi::bindgen_prelude::*;
 use rustc_hash::FxHashMap;
 
-use brain_core::board::{Activation, Board, FrameRec};
+use brain_core::board::{Activation, Board, Frame};
 use brain_core::brain::{DictionaryEntry, FrameStats, Output};
 use brain_core::core::{Policy, Position};
 use brain_core::dictionary::{FuncDef, FuncRelation};
@@ -36,16 +36,20 @@ pub(crate) fn describe_kind(kind: NeuronKind) -> String {
 }
 
 pub(crate) fn make_pos(position: &Option<Vec<i32>>) -> Position {
-    let places: Vec<i32> = position.iter().flatten().copied().collect();
-    Position::make(places.len() + 1, |d| if d == 0 { 0 } else { places[d - 1] })
+    let numbers: Vec<i32> = std::iter::once(0).chain(position.iter().flatten().copied()).collect();
+    Position::from_slice(&numbers)
 }
 
-pub(crate) fn read_places(pos: &Position, dims: usize) -> Vec<i32> {
-    (1..dims).map(|d| pos[d]).collect()
+pub(crate) fn read_places(pos: &Position, activation_dim_count: usize) -> Vec<i32> {
+    (1..activation_dim_count).map(|d| pos[d]).collect()
 }
 
 pub(crate) fn make_input(spec: &InputSpec) -> Input {
-    Input { dim: spec.dim, bucket: spec.bucket, pos: make_pos(&spec.position) }
+    Input {
+        neuron_dimension: spec.dim,
+        bucket: spec.bucket,
+        pos: make_pos(&spec.position),
+    }
 }
 
 pub(crate) fn make_reward(spec: &RewardSpec) -> Reward {
@@ -56,11 +60,11 @@ pub(crate) fn make_reward(spec: &RewardSpec) -> Reward {
     }
 }
 
-pub(crate) fn describe_output(w: &Output, dims: usize) -> OutputSpec {
+pub(crate) fn describe_output(w: &Output, activation_dim_count: usize) -> OutputSpec {
     OutputSpec {
-        dim: w.dim,
+        dim: w.neuron_dimension,
         bucket: w.bucket,
-        position: read_places(&w.pos, dims),
+        position: read_places(&w.pos, activation_dim_count),
         kind: describe_kind(w.kind),
         estimate: w.estimate,
         share: w.share,
@@ -86,7 +90,7 @@ pub(crate) fn describe_neuron(id: u32, facts: &NeuronFacts) -> NeuronOut {
     NeuronOut {
         id,
         kind: describe_kind(facts.kind),
-        dim: facts.dim,
+        dim: facts.neuron_dimension,
         bucket: facts.bucket,
         channel: facts.channel,
         alive: facts.alive,
@@ -94,21 +98,21 @@ pub(crate) fn describe_neuron(id: u32, facts: &NeuronFacts) -> NeuronOut {
 }
 
 pub(crate) fn describe_channel(c: &Channel) -> ChannelOut {
-    let axes = c.axes.space().iter().map(|d| *d as u32).collect();
+    let activation_dimensions = c.activation_dimensions.space().iter().map(|d| *d as u32).collect();
     ChannelOut {
         channel_id: c.id,
         name: c.name.clone(),
         event_dim: c.event,
         action_dim: c.action,
-        axes,
+        activation_dimensions,
     }
 }
 
-pub(crate) fn describe_func_relation(r: &FuncRelation, dims: usize) -> RelationOut {
+pub(crate) fn describe_func_relation(r: &FuncRelation, activation_dim_count: usize) -> RelationOut {
     RelationOut {
         from: r.top_a().neuron_id,
         to: r.top_b().neuron_id,
-        offset: r.offset.to_vec(dims.max(r.offset.len())),
+        offset: r.offset.to_vec(activation_dim_count.max(r.offset.len())),
         diff: vec![
             r.top_a().phase_id as i32,
             r.top_a().lap as i32,
@@ -129,7 +133,7 @@ pub(crate) fn def_nodes(def: &FuncDef) -> Vec<u32> {
     nodes
 }
 
-pub(crate) fn describe_function_entry(entry: &DictionaryEntry, dims: usize) -> FunctionOut {
+pub(crate) fn describe_function_entry(entry: &DictionaryEntry, activation_dim_count: usize) -> FunctionOut {
     let nodes = def_nodes(&entry.def);
     let origin = nodes.first().copied();
     FunctionOut {
@@ -140,7 +144,7 @@ pub(crate) fn describe_function_entry(entry: &DictionaryEntry, dims: usize) -> F
             .def
             .rels
             .iter()
-            .map(|r| describe_func_relation(r, dims))
+            .map(|r| describe_func_relation(r, activation_dim_count))
             .collect(),
         interneuron: Some(entry.inter),
         is_cycle: entry.def.is_cycle,
@@ -157,7 +161,14 @@ pub(crate) fn stamp_def(inter: NeuronId, def: &FuncDef) -> f64 {
 pub(crate) fn build_ref_map(board: &Board) -> FxHashMap<ActivationId, ActRefOut> {
     let mut map = FxHashMap::default();
     for f in &board.frames {
-        for (idx, &aid) in f.acts.iter().enumerate() {
+        let all = f
+            .events
+            .iter()
+            .chain(&f.actions)
+            .chain(&f.inferred_events)
+            .chain(&f.inferred_actions)
+            .chain(&f.calls);
+        for (idx, &aid) in all.enumerate() {
             map.insert(aid, ActRefOut { frame: f.no, index: idx as u32 });
         }
     }
@@ -171,13 +182,14 @@ pub(crate) fn describe_activation(
     board: &Board,
     ref_map: &FxHashMap<ActivationId, ActRefOut>,
     with_relations: bool,
-    dims: usize,
+    activation_dim_count: usize,
 ) -> ActivationOut {
-    let reach: Vec<i32> = (0..dims)
+    let window_t = board.size[0];
+    let reach: Vec<i32> = (0..activation_dim_count)
         .map(|d| {
             if d == 0 {
-                a.reach_t
-            } else if a.axes.has(d) {
+                window_t - 1
+            } else if a.activation_dimensions.has(d) {
                 (a.hi[d] - a.lo[d] + 1).max(1)
             } else {
                 0
@@ -203,7 +215,7 @@ pub(crate) fn describe_activation(
                         let other = ref_map.get(&other_id)?.clone();
                         Some(BoardRelationOut {
                             other,
-                            offset: off.to_vec(dims.max(off.len())),
+                            offset: off.to_vec(activation_dim_count.max(off.len())),
                             strength: 1.0,
                         })
                     })
@@ -237,7 +249,7 @@ pub(crate) fn describe_activation(
         kind: describe_kind(a.kind),
         frame,
         time: a.pos[0] as i64,
-        position: read_places(&a.pos, dims),
+        position: read_places(&a.pos, activation_dim_count),
         reach,
         strong: a.strong,
         on_apex: a.on_apex(),
@@ -260,19 +272,23 @@ pub(crate) fn describe_activation(
 }
 
 pub(crate) fn describe_frame(
-    f: &FrameRec,
+    f: &Frame,
     board: &Board,
     ref_map: &FxHashMap<ActivationId, ActRefOut>,
     with_relations: bool,
-    dims: usize,
+    activation_dim_count: usize,
 ) -> FrameOut {
     let activations = f
-        .acts
+        .events
         .iter()
+        .chain(&f.actions)
+        .chain(&f.inferred_events)
+        .chain(&f.inferred_actions)
+        .chain(&f.calls)
         .enumerate()
         .filter_map(|(i, &aid)| {
             let a = board.act(aid)?;
-            Some(describe_activation(f.no, i, a, board, ref_map, with_relations, dims))
+            Some(describe_activation(f.no, i, a, board, ref_map, with_relations, activation_dim_count))
         })
         .collect();
     FrameOut { frame: f.no, activations }

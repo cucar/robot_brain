@@ -6,9 +6,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::types::JoinCand;
 use crate::brain::Brain;
-use crate::core::{Axes, Offset};
+use crate::core::Offset;
 use crate::dictionary::{match_oriented, FuncDef, FuncRelation};
-use crate::storage::{rewrite_stack_inline, HistoryRow};
+use crate::storage::{rewrite_stack_inline, Observation};
 use crate::types::*;
 
 impl Brain {
@@ -232,6 +232,7 @@ impl Brain {
                 n.def.is_none()
             };
             self.thalamus.sync_interneuron_indexes(inter, &old_refs);
+            self.mark_def_mutated(inter);
             if became_empty {
                 self.last_stats.retired += 1;
                 self.queue_decommission(inter);
@@ -342,6 +343,7 @@ impl Brain {
             });
         }
         self.thalamus.sync_interneuron_indexes(inter, &old_refs);
+        self.mark_def_mutated(inter);
 
         // Check if the split-off half is alive (`raw_strength >= 3` for every relation in it)
         let split_alive = !split_rels.is_empty()
@@ -354,15 +356,7 @@ impl Brain {
         }
 
         // Allocate F2 for the live split-off half!
-        let mut axes = Axes::time();
-        for r in &split_rels {
-            for nid in [r.top_a().neuron_id, r.top_b().neuron_id] {
-                if let Some(f) = self.thalamus.registry.get(nid) {
-                    axes = axes.union(&f.axes);
-                }
-            }
-        }
-        let f2 = self.allocate_interneuron_slot(axes);
+        let f2 = self.allocate_interneuron_slot();
 
         // Map old phase_ids & rel_ids -> F2's fresh monotonic IDs
         let mut phase_map: FxHashMap<PhaseId, PhaseId> = FxHashMap::default();
@@ -392,7 +386,7 @@ impl Brain {
         }
 
         // Carry over real `inner` records from `inter.history` into `f2.history`
-        let carried_rows: Vec<HistoryRow> = self
+        let carried_rows: Vec<Observation> = self
             .thalamus
             .neuron(inter)
             .map(|n1| {
@@ -406,7 +400,7 @@ impl Brain {
                             .filter_map(|&(old_rid, score)| rel_map.get(&old_rid).map(|&nr| (nr, score)))
                             .collect();
                         let tip_p = *phase_map.values().next().unwrap_or(&0);
-                        HistoryRow {
+                        Observation {
                             seq: (idx + 1) as RowSeq,
                             act: r.act,
                             phase: tip_p,
@@ -414,6 +408,7 @@ impl Brain {
                             edges: Vec::new(),
                             absorbed: Vec::new(),
                             inner,
+                            rewards: Vec::new(),
                         }
                     })
                     .collect()
@@ -533,6 +528,7 @@ impl Brain {
         };
         if changed {
             self.thalamus.sync_interneuron_indexes(parent, &old_refs);
+            self.mark_def_mutated(parent);
             if became_empty {
                 self.last_stats.retired += 1;
                 self.queue_decommission(parent);
@@ -712,6 +708,21 @@ impl Brain {
             }
         }
 
+        // The child's latest bead in time: where a parent that stood on the child bead stands after the splice.
+        let mut tip_idx = 0usize;
+        let (mut time_at, mut time_best) = (0i32, 0i32);
+        for (i, r) in child_def.rels.iter().enumerate() {
+            time_at += r.offset[0];
+            if time_at >= time_best {
+                time_best = time_at;
+                tip_idx = i + 1;
+            }
+        }
+        let tip_phase = child_to_parent_phase
+            .get(&child_def.phases[tip_idx])
+            .copied()
+            .unwrap_or(parent_child_phase);
+
         // Carry over `child`'s real `inner` records onto `parent`'s matching recent calls (1-to-1)
         let child_inners: Vec<Vec<(RelId, f32)>> = self
             .thalamus
@@ -752,8 +763,19 @@ impl Brain {
             .map(|n| n.used_by.iter().map(|&(p, _)| p).collect())
             .unwrap_or_default();
         self.thalamus.dispatch_living(|n| {
-            n.rewrite_inline_merge(child, parent_id, parent_child_phase, &child_to_parent_phase);
+            n.rewrite_inline_merge(child, parent_id, parent_child_phase, &child_to_parent_phase, tip_phase);
         });
+
+        // Live Calls and active edge stacks take the same rename at once, so the parent keeps matching
+        // and extending on the very next frame.
+        self.thalamus.board.inline_child_calls(
+            child,
+            parent_id,
+            parent_child_phase,
+            &child_to_parent_phase,
+            tip_phase,
+        );
+        self.mark_def_mutated(parent_id);
         for hp in higher_parents {
             let hp_old_refs: Vec<NeuronId> = self
                 .thalamus
@@ -788,6 +810,7 @@ impl Brain {
             }
             if hp_changed {
                 self.thalamus.sync_interneuron_indexes(hp, &hp_old_refs);
+                self.mark_def_mutated(hp);
             }
         }
 
@@ -823,7 +846,7 @@ impl Brain {
             }
             d.clone()
         };
-        let history_clone: Vec<HistoryRow> = self
+        let history_clone: Vec<Observation> = self
             .thalamus
             .neuron(inter)
             .map(|n| n.history.iter().cloned().collect())
@@ -867,7 +890,7 @@ impl Brain {
         &self,
         inter: NeuronId,
         def: &FuncDef,
-        history: &[HistoryRow],
+        history: &[Observation],
     ) -> Vec<JoinCand> {
         let p_front = *def.phases.front().unwrap();
         let p_back = *def.phases.back().unwrap();
@@ -1031,7 +1054,7 @@ impl Brain {
         &self,
         inter: NeuronId,
         def: &FuncDef,
-        history: &[HistoryRow],
+        history: &[Observation],
         cand: &JoinCand,
         claimed_by_join: &FxHashSet<ActivationId>,
     ) -> Option<(f32, Vec<ActivationId>)> {
@@ -1111,7 +1134,7 @@ impl Brain {
         inter: NeuronId,
         p_front: PhaseId,
         p_back: PhaseId,
-        row: &HistoryRow,
+        row: &Observation,
         cand: &JoinCand,
         seen_eids: &FxHashSet<EdgeId>,
     ) -> Option<(f32, EdgeId, Option<ActivationId>)> {
@@ -1153,7 +1176,7 @@ impl Brain {
         inter: NeuronId,
         p_front: PhaseId,
         p_back: PhaseId,
-        row: &HistoryRow,
+        row: &Observation,
         cand: &JoinCand,
         seen_eids: &FxHashSet<EdgeId>,
         claimed_by_join: &FxHashSet<ActivationId>,
@@ -1240,6 +1263,15 @@ impl Brain {
             }
         }
         self.thalamus.sync_interneuron_indexes(inter, &old_refs);
+        self.mark_def_mutated(inter);
+    }
+
+    /// Remember that `inter`'s function changed in this frame's Pass 2a,
+    /// so the next frame's Pass 1 tests it again on the edges standing at its live Calls (R50).
+    pub(crate) fn mark_def_mutated(&mut self, inter: NeuronId) {
+        if !self.mutated_defs.contains(&inter) {
+            self.mutated_defs.push(inter);
+        }
     }
 
     /// D36 uniqueness check using `listeners` (zero `exact_rels` map!).

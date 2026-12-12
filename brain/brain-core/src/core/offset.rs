@@ -149,7 +149,7 @@ impl Hash for Offset {
 }
 
 impl Ord for Offset {
-    /// Time first, then the spatial axes (`d >= 1`) lexicographically.
+    /// Time first, then the spatial activation dimensions (`d >= 1`) lexicographically.
     fn cmp(&self, other: &Offset) -> Ordering {
         let n = self.len.max(other.len);
         for d in 0..n {

@@ -6,7 +6,7 @@ use super::elector::elect_fits;
 use super::fitter::find_and_fit;
 use super::types::{Group, PendingCallData};
 use crate::brain::Brain;
-use crate::core::{Axes, Offset};
+use crate::core::Offset;
 use crate::dictionary::{FuncDef, FuncRelation};
 use crate::storage::NeuronFacts;
 use crate::types::*;
@@ -51,6 +51,12 @@ impl Brain {
                     if self.any_listener_holds_exact(&rel) {
                         continue;
                     }
+
+                    // A lifted edge between two Calls of one advancing cycle that holds its stripped form
+                    // is that cycle's own continuation (D34): Pass 1 covers it, nothing wraps it.
+                    if self.holds_stripped_self_relation(&rel) {
+                        continue;
+                    }
                     let key = (rel.offset.clone(), rel.end_a.clone(), rel.end_b.clone());
                     let same_ch = match (
                         self.thalamus.registry.get(ta.neuron_id).and_then(|f| f.channel),
@@ -63,20 +69,16 @@ impl Brain {
                         .entry(key)
                         .and_modify(|g| {
                             g.standing_count += 1;
-                            if edge.id < g.oldest_eid {
-                                g.oldest_eid = edge.id;
-                            }
                         })
                         .or_insert(Group {
                             rel,
                             standing_count: 1,
-                            oldest_eid: edge.id,
                             same_channel: same_ch,
                         });
                 }
 
                 // Pick single best candidate with raw uncovered strength >= 3
-                let mut best: Option<(FuncRelation, usize, f32, bool, EdgeId)> = None;
+                let mut best: Option<(FuncRelation, usize, f32, bool)> = None;
                 for g in groups.into_values() {
                     let raw_str = self.relation_raw_strength(&g.rel, None);
                     if raw_str < 3.0 - 1e-6 {
@@ -84,7 +86,7 @@ impl Brain {
                     }
                     let pick = match &best {
                         None => true,
-                        Some((_, bc, bs, bsc, bo)) => {
+                        Some((brel, bc, bs, bsc)) => {
                             if g.standing_count != *bc {
                                 g.standing_count > *bc
                             } else if self.same_channel_tiebreak && g.same_channel != *bsc {
@@ -92,29 +94,22 @@ impl Brain {
                             } else if (raw_str - *bs).abs() > 1e-6 {
                                 raw_str > *bs
                             } else {
-                                g.oldest_eid < *bo
+                                Self::older_relation(&g.rel, brel)
                             }
                         }
                     };
                     if pick {
-                        best = Some((g.rel, g.standing_count, raw_str, g.same_channel, g.oldest_eid));
+                        best = Some((g.rel, g.standing_count, raw_str, g.same_channel));
                     }
                 }
 
-                let Some((rel_template, _, _, _, _)) = best else {
+                let Some((rel_template, _, _, _)) = best else {
                     break;
                 };
 
                 // Allocate 1 new interneuron immediately (R16)
-                let mut axes = Axes::time();
-                for nid in [rel_template.top_a().neuron_id, rel_template.top_b().neuron_id] {
-                    if let Some(f) = self.thalamus.registry.get(nid) {
-                        axes = axes.union(&f.axes);
-                    }
-                }
-                let new_inter = self.allocate_interneuron_slot(axes);
-                let is_self_cycle = rel_template.top_a().neuron_id == rel_template.top_b().neuron_id
-                    && !rel_template.offset.is_zero();
+                let new_inter = self.allocate_interneuron_slot();
+                let is_self_cycle = rel_template.end_a == rel_template.end_b && !rel_template.offset.is_zero();
                 {
                     let n = self.thalamus.neuron_mut(new_inter).unwrap();
                     let rid = n.alloc_rel_id();
@@ -165,19 +160,44 @@ impl Brain {
         waves_run
     }
 
+    /// `D2` tie-break: older neurons (lower `NeuronId`s) win, then earlier phases/laps, then full structural order.
+    fn older_relation(a: &FuncRelation, b: &FuncRelation) -> bool {
+        let (ta, tb) = (a.top_a(), a.top_b());
+        let (ua, ub) = (b.top_a(), b.top_b());
+        let a_pair = (ta.neuron_id.min(tb.neuron_id), ta.neuron_id.max(tb.neuron_id));
+        let b_pair = (ua.neuron_id.min(ub.neuron_id), ua.neuron_id.max(ub.neuron_id));
+        (a_pair, ta, tb, &a.end_a, &a.end_b, &a.offset)
+            < (b_pair, ua, ub, &b.end_a, &b.end_b, &b.offset)
+    }
+
     /// Helper to allocate one interneuron slot in `Thalamus` and bump `self.alive`.
-    pub(crate) fn allocate_interneuron_slot(&mut self, axes: Axes) -> NeuronId {
+    pub(crate) fn allocate_interneuron_slot(&mut self) -> NeuronId {
         let facts = NeuronFacts {
             kind: NeuronKind::Inter,
-            dim: None,
+            neuron_dimension: None,
             bucket: 0,
             channel: None,
-            axes,
             alive: true,
         };
         let id = self.thalamus.allot_neuron(facts, self.h);
         self.alive += 1;
-        self.reach_of.insert(id, 1);
         id
+    }
+
+    /// Whether `rel` joins two Calls of one advancing cycle that already holds `rel` stripped of those Calls.
+    fn holds_stripped_self_relation(&self, rel: &FuncRelation) -> bool {
+
+        let inter = rel.top_a().neuron_id;
+        if inter != rel.top_b().neuron_id || rel.end_a.len() < 2 || rel.end_b.len() < 2 {
+            return false;
+        }
+        let is_cycle = self.thalamus.def_of(inter).map_or(false, |def| def.is_advancing_cycle());
+        if !is_cycle {
+            return false;
+        }
+        let mut stripped = rel.clone();
+        stripped.end_a.pop();
+        stripped.end_b.pop();
+        self.thalamus.neuron(inter).map_or(false, |n| n.holds_matching_rel(&stripped))
     }
 }

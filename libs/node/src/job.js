@@ -179,7 +179,7 @@ export class Job {
 	}
 
 	/**
-	 * Declare the job's axes and channels.
+	 * Declare the job's channels.
 	 * It is not called when a backup is loaded: the backup carries them.
 	 */
 	declareChannels() {}

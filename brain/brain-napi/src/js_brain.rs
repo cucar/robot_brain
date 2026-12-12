@@ -6,7 +6,7 @@ use std::path::Path;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
-use brain_core::brain::{Brain as CoreBrain, DictionaryEntry};
+use brain_core::brain::{Brain as CoreBrain, DictionaryEntry, DEFAULT_T};
 use brain_core::core::Offset;
 use brain_core::types::*;
 
@@ -24,6 +24,8 @@ impl JsBrain {
     pub fn new(options: Option<BrainOptions>) -> Result<Self> {
         let options = options.unwrap_or(BrainOptions {
             h: None,
+            t: None,
+            activation_dimensions: None,
             policy: None,
             action_policy: None,
             regions: None,
@@ -34,22 +36,54 @@ impl JsBrain {
         let h = options.h.unwrap_or(256) as usize;
         let regions = options.regions.unwrap_or(1) as usize;
         let columns = options.columns.unwrap_or(1) as usize;
-        let brain = CoreBrain::new(h, policy, regions, columns, options.learning.unwrap_or(true));
+        let t = match options.t {
+            Some(0) => return Err(Error::from_reason("t must be >= 1")),
+            Some(v) => v as i32,
+            None => DEFAULT_T,
+        };
+        let mut activation_dimensions = vec![ActivationDimension {
+            name: "time".into(),
+            radius: 1,
+            size: t,
+        }];
+        if let Some(spatial) = options.activation_dimensions {
+            for spec in spatial {
+                if spec.size == 0 {
+                    return Err(Error::from_reason(format!(
+                        "activation dimension '{}' size must be >= 1",
+                        spec.name
+                    )));
+                }
+                activation_dimensions.push(ActivationDimension {
+                    name: spec.name,
+                    radius: 1,
+                    size: spec.size as i32,
+                });
+            }
+        }
+        let brain = CoreBrain::new(
+            h,
+            policy,
+            regions,
+            columns,
+            options.learning.unwrap_or(true),
+            activation_dimensions,
+        );
         Ok(JsBrain { inner: RefCell::new(brain) })
-    }
-
-    #[napi]
-    pub fn declare_axis(&self, name: String) -> u32 {
-        self.inner.borrow_mut().declare_axis(&name, 1) as u32
     }
 
     #[napi]
     pub fn declare_channel(&self, spec: ChannelSpec) -> ChannelIds {
         let mut brain = self.inner.borrow_mut();
-        let axes: Vec<usize> = spec.axes.iter().flatten().map(|a| *a as usize).collect();
+        let activation_dimensions: Vec<usize> = spec
+            .activation_dimensions
+            .iter()
+            .flatten()
+            .map(|a| *a as usize)
+            .collect();
         let event = spec.event.as_ref().map(|d| (d.name.as_str(), d.resolution));
         let action = spec.action.as_ref().map(|d| (d.name.as_str(), d.resolution));
-        let id = brain.declare_channel(&spec.name, event, action, &axes);
+        let id = brain.declare_channel(&spec.name, event, action, &activation_dimensions);
         let channel = &brain.channels[id as usize];
         ChannelIds {
             channel_id: id,
@@ -59,10 +93,10 @@ impl JsBrain {
     }
 
     #[napi]
-    pub fn list_axes(&self) -> Vec<String> {
+    pub fn list_activation_dimensions(&self) -> Vec<String> {
         self.inner
             .borrow()
-            .act_dims
+            .activation_dimensions
             .iter()
             .skip(1)
             .map(|d| d.name.clone())
@@ -80,13 +114,23 @@ impl JsBrain {
     }
 
     #[napi]
-    pub fn process_frame(&self, inputs: Vec<InputSpec>, rewards: Vec<RewardSpec>) -> Vec<OutputSpec> {
+    pub fn process_frame(
+        &self,
+        inputs: Vec<InputSpec>,
+        rewards: Vec<RewardSpec>,
+        shift: Option<Vec<i32>>,
+    ) -> Vec<OutputSpec> {
         let inputs: Vec<Input> = inputs.iter().map(make_input).collect();
         let rewards: Vec<Reward> = rewards.iter().map(make_reward).collect();
         let mut brain = self.inner.borrow_mut();
-        let winners = brain.process_frame(&inputs, rewards);
-        let dims = brain.act_dims.len();
-        winners.iter().map(|w| describe_output(w, dims)).collect()
+
+        // The shift names each spatial activation dimension in index order; time always advances by one frame.
+        let moved = shift.unwrap_or_default();
+        let activation_dim_count = brain.activation_dimensions.len();
+        let shift = Offset::make(activation_dim_count, |d| if d == 0 { 1 } else { moved.get(d - 1).copied().unwrap_or(0) });
+        let winners = brain.process_frame_with_shift(&inputs, rewards, &shift);
+        let activation_dim_count = brain.activation_dimensions.len();
+        winners.iter().map(|w| describe_output(w, activation_dim_count)).collect()
     }
 
     #[napi]
@@ -116,7 +160,7 @@ impl JsBrain {
 
     #[napi]
     pub fn get_longest_reach(&self) -> i32 {
-        self.inner.borrow().max_reach_t
+        self.inner.borrow().time_size()
     }
 
     #[napi]
@@ -161,11 +205,11 @@ impl JsBrain {
     #[napi]
     pub fn get_dictionary(&self) -> Vec<FunctionOut> {
         let brain = self.inner.borrow();
-        let dims = brain.act_dims.len();
+        let activation_dim_count = brain.activation_dimensions.len();
         brain
             .get_dictionary_entries()
             .iter()
-            .map(|e| describe_function_entry(e, dims))
+            .map(|e| describe_function_entry(e, activation_dim_count))
             .collect()
     }
 
@@ -196,16 +240,16 @@ impl JsBrain {
     #[napi]
     pub fn describe_functions(&self, ids: Vec<u32>) -> Vec<FunctionOut> {
         let brain = self.inner.borrow();
-        let dims = brain.act_dims.len();
+        let activation_dim_count = brain.activation_dimensions.len();
         ids.into_iter()
             .filter_map(|inter| {
                 let def = brain.def_of(inter)?;
                 let entry = DictionaryEntry {
                     inter,
-                    description: def.describe(inter, dims),
+                    description: def.describe(inter, activation_dim_count),
                     def: def.clone(),
                 };
-                Some(describe_function_entry(&entry, dims))
+                Some(describe_function_entry(&entry, activation_dim_count))
             })
             .collect()
     }
@@ -239,21 +283,21 @@ impl JsBrain {
         offset: Vec<i32>,
         diff: Option<Vec<i32>>,
     ) -> RelationOut {
-        let dims = self.inner.borrow().act_dims.len();
+        let activation_dim_count = self.inner.borrow().activation_dimensions.len();
         let off = Offset::from_slice(&offset);
         let flip = off[0] < 0 || (off[0] == 0 && (from > to || (from == to && off < off.negated())));
         if flip {
             RelationOut {
                 from: to,
                 to: from,
-                offset: off.negated().to_vec(dims.max(off.len())),
+                offset: off.negated().to_vec(activation_dim_count.max(off.len())),
                 diff: diff.unwrap_or_default(),
             }
         } else {
             RelationOut {
                 from,
                 to,
-                offset: off.to_vec(dims.max(off.len())),
+                offset: off.to_vec(activation_dim_count.max(off.len())),
                 diff: diff.unwrap_or_default(),
             }
         }
@@ -271,12 +315,12 @@ impl JsBrain {
         let with_relations = with_relations.unwrap_or(false);
         let brain = self.inner.borrow();
         let board = brain.get_board();
-        let dims = brain.act_dims.len();
+        let activation_dim_count = brain.activation_dimensions.len();
         let ref_map = build_ref_map(board);
         board
             .frames
             .iter()
-            .map(|f| describe_frame(f, board, &ref_map, with_relations, dims))
+            .map(|f| describe_frame(f, board, &ref_map, with_relations, activation_dim_count))
             .collect()
     }
 
@@ -286,17 +330,10 @@ impl JsBrain {
         let board = brain.get_board();
         let mut counts = ApexCounts { calls: 0, events: 0, actions: 0 };
         if let Some(last) = board.frames.back() {
-            for &aid in &last.acts {
-                if let Some(a) = board.act(aid) {
-                    if a.on_apex() {
-                        match a.kind {
-                            NeuronKind::Inter => counts.calls += 1,
-                            NeuronKind::Event => counts.events += 1,
-                            NeuronKind::Action => counts.actions += 1,
-                        }
-                    }
-                }
-            }
+            let on_apex = |aid: &ActivationId| board.act(*aid).map_or(false, |a| a.on_apex());
+            counts.events = last.events.iter().chain(&last.inferred_events).filter(|a| on_apex(a)).count() as u32;
+            counts.actions = last.actions.iter().chain(&last.inferred_actions).filter(|a| on_apex(a)).count() as u32;
+            counts.calls = last.calls.iter().filter(|a| on_apex(a)).count() as u32;
         }
         counts
     }
@@ -306,12 +343,12 @@ impl JsBrain {
         let with_relations = with_relations.unwrap_or(false);
         let brain = self.inner.borrow();
         let board = brain.get_board();
-        let dims = brain.act_dims.len();
+        let activation_dim_count = brain.activation_dimensions.len();
         let ref_map = build_ref_map(board);
         board
             .frames
             .back()
-            .map(|f| describe_frame(f, board, &ref_map, with_relations, dims))
+            .map(|f| describe_frame(f, board, &ref_map, with_relations, activation_dim_count))
     }
 
     #[napi]

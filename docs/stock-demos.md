@@ -49,13 +49,13 @@ node apps/stocks/jobs/synthetic-cycle-test.js 30
 
 | | |
 |---|---|
-| right, every inference against the bar it was made for | 159/178 |
+| right, every inference against the bar it was made for | 166/178 |
 | lessons (frames where the brain said nothing) | 3 |
-| first lap all right | 8 |
-| functions at the end | 4 |
-| the dictionary last changed | frame 56 |
+| first lap all right | 6 |
+| functions at the end | 2 |
+| the dictionary last changed | frame 18 |
 
-58 of 60 bars (96.7%) are right over the last 10 laps (bar 6 misses twice).
+60 of 60 bars (100.0%) are right over the last 10 laps.
 
 ## Three stocks on a lap
 
@@ -81,11 +81,11 @@ inference SPY: right 196 of 239 | every bar right from cycle never
 
 | command | right | of | every bar right from lap | functions |
 |---|---|---|---|---|
-| `--mode two --laps 10` (KGC, GLD) | KGC 94, GLD 93 | 118 each | never, never | 13 |
-| `--mode lap --laps 30` (A +1 −2 −3 +2 +3 −1, B +2 +1 −1 −3 +3 −2) | A 176, B 139 | 179 each | 4, never | 5 |
-| `--mode lap65 --laps 12` (A on six bars, B on five: they repeat together every 30) | A 271, B 293 | 359 each | never, never | 35 |
-| `--mode three --laps 100` | KGC 1078, GLD 1064, SPY 1074 | 1199 each | never, never, never | 50 |
-| `--mode three4 --laps 100 --all4` | KGC 1099, GLD 1014, SPY 1033, Q 1146 | 1199 each | never, never, 99, 49 | 83 |
+| `--mode two --laps 10` (KGC, GLD) | KGC 104, GLD 92 | 118 each | never, never | 10 |
+| `--mode lap --laps 30` (A +1 −2 −3 +2 +3 −1, B +2 +1 −1 −3 +3 −2) | A 174, B 163 | 179 each | 25, 17 | 6 |
+| `--mode lap65 --laps 12` (A on six bars, B on five: they repeat together every 30) | A 305, B 305 | 359 each | never, never | 32 |
+| `--mode three --laps 100` | KGC 1185, GLD 1185, SPY 1158 | 1199 each | 56, 47, never | 30 |
+| `--mode three4 --laps 100 --all4` | KGC 1160, GLD 1127, SPY 1151, Q 1179 | 1199 each | 92, 99, 92, 96 | 47 |
 
 ---
 

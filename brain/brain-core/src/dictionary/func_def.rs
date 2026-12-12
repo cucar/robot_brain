@@ -165,13 +165,13 @@ impl FuncDef {
     }
 
     /// Human-readable description of this function (for reports & benchmarks).
-    pub fn describe(&self, inter_id: NeuronId, dims: usize) -> String {
+    pub fn describe(&self, inter_id: NeuronId, activation_dim_count: usize) -> String {
         let mut parts = Vec::with_capacity(self.rels.len());
         for (i, r) in self.rels.iter().enumerate() {
             let (pa, pb) = self.rel_phases(i);
             let a = r.top_a();
             let b = r.top_b();
-            let off: Vec<String> = (0..dims.max(r.offset.len()))
+            let off: Vec<String> = (0..activation_dim_count.max(r.offset.len()))
                 .map(|d| format!("{:+}", r.offset[d]))
                 .collect();
             parts.push(format!(

@@ -1323,7 +1323,7 @@ Time, no special priority for `offset_t == 0`).
 > - Consider uncovered standing active `Edge`s whose **both** top activations are already activated, whose relation
 >   is **not** already held by any interneuron in `listeners` (`D36` uniqueness), and whose raw strength (`D47`,
 >   `covered_by == None`) is **`>= 3`** (`worth = strength - 2 >= 1`).
-> - Pick the single best candidate (highest standing count / efficiency; oldest standing instance on tie).
+> - Pick the single best candidate (highest standing count / efficiency; older neurons on tie, `D2`).
 > - Allocate 1 free interneuron (`R16`), install its 1-relation `FuncDef` (`is_cycle = true` immediately if `end_a == end_b` and `offset != 0`, e.g., `W —(+1,0)— W`), register `listeners` & `used_by`, and
 >   **immediately Fit & Elect it** on the remaining active board (covering its edges, absorbing internal edges, and
 >   lifting outside edges in place—guaranteeing `>= 1` Call and zero unused interneurons).

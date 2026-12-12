@@ -1,10 +1,19 @@
 /* tslint:disable */
 /* eslint-disable */
 
+/** One spatial activation dimension declared at construction: its name and board size (`>= 1`). */
+export interface ActivationDimensionSpec {
+  name: string
+  size: number
+}
 /** The brain's options, each optional. */
 export interface BrainOptions {
   /** The depth of every neuron's history (default 256). */
   h?: number
+  /** The temporal board size in frames (default 10): how long an activation stays open, records outcomes and votes. */
+  t?: number
+  /** Spatial activation dimensions declared in index order from 1 (time is always index 0). */
+  activationDimensions?: Array<ActivationDimensionSpec>
   /** The neighborhood policy: "eventsToActions" (default) or "allOn". */
   policy?: string
   /** What an action dimension outputs when every candidate is negative: "leastBad" (default) or "nothing". */
@@ -16,30 +25,30 @@ export interface BrainOptions {
   learning?: boolean
 }
 /** One neuron dimension of a channel: its name and how many values it takes. */
-export interface DimSpec {
+export interface NeuronDimensionSpec {
   name: string
   resolution: number
 }
-/** A channel: its event dimension, its action dimension, and the spatial axes it is laid out over, by index. */
+/** A channel: its event neuron dimension, its action neuron dimension, and the spatial activation dimensions it is laid out over, by index. */
 export interface ChannelSpec {
   name: string
-  event?: DimSpec
-  action?: DimSpec
-  axes?: Array<number>
+  event?: NeuronDimensionSpec
+  action?: NeuronDimensionSpec
+  activationDimensions?: Array<number>
 }
-/** What declaring a channel returns: its id, and the ids of its event and action dimensions. */
+/** What declaring a channel returns: its id, and the ids of its event and action neuron dimensions. */
 export interface ChannelIds {
   channelId: number
   eventDim?: number
   actionDim?: number
 }
-/** A declared channel: its id, name, event and action dimensions, and the spatial axes it is laid out over. */
+/** A declared channel: its id, name, event and action neuron dimensions, and the spatial activation dimensions it is laid out over. */
 export interface ChannelOut {
   channelId: number
   name: string
   eventDim?: number
   actionDim?: number
-  axes: Array<number>
+  activationDimensions: Array<number>
 }
 /** How many activations stand on the apex in the last frame, by kind. */
 export interface ApexCounts {
@@ -47,7 +56,7 @@ export interface ApexCounts {
   events: number
   actions: number
 }
-/** One symbol the world reports in a frame: its dimension, its value, and its position on the spatial axes. */
+/** One symbol the world reports in a frame: its neuron dimension, its value, and its position on the spatial activation dimensions. */
 export interface InputSpec {
   dim: number
   bucket: number
@@ -126,7 +135,7 @@ export interface BoardRelationOut {
 }
 /**
  * An open activation on the board: `frame` is the frame it is recorded under, `time` the frame it stands at, and
- * `reach` its reach in time first, then on each spatial axis.
+ * `reach` the frames it stays open after the one it stands at, then its extent on each spatial activation dimension.
  */
 export interface ActivationOut {
   index: number
@@ -155,17 +164,18 @@ export interface FrameOut {
 export declare class Brain {
   /** Create a brain from its options. */
   constructor(options?: BrainOptions | undefined | null)
-  /** Declare a spatial axis; returns its index (1 or 2). */
-  declareAxis(name: string): number
   /** Declare a channel; its base neurons are made in declaration order. */
   declareChannel(spec: ChannelSpec): ChannelIds
-  /** The spatial axes declared, by name, in index order from 1. */
-  listAxes(): Array<string>
+  /** The spatial activation dimensions declared, by name, in index order from 1. */
+  listActivationDimensions(): Array<string>
   /** The channels declared, in id order. */
   listChannels(): Array<ChannelOut>
-  /** Process one frame: what was reported and what ran, with the rewards; returns the output for the frame ahead. */
-  processFrame(inputs: Array<InputSpec>, rewards: Array<RewardSpec>): Array<OutputSpec>
-  /** Clear every open activation; keep the dictionary and the connections. */
+  /**
+   * Process one frame: what was reported and what ran, with the rewards; returns the output for the frame ahead.
+   * `shift` is how far the sensor moved on each spatial activation dimension since the last frame (none by default).
+   */
+  processFrame(inputs: Array<InputSpec>, rewards: Array<RewardSpec>, shift?: Array<number> | undefined | null): Array<OutputSpec>
+  /** Clear every open activation; keep the dictionary and the recorded outcomes. */
   resetContext(): void
   /** The counts of the last frame. */
   getStats(): StatsOut
@@ -175,7 +185,7 @@ export declare class Brain {
   countLivingNeurons(): number
   /** How many neurons were ever allotted, living or not. */
   countNeurons(): number
-  /** The longest reach in time among the activations still open. */
+  /** The temporal board window in frames. */
   getLongestReach(): number
   /** The base neuron of a dimension's value. */
   findBaseNeuron(dim: number, bucket: number): number

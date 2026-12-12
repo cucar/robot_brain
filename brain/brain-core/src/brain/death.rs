@@ -1,10 +1,10 @@
 /// Decommissioning & Scrubbing (R38):
 ///
 /// An interneuron is queued for decommissioning when its last `FuncDef` leaves (`R18` or
-/// `Inline-Merge` `R54`). After the frame's `connect` and `infer` calls (§7), `reap()` retires
+/// `Inline-Merge` `R54`). After the frame's outcome recording (§7.1), `reap()` retires
 /// every queued interneuron that has no remaining `FuncDef` and no activation standing on the
 /// board (`D9`):
-/// 1. Marks the neuron dead in `Registry`, clears its state, removes `reach_of`.
+/// 1. Marks the neuron dead in `Registry` and clears its state.
 /// 2. Scrubs it from every parent in `used_by`:
 ///    - Top-level references: removes dead relations via end-pop / loop-open / Cut-Split
 ///      (keeping the longest surviving contiguous segment if >= 1 relation, or cascading
@@ -12,8 +12,7 @@
 ///    - Lower-stack references (`[W, HBar, SubShape] -> [W, SubShape]`): strips the dead
 ///      `NeuronId` frame from surviving relations so no ghost ID can linger.
 /// 3. Batch-forgets all decommissioned IDs across living neurons (`listeners`, `used_by`,
-///    `connections`, `history.edges`, `history.absorbed`, `covered_by`, `hist_index`).
-/// 4. Drops any standing board `Inference` targeting a decommissioned neuron.
+///    `history.rewards`, `history.edges`, `history.absorbed`, `covered_by`, `hist_index`).
 
 use std::collections::VecDeque;
 
@@ -175,7 +174,6 @@ impl Brain {
 
             self.thalamus.registry.mark_dead(c);
             self.alive = self.alive.saturating_sub(1);
-            self.reach_of.remove(&c);
             if let Some(n) = self.thalamus.neuron_mut(c) {
                 n.clear();
             }
@@ -227,18 +225,11 @@ impl Brain {
         }
 
         if !newly_dead.is_empty() {
-            let dead_set: FxHashSet<NeuronId> = newly_dead.iter().copied().collect();
             self.thalamus.dispatch_living(|n| {
                 for &d in &newly_dead {
                     n.forget_neuron(d);
                 }
             });
-            for act in self.thalamus.board.activations.values_mut() {
-                if !act.inferences.is_empty() {
-                    act.inferences.retain(|inf| !dead_set.contains(&inf.target_neuron));
-                }
-            }
-            self.span_s = self.measure_board_span();
         }
 
         self.ledger = keep;

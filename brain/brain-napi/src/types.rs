@@ -3,8 +3,16 @@
 use napi_derive::napi;
 
 #[napi(object)]
+pub struct ActivationDimensionSpec {
+    pub name: String,
+    pub size: u32,
+}
+
+#[napi(object)]
 pub struct BrainOptions {
     pub h: Option<u32>,
+    pub t: Option<u32>,
+    pub activation_dimensions: Option<Vec<ActivationDimensionSpec>>,
     pub policy: Option<String>,
     pub action_policy: Option<String>,
     pub regions: Option<u32>,
@@ -13,7 +21,7 @@ pub struct BrainOptions {
 }
 
 #[napi(object)]
-pub struct DimSpec {
+pub struct NeuronDimensionSpec {
     pub name: String,
     pub resolution: u32,
 }
@@ -21,9 +29,9 @@ pub struct DimSpec {
 #[napi(object)]
 pub struct ChannelSpec {
     pub name: String,
-    pub event: Option<DimSpec>,
-    pub action: Option<DimSpec>,
-    pub axes: Option<Vec<u32>>,
+    pub event: Option<NeuronDimensionSpec>,
+    pub action: Option<NeuronDimensionSpec>,
+    pub activation_dimensions: Option<Vec<u32>>,
 }
 
 #[napi(object)]
@@ -39,7 +47,7 @@ pub struct ChannelOut {
     pub name: String,
     pub event_dim: Option<u32>,
     pub action_dim: Option<u32>,
-    pub axes: Vec<u32>,
+    pub activation_dimensions: Vec<u32>,
 }
 
 #[napi(object)]

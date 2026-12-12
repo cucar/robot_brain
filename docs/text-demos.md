@@ -47,7 +47,7 @@ node apps/text/jobs/test.js theathebthecthedthefthegtheithejthek --describe h
 | text | right | functions | neurons |
 |---|---|---|---|
 | `the the the the the the the the the ` | 31/35 | 4 | 260 alive of 260 |
-| `theathebthecthedthefthegtheithejthek` | 19/35 | 1 | 257 alive of 257 |
+| `theathebthecthedthefthegtheithejthek` | 23/35 | 2 | 258 alive of 258 |
 
 Each runs in under a second.
 

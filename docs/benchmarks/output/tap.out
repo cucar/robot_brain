@@ -1,9 +1,9 @@
 f  1 teach 1  cue go   ran -    | apex [go] | outputs nothing
 f  2 teach 1  cue go   ran tap  | apex [go tap] | outputs tap
 f  3 teach 1  cue go   ran tap  | apex [go tap] | outputs tap
-f  4 teach 1  cue stop ran tap  | apex [stop tap] | outputs nothing
-f  5 teach 1  cue -    ran done | apex [done] | outputs nothing
-f  6 teach 1  cue -    ran -    | apex [] | outputs nothing
+f  4 teach 1  cue stop ran tap  | apex [stop tap] | outputs tap
+f  5 teach 1  cue -    ran done | apex [done] | outputs done
+f  6 teach 1  cue -    ran -    | apex [done?] | outputs nothing
 f  7 teach 1  cue -    ran -    | apex [] | outputs nothing
 f  8 teach 1  cue -    ran -    | apex [] | outputs nothing
 f  9 teach 1  cue -    ran -    | apex [] | outputs nothing
@@ -147,23 +147,67 @@ test: frame | cue shown | machine outputs (for the frame after) | expected
   f108 | -    | nothing | nothing
   f109 | -    | nothing | nothing
 right 37/37
-longest reach in time seen: 2 (silence 8)
-guessed activations that stood: []
+longest reach in time seen: 10 (silence 8)
+guessed activations that stood: [(6, "done")]
 dictionary: 2 functions
   #4(cycle): #0@p0(l0)→#0@p0(l0)[+1]
   #5(thread): #4@p0(l2)→#1@p1(l0)[+1]
 neurons and their connections:
-#0 Event dim0 b0 H=28 conns=1
+#0 Event dim0 b0 H=28 conns=14
     #0@p0 -> #2@p0 @[1] s=11 est=+1.00
-#1 Event dim0 b1 H=9 conns=1
+    #0@p0 -> #2@p0 @[2] s=2 est=+1.00
+    #0@p0 -> #2@p0 @[3] s=1 est=+1.00
+    #0@p0 -> #3@p0 @[2] s=1 est=+1.00
+    #0@p0 -> #3@p0 @[3] s=1 est=+1.00
+    #0@p0 -> #3@p0 @[4] s=1 est=+1.00
+    #0@p0 -> silent dim1 @[3] s=1 est=+0.00
+    #0@p0 -> silent dim1 @[4] s=2 est=+0.00
+    #0@p0 -> silent dim1 @[5] s=3 est=+0.00
+    #0@p0 -> silent dim1 @[6] s=3 est=+0.00
+    #0@p0 -> silent dim1 @[7] s=3 est=+0.00
+    #0@p0 -> silent dim1 @[8] s=3 est=+0.00
+    #0@p0 -> silent dim1 @[9] s=3 est=+0.00
+    #0@p0 -> silent dim1 @[10] s=3 est=+0.00
+#1 Event dim0 b1 H=9 conns=10
+    #1@p0 -> #2@p0 @[10] s=4 est=+1.00
     #1@p0 -> #3@p0 @[1] s=5 est=+1.00
+    #1@p0 -> silent dim1 @[2] s=5 est=+0.00
+    #1@p0 -> silent dim1 @[3] s=5 est=+0.00
+    #1@p0 -> silent dim1 @[4] s=5 est=+0.00
+    #1@p0 -> silent dim1 @[5] s=5 est=+0.00
+    #1@p0 -> silent dim1 @[6] s=5 est=+0.00
+    #1@p0 -> silent dim1 @[7] s=5 est=+0.00
+    #1@p0 -> silent dim1 @[8] s=5 est=+0.00
+    #1@p0 -> silent dim1 @[9] s=4 est=+0.00
 #2 Action dim1 b0 H=28 conns=0
-#3 Action dim1 b1 H=9 conns=0
-#4 inter H=8 conns=3
+#3 Action dim1 b1 H=10 conns=0
+#4 inter H=8 conns=16
   is #4(cycle): #0@p0(l0)→#0@p0(l0)[+1]
     #4@p0 -> #2@p0 @[1] s=17 est=+1.00
     #4@p0 -> #2@p0 @[2] s=9 est=+1.00
+    #4@p0 -> #2@p0 @[3] s=2 est=+1.00
+    #4@p0 -> #2@p0 @[4] s=1 est=+1.00
     #4@p0 -> #3@p0 @[2] s=4 est=+1.00
-#5 inter H=4 conns=1
+    #4@p0 -> #3@p0 @[3] s=3 est=+1.00
+    #4@p0 -> #3@p0 @[4] s=1 est=+1.00
+    #4@p0 -> #3@p0 @[5] s=1 est=+1.00
+    #4@p0 -> silent dim1 @[3] s=4 est=+0.00
+    #4@p0 -> silent dim1 @[4] s=7 est=+0.00
+    #4@p0 -> silent dim1 @[5] s=8 est=+0.00
+    #4@p0 -> silent dim1 @[6] s=9 est=+0.00
+    #4@p0 -> silent dim1 @[7] s=9 est=+0.00
+    #4@p0 -> silent dim1 @[8] s=9 est=+0.00
+    #4@p0 -> silent dim1 @[9] s=9 est=+0.00
+    #4@p0 -> silent dim1 @[10] s=8 est=+0.00
+#5 inter H=4 conns=10
   is #5(thread): #4@p0(l2)→#1@p1(l0)[+1]
+    #5@p1 -> #2@p0 @[10] s=4 est=+1.00
     #5@p1 -> #3@p0 @[1] s=4 est=+1.00
+    #5@p1 -> silent dim1 @[2] s=4 est=+0.00
+    #5@p1 -> silent dim1 @[3] s=4 est=+0.00
+    #5@p1 -> silent dim1 @[4] s=4 est=+0.00
+    #5@p1 -> silent dim1 @[5] s=4 est=+0.00
+    #5@p1 -> silent dim1 @[6] s=4 est=+0.00
+    #5@p1 -> silent dim1 @[7] s=4 est=+0.00
+    #5@p1 -> silent dim1 @[8] s=4 est=+0.00
+    #5@p1 -> silent dim1 @[9] s=4 est=+0.00

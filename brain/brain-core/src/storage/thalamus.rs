@@ -2,17 +2,17 @@
 ///
 /// Owns:
 /// - `Region[R]` tree (all `Neuron`s, each interneuron owning its `FuncDef`s, `listeners`, `used_by`,
-///   `history`, `hist_index`, `inner_index`, and `connections`)
-/// - `Registry`: fixed `NeuronFacts` (`kind`, `dim`, `bucket`, `channel`, `axes`, `alive`)
-/// - `Board`: ephemeral active activations and first-class `Edge`s spanning `S` frames.
+///   `history` of observations (neighborhoods and rewards), `hist_index`, and `inner_index`)
+/// - `Registry`: fixed `NeuronFacts` (`kind`, `neuron_dimension`, `bucket`, `channel`, `alive`)
+/// - `Board`: ephemeral active activations and first-class `Edge`s inside the board window.
 
 use rayon::prelude::*;
 
 use super::region::Region;
 use crate::board::Board;
-use crate::core::Offset;
+use crate::core::{Offset, Policy};
 use crate::dictionary::FuncDef;
-use crate::storage::{ActivateItem, Conn, ConnectionWrite, Neuron, NeuronFacts, Registry};
+use crate::storage::{ActivateItem, Neuron, NeuronFacts, OutcomeTally, OutcomeWrite, Registry};
 use crate::types::*;
 
 pub struct Thalamus {
@@ -22,11 +22,11 @@ pub struct Thalamus {
 }
 
 impl Thalamus {
-    pub fn new(regions: usize, columns: usize) -> Self {
+    pub fn new(regions: usize, columns: usize, board_size: Vec<i32>, policy: Policy) -> Self {
         Thalamus {
             regions: (0..regions.max(1)).map(|_| Region::new(columns)).collect(),
             registry: Registry::default(),
-            board: Board::new(),
+            board: Board::new(board_size, policy),
         }
     }
 
@@ -188,26 +188,23 @@ impl Thalamus {
         self.dispatch(tasks, |n, items| n.activate_batch(items, learning))
     }
 
-    pub fn connect_neurons(&mut self, tasks: Vec<(NeuronId, Vec<ConnectionWrite>)>) {
-        self.dispatch(tasks, |n, writes| n.write_connections(&writes));
+    /// Hand each neuron the outcome updates of its live observations (§7.1).
+    pub fn record_outcomes(&mut self, tasks: Vec<(NeuronId, Vec<OutcomeWrite>)>) {
+        self.dispatch(tasks, |n, writes| n.record_outcomes(writes));
     }
 
-    pub fn read_connections(
-        &mut self,
-        reads: Vec<(NeuronId, PhaseId)>,
-    ) -> Vec<Vec<(NeuronId, PhaseId, Offset, f64, f64)>> {
-        self.dispatch(reads, |n, phase| n.read_connections(phase))
+    /// Read, per `(neuron, holder_phase, offset_t)`, what that neuron's `H` observations hold (D25).
+    pub fn tally_outcomes(&mut self, reads: Vec<(NeuronId, (PhaseId, i32))>) -> Vec<Vec<OutcomeTally>> {
+        self.dispatch(reads, |n, (phase, offset_t)| n.tally_outcomes(phase, offset_t))
     }
 
-    pub fn inspect_neurons(
-        &mut self,
-        ids: Vec<NeuronId>,
-    ) -> Vec<(usize, Vec<((PhaseId, NeuronId, PhaseId, Offset), Conn)>)> {
+    pub fn inspect_neurons(&mut self, ids: Vec<NeuronId>) -> Vec<(usize, Vec<OutcomeTally>)> {
         self.dispatch(ids.into_iter().map(|id| (id, ())).collect(), |n, _| n.inspect())
     }
 
-    pub fn count_connections(&mut self) -> usize {
-        self.dispatch_living(|n| n.connections.len()).into_iter().sum()
+    /// Reward outcomes held across every living neuron's observations.
+    pub fn count_outcomes(&mut self) -> usize {
+        self.dispatch_living(|n| n.count_outcomes()).into_iter().sum()
     }
 
     pub fn export_all_neurons(&self) -> Vec<Neuron> {

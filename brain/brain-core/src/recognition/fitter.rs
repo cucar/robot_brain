@@ -402,12 +402,13 @@ fn fit_advancing_cycle(
     if fit.is_eligible() { Some(fit) } else { None }
 }
 
-/// Self-Stripping Rule (D34, Pass 1): attempt to extend an existing live uncovered Call `call_id`
-/// in place along active edges touching its current tip (`call.phase_id`, `call.step`).
+/// Self-Stripping Rule (D34, Pass 1): attempt to extend an existing live Call `call_id` in place
+/// along active edges touching its current tip (`call.phase_id`, `call.step`).
+/// An advancing cycle also extends under the Calls covering it.
 pub(super) fn fit_extend_live_call(thalamus: &Thalamus, call_id: ActivationId) -> Option<CandidateFit> {
     let board = &thalamus.board;
     let call = board.act(call_id)?;
-    if call.kind != NeuronKind::Inter || call.covered_by.is_some() {
+    if call.kind != NeuronKind::Inter {
         return None;
     }
     let inter = call.neuron;
@@ -419,7 +420,11 @@ pub(super) fn fit_extend_live_call(thalamus: &Thalamus, call_id: ActivationId) -
 
     // For open threads & closed spatial shapes, allow extending from ANY boundary bead of `call`
     // in EITHER direction (forward or backward) to swallow missing pieces arriving on later waves!
+    // Only an uncovered one extends.
     if !def.is_advancing_cycle() {
+        if call.covered_by.is_some() {
+            return None;
+        }
         return fit_extend_non_advancing_call(thalamus, call_id, inter, def);
     }
 
@@ -431,9 +436,16 @@ pub(super) fn fit_extend_live_call(thalamus: &Thalamus, call_id: ActivationId) -
         return None;
     }
     let first_rel = &def.rels[cur_bead];
-    let eids = board.edges_by_act.get(&call_id)?;
 
-    // Find best active edge touching `call_id` at its tip (`top.step == call.step`) whose stripped stack matches `first_rel`
+    // The edges of a covered Call stand on the Call that covers it at the apex.
+    let apex = board.find_apex(call_id);
+    let eids = board.edges_by_act.get(&apex)?;
+
+    // Find best active edge touching `call_id` at its tip (`step == call.step`) whose stack, stripped of
+    // the Call and of every Call covering it, matches `first_rel`
+    let is_at_tip = |f: &crate::board::ActivationState| {
+        f.activation_id == call_id && f.phase_id == call.phase_id && f.step == call.step
+    };
     let mut best_first: Option<(EdgeId, ActivationId, f32)> = None;
     for &eid in eids {
         let Some(edge) = board.edges.get(&eid) else {
@@ -442,19 +454,13 @@ pub(super) fn fit_extend_live_call(thalamus: &Thalamus, call_id: ActivationId) -
         let snap = edge.snapshot();
         let ta = edge.top_a();
         let tb = edge.top_b();
-        let (other_act, err_opt) = if ta.activation_id == call_id
-            && ta.phase_id == call.phase_id
-            && ta.step == call.step
-            && snap.end_a.len() >= 2
-        {
-            let stripped_a = &snap.end_a[..snap.end_a.len() - 1];
+        let at_a = edge.end_a.iter().position(is_at_tip).filter(|&i| i >= 1);
+        let at_b = edge.end_b.iter().position(is_at_tip).filter(|&i| i >= 1);
+        let (other_act, err_opt) = if let Some(i) = at_a {
+            let stripped_a = &snap.end_a[..i];
             (tb.activation_id, match_oriented(first_rel, stripped_a, &snap.end_b, &snap.offset))
-        } else if tb.activation_id == call_id
-            && tb.phase_id == call.phase_id
-            && tb.step == call.step
-            && snap.end_b.len() >= 2
-        {
-            let stripped_b = &snap.end_b[..snap.end_b.len() - 1];
+        } else if let Some(i) = at_b {
+            let stripped_b = &snap.end_b[..i];
             (ta.activation_id, match_oriented(first_rel, stripped_b, &snap.end_a, &snap.offset.negated()))
         } else {
             continue;
@@ -462,7 +468,7 @@ pub(super) fn fit_extend_live_call(thalamus: &Thalamus, call_id: ActivationId) -
         let Some(err) = err_opt else {
             continue;
         };
-        if other_act == call_id || call.covers.contains(&other_act) {
+        if other_act == call_id || other_act == apex || call.covers.contains(&other_act) {
             continue;
         }
         if board.act(other_act).map_or(true, |a| a.covered_by.is_some()) {
@@ -811,18 +817,20 @@ pub fn find_and_fit(
         let tb = edge.top_b();
         let snap = edge.snapshot();
 
-        // 1. Self-Stripping live-Call notifications (D34)
-        for end_top in [ta, tb] {
-            if let Some(act) = board.act(end_top.activation_id) {
-                if act.kind == NeuronKind::Inter && act.covered_by.is_none() {
-                    if only_inter.map_or(true, |o| o == act.neuron)
-                        && checked_live_calls.insert(end_top.activation_id)
-                    {
-                        if let Some(fit) = fit_extend_live_call(thalamus, end_top.activation_id) {
-                            record(fit);
-                        }
-                    }
-                }
+        // 1. Self-Stripping live-Call notifications (D34): the Call on top of each end, and every
+        //    covered Call beneath it, which extends under its cover when it is an advancing cycle.
+        for frame in edge.end_a.iter().chain(edge.end_b.iter()) {
+            let Some(act) = board.act(frame.activation_id) else {
+                continue;
+            };
+            if act.kind != NeuronKind::Inter || !only_inter.map_or(true, |o| o == act.neuron) {
+                continue;
+            }
+            if !checked_live_calls.insert(frame.activation_id) {
+                continue;
+            }
+            if let Some(fit) = fit_extend_live_call(thalamus, frame.activation_id) {
+                record(fit);
             }
         }
 

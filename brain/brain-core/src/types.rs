@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::core::{Axes, Position};
+use crate::core::{ActivationDimensions, Position};
 
 pub type NeuronId = u32;
 pub type ActivationId = u64;
@@ -12,7 +12,7 @@ pub type EdgeId = u64;
 pub type PhaseId = u32;
 pub type RelId = u32;
 pub type RowSeq = u64;
-pub type DimensionId = u32;
+pub type NeuronDimensionId = u32;
 pub type ChannelId = u32;
 pub type FrameNumber = i64;
 
@@ -31,8 +31,8 @@ pub enum NeuronKind {
 
 /// A neuron dimension: an event or action alphabet of one channel (D1).
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct NeuronDim {
-    pub id: DimensionId,
+pub struct NeuronDimension {
+    pub id: NeuronDimensionId,
     pub name: String,
     pub channel: ChannelId,
     pub kind: NeuronKind,
@@ -41,21 +41,24 @@ pub struct NeuronDim {
     pub first: NeuronId,
 }
 
-/// An activation dimension: an axis with its radius (D1, R4).
+/// An activation dimension: a board coordinate dimension with its radius and board size (D1, D9, R4).
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct ActivationDim {
+pub struct ActivationDimension {
     pub name: String,
     pub radius: i32,
+    /// Size (number of points, `>= 1`) along this activation dimension: `T` frames for time, the extent for a spatial one.
+    #[serde(default)]
+    pub size: i32,
 }
 
-/// A channel: its neuron dimensions and the axes it is laid out over (D3).
+/// A channel: its neuron dimensions and the activation dimensions it is laid out over (D3).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Channel {
     pub id: ChannelId,
     pub name: String,
-    pub event: Option<DimensionId>,
-    pub action: Option<DimensionId>,
-    pub axes: Axes,
+    pub event: Option<NeuronDimensionId>,
+    pub action: Option<NeuronDimensionId>,
+    pub activation_dimensions: ActivationDimensions,
 }
 
 /// What an action dimension outputs when every candidate is negative (D51).
@@ -71,14 +74,14 @@ pub struct Reward {
     pub reward: f64,
     /// Action channels it pays; empty means every channel.
     pub channels: Vec<ChannelId>,
-    /// Span of frames, counted back from the arriving frame; 0 means the longest window.
+    /// Span of frames, counted back from the arriving frame; 0 means the temporal board window `T`.
     pub frames: u32,
 }
 
 /// One symbol reported by the world in a frame (§2.3).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Input {
-    pub dim: DimensionId,
+    pub neuron_dimension: NeuronDimensionId,
     pub bucket: u32,
     pub pos: Position,
 }

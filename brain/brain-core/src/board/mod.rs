@@ -8,16 +8,18 @@
 /// - Lifting happens strictly IN PLACE (pushing the covering Call frame onto that end's stack).
 /// - Internal Edge Absorption: any active `Edge` whose both ends are covered by the same Call is
 ///   immediately removed from the board (never a self-edge) and returned as an `EdgeSnapshot` for
-///   `HistoryRow.absorbed`.
+///   `Observation.absorbed`.
 /// - `stretch = covers.len().max(1)` lives ONLY on the Call `Activation`, never on edges or history.
 mod activation;
 mod activation_state;
 mod board;
 mod edge;
+mod position_index;
 mod types;
 
 pub use activation::Activation;
 pub use activation_state::ActivationState;
 pub use board::Board;
 pub use edge::Edge;
-pub use types::{FrameRec, Inference};
+pub(crate) use position_index::PositionIndex;
+pub use types::{Frame, LiveExtension};
