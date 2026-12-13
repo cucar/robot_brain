@@ -1,4 +1,4 @@
-# Phases: one function for every line, one for every corner
+# Phases: one function for every line, one for every corner, one rule for every curve
 
 A design note for [algorithm.md](algorithm.md), on generalizing what the machine recognizes. It is not yet a
 design. It is the part of one that has been worked out and checked, written as close to a design as it gets
@@ -6,30 +6,35 @@ today. Nothing here is normative, and none of it is in `brain/brain-core`.
 
 **The idea.** A line is `X —(step)— X`, a loop of one bead, called as `line(X, laps, phase)`. `X` is what
 stands on every pixel, `laps` is the length, and `phase` is the angle: the angle of a line is the phase of its
-loop. A corner is two calls of `line` and one more phase between them, the turn. Every phase is whole numbers.
-A line is drawn, turned and read back from its pixels with no angle, no sine and no rounding.
+loop. A corner is two calls of `line` and one more phase between them, the turn. A curve is a line whose phase
+turns as it goes, by the same rule and one more number, the bend. A shape holds each of its numbers as a share
+of a frame, and the call binds the frame. All of these are whole numbers. A line, an arc and a circle are
+drawn, and a line is turned and read back from its pixels, with no angle, no sine and no rounding.
 
 **Why it matters.** Generalizing is refactoring. Functions that differ in one thing become one function with a
 variable there. That costs a little at each activation and saves entries in the dictionary. Shown plain lines
 and corners, today's machine builds one function for each colour, direction, slope, run length and corner.
-The two functions here cover all of those, and every line and corner it has not seen yet.
+`line` and `corner` cover all of those, and every line and corner it has not seen yet. Shown circles, it
+learns every radius afresh (§10.6). A stroke with a bend covers every one of them, and a frame carries a whole
+shape to any size, rotation and slant (§11).
 
-**What stands behind it.** Every rule marked *Checked* below was run against brute force on every case of its
-kind, with no failure: 131,056 pixel patterns for single lines, 245,964 corners and 5,528 squares. The checks,
-the runs on today's machine and the pictures are one file beside this one,
+**What stands behind it.** Every rule marked *Checked* below was run on every case of its kind, with no
+failure: 131,056 pixel patterns for single lines, 245,964 corners, 5,528 squares, 39,803 circles and 8,896
+ovals. One part of the arithmetic is not built: reading an arc back from its pixels (§10.5). The checks, the
+runs on today's machine and the pictures are one file beside this one,
 [algorithm-phases.js](algorithm-phases.js), with no dependencies:
 
 ```
-node docs/algorithm-phases.js           the pictures, in a browser: a line, a corner and a square, turned notch by notch
-node docs/algorithm-phases.js check     every check quoted here, run again (about two seconds)
-node docs/algorithm-phases.js brain     lines and corners shown to today's machine (libs/node has to be built)
+node docs/algorithm-phases.js           the pictures, in a browser: a line, a corner, a square, a stroke with a bend, a face in a frame
+node docs/algorithm-phases.js check     every check quoted here, run again (about four seconds)
+node docs/algorithm-phases.js brain     lines, corners, circles and a face shown to today's machine (libs/node has to be built)
 ```
 
 Every statement here carries one of five marks:
 
 | Mark | Meaning |
 |---|---|
-| **Checked** | run by `check` against brute force, on every case of its kind |
+| **Checked** | run by `check` with no failure, on every case of its kind unless it says random cases, and against brute force where there is one |
 | **Seen** | printed by today's machine in the `brain` run |
 | **Decided** | settled in discussion |
 | **Proposed** | worked out on paper, not run |
@@ -46,11 +51,13 @@ Every statement here carries one of five marks:
 7. [The line function](#7-the-line-function)
 8. [Corners](#8-corners)
 9. [Shapes and scaling](#9-shapes-and-scaling)
-10. [Variables and price](#10-variables-and-price)
-11. [What would change in the specification](#11-what-would-change-in-the-specification-proposed)
-12. [Every check, in one place](#12-every-check-in-one-place)
-13. [Open questions](#13-open-questions)
-14. [Order of work](#14-order-of-work-proposed)
+10. [Curves: the stroke](#10-curves-the-stroke): a line that turns its own pair, arcs and circles
+11. [Frames and shares](#11-frames-and-shares): one shape at any size, rotation and slant
+12. [Variables and price](#12-variables-and-price)
+13. [What would change in the specification](#13-what-would-change-in-the-specification-proposed)
+14. [Every check, in one place](#14-every-check-in-one-place)
+15. [Open questions](#15-open-questions)
+16. [Order of work](#16-order-of-work-proposed)
 
 Appendices: [words used here](#appendix-a-words-used-here), [sources](#appendix-b-sources).
 
@@ -67,11 +74,15 @@ Appendices: [words used here](#appendix-a-words-used-here), [sources](#appendix-
 | Reading | one whole-number test per pixel. The call holds the simplest phase that fits and stops at a corner (§6) | Checked, 131,056 patterns |
 | The corner | `line —(turn)— line`. The turn is a pair of whole numbers, read as the simplest one that fits (§8) | Checked, 245,228 corners |
 | The square | `line`, turn 2, four laps. It closes exactly at every rotation (§9) | Checked, 5,528 squares |
-| Today's machine | 18 functions for the lines and 4 threads for the corners that these two functions cover (§2) | Seen |
-| Price | a number left open costs one binding, like any argument (§10) | Decided |
-| Getting there | the phase opens when two loops differ only in their offset: R52, widened (§11) | Proposed |
-| Scaling | a side ratio and a turn are one ratio of two pairs (§9) | Proposed, algebra only |
-| Real strokes | thick, shaded and curved ones (§13) | Open |
+| The stroke | a line whose pair turns by each step it takes, times a whole-number bend. Bend 0 is the line, any other bend an arc (§10) | Checked, 8,496 lines and 39,803 circles |
+| The circle | a stroke with a bend, left to run, comes back exactly. Four equal quarters: `quarter`, turn 2, four laps (§10.2) | Checked |
+| Reading an arc | the pixels hold the radius. The reader is known mathematics and is not built (§10.5) | Open |
+| The frame | a shape holds its numbers as shares of one pair or two. A turned, scaled or slanted copy has the same shares (§11) | Checked as arithmetic. Reading in a frame is Proposed |
+| Scaling | a side ratio and a turn are one ratio of two pairs (§9.2): a share of a frame of one pair (§11.2) | Checked as arithmetic. Reading it is Open |
+| Today's machine | 18 functions for the lines and 4 threads for the corners that `line` and `corner` cover (§2). 43 functions for six circles (§10.6). None for a face whose parts do not touch (§11.7) | Seen |
+| Price | a number left open costs one binding, like any argument (§12) | Decided |
+| Getting there | the phase opens when two loops differ only in their offset: R52, widened (§13) | Proposed |
+| Real strokes | thick and shaded ones (§15) | Open |
 
 The line of thought, in order:
 
@@ -84,6 +95,10 @@ The line of thought, in order:
 5. Reading a seen line is the same arithmetic backwards, one test per pixel.
 6. The pixel at which no phase fits is a corner. The corner is the second line's phase seen from the first.
 7. A shape is a loop of lines whose phase advances by the turn at every lap.
+8. A curve is a line whose pair turns by each step it takes. The bend is how fast. Left to run, it is a
+   circle.
+9. A shape's numbers are shares of a frame. Turning, scaling and slanting the shape change the frame and
+   nothing else.
 
 ---
 
@@ -805,7 +820,7 @@ inside the range read in 245,228 of the 245,228 corners that read as two lines.
 never has to be read backwards. That is sharper on slight bends: `0 + 1/4` on 13 steps is read exactly in 88%
 of cases, against 74%. But it can be wrong. The range it gives left the drawn turn outside in up to 1.6% of
 cases, and on lines of 8 and 13 steps it misread turn 1 in 1.5%. Leaving the zone out was never wrong. The
-full tables are in §12.
+full tables are in §14.
 
 ## 8.7 What it replaces
 
@@ -882,6 +897,8 @@ relation:                 (0, 20) / 40  =  (0, 1) / 2       turn 2, half as long
 So the scaling relation between two sides is the corner's turn with a bottom number. A square is `(0, 1)/1`.
 This is exact for the pairs. Reading it from pixels has the corner zone to deal with, and is **Open**.
 
+§11 makes this relation the way a shape holds every one of its numbers.
+
 ## 9.3 The other cases raised (Proposed)
 
 - **A filled rectangle** is a line of lines: `line(line(black, a, 0), b, 2)`, the same function used twice,
@@ -892,26 +909,420 @@ This is exact for the pairs. Reading it from pixels has the corner zone to deal 
   colours. Then `laps` counts repetitions of `X` whatever `X` is, and what tells the striped line from the
   solid one is `X` itself.
 - **Touch points:** "the stem meets the bar at lap 3 of 7" becomes "at 1/2 of the bar". One T then fits every
-  size, and an L and a T differ only in that share.
+  size, and an L and a T differ only in that share (§11).
 - **Curves:** a phase that changes along the stroke. A closed round shape is the phase going once round the
-  ring. Nothing here has been tried.
+  ring. This is now §10.
 
 ---
 
-# 10. Variables and price
+# 10. Curves: the stroke
 
-## 10.1 Three kinds of value
+A line holds one pair for its whole length. A curve is a line whose pair turns as it goes. One rule draws
+both: the rule of §4, and one thing more.
+
+## 10.1 One rule for a line and an arc (Checked)
+
+A call holds a **pair** `w`, a **remainder** `H` and a **bend** `g`, all whole numbers. At each lap:
+
+```
+the two candidate steps are the ring directions either side of the pair: k and k + 1
+
+for each candidate s        H(s) = H − 2·(w × s) + g·(s · s)        × is the cross product, · the dot product
+take the step               whose H(s) is nearer 0
+then                        w = w + g·(s turned a quarter)
+```
+
+On a tie the step that leaves the pixel outside the curve is taken. For a line that is the step in
+direction `k`.
+
+- **Bend 0 is the line of §4.** The pair never changes. `H` rises by `2a` at a step in direction `k` and falls
+  by `2(b − a)` at a turned step. That is the remainder of §4, doubled and centred on 0: it stays between
+  `−b` and `b`, where §4's stays between 0 and `b`. At every notch of a 13-step line and every start
+  remainder, 8,496 strokes, each one is a line of §4 and reads back as its own phase. From remainder 0, a
+  stroke of pair `(x, y)` ends exactly on `(x, y)`: 1,680 pairs.
+- **Any other bend is an arc.** Its radius is the length of the pair divided by the bend. Its centre lies
+  where the pair, turned a quarter and divided by the bend, points from the pixel. So bend 1 puts the centre
+  on a pixel, bend 2 on a half pixel, and bend `g` on a grid `g` times finer than the pixels.
+- **A positive bend goes round the way the ring is numbered**, to the left. A negative bend goes to the right.
+- **What the numbers are.** The pair is the spoke from the centre to the pixel, turned a quarter and
+  multiplied by the bend. The remainder is the bend times how far the pixel is off the true circle, in
+  squared distance. Nearest 0 is nearest the curve, as it is for a line.
+- **The start remainder moves the radius a little**, as a line's start remainder moves the line sideways.
+
+A quarter of the circle of radius 5. The call starts on the rightmost pixel with pair `(0, 5)`, bend 1 and
+remainder 0:
+
+```
+lap   pair       a step in k leaves   a step in k + 1 leaves   step taken   remainder
+1     (0, 5)     ↑    1               ↖   −8                   ↑             1
+2     (−1, 5)    ↑    4               ↖   −5                   ↑             4
+3     (−2, 5)    ↑    9               ↖    0                   ↖             0
+4     (−3, 4)    ↑    7               ↖    0                   ↖             0
+5     (−4, 3)    ↖    4               ←   −5                   ↖             4
+6     (−5, 2)    ↖   12               ←    1                   ←             1
+7     (−5, 1)    ↖   11               ←    0                   ←             0
+```
+
+After seven laps the pair is `(−5, 0)`: the first pair turned a quarter. The next seven laps are the same
+seven, two ring places on.
+
+## 10.2 Circles (Checked)
+
+A stroke with a bend, left to run, comes back to its first pixel.
+
+```
+...#####...
+..#.....#..
+.#.......#.
+#.........#
+#.........#
+#....+....#         radius 5 about the pixel marked +: 28 pixels
+#.........#         four quarters of 7 steps:   ↑ ↑ ↖ ↖ ↖ ← ←   then the same, two ring places on
+#.........#
+.#.......#.
+..#.....#..
+...#####...
+```
+
+- **It comes back exactly:** on its first pixel, with the pair and the remainder it started with. Every radius
+  squared from 1 to 3,600 about a pixel, 14,399 circles about a pixel corner, and 21,804 more from every
+  start pair up to 30 each way at bends 1, 2, 3, 5, −1 and −2: no failure.
+- **Bend 1 about a pixel is the classic circle.** For radius 1 to 120 the pixels are those of the midpoint
+  circle, and none is more than half a pixel from the true circle. From any start pair, at any of the six
+  bends, the furthest pixel is 0.49 to 0.63 of a pixel off.
+- **Four equal quarters.** Each quarter is the one before, two ring places on, in every circle about a pixel
+  or a pixel corner. So a circle is a loop of the same kind as the square of §9.1:
+
+  ```
+  square:   line    —(turn 2)— line        four laps
+  circle:   quarter —(turn 2)— quarter     four laps
+  ```
+
+- **Sizes come in notches, as slopes do.** A range of radius gives one and the same circle. Radius 1 to 60
+  about a pixel holds 1,211 different circles.
+
+  | Radius | The same pixels for every radius squared from | Pixels |
+  |---|---|---|
+  | 3 | 8 to 10 | 16 |
+  | 5 | 25 to 28 | 28 |
+  | 10 | 100 to 105 | 56 |
+  | 20 | 397 to 405 | 112 |
+  | 40 | 1,600 to 1,602 | 228 |
+
+## 10.3 A circle is a line's rotation, laid end to end (Checked)
+
+Going round a circle, the direction passes through every phase in ring order. The line reader of §6, fed a
+circle, takes one line after another, each further round than the last.
+
+| Radius | Pixels | Lines read | Longest line, steps |
+|---|---|---|---|
+| 2 | 12 | 4 | 3 |
+| 3 | 16 | 6 | 3 |
+| 4 | 24 | 8 | 4 |
+| 5 | 28 | 8 | 5 |
+| 6 | 32 | 8 | 5 |
+| 7 | 40 | 8 | 6 |
+| 8 | 44 | 8 | 6 |
+| 9 | 52 | 9 | 7 |
+| 10 | 56 | 8 | 8 |
+| 14 | 80 | 16 | 9 |
+| 20 | 112 | 16 | 11 |
+| 40 | 228 | 20 | 16 |
+| 100 | 564 | 44 | 26 |
+| 200 | 1,132 | 64 | 38 |
+
+Circles of radius 2 to 200 read as 8,265 lines, with 8,066 joints between them.
+
+- **Every line agrees with the circle.** The circle's own direction at a pixel is the spoke turned a quarter.
+  At one pixel or more of every line, that direction lies inside the range the line holds (§6.7): 8,265 of
+  8,265.
+- **A curve looks straight for a while.** From radius 4 up, the longest line in a circle of radius `R` is 2 to
+  2.72 times `√R` steps. At radius 10 it is 8 steps.
+- **Small circles are polygons.** Radius 4 to 8 each read as 8 lines. Of the 55 circles of radius squared 2
+  to 56 about a pixel, radius 1.4 to 7.5, 54 read as 4 to 8 lines and one as 12. Those are the sizes a 14×14
+  board can hold.
+- **The lines come in ring order.** The range of the next line never lies wholly before the range of the last:
+  0 of 8,066 joints. The phases held are not a safe guide: at 117 joints the simplest phase of the next line
+  is an earlier one. Compare ranges.
+- **A circle is not each notch once.** One period of every notch of an `n`-step line, laid end to end in ring
+  order, closes exactly, for 3, 5, 8 and 13 steps. It is not round: its nearest corner is 0.94 of its
+  furthest from the middle. A circle holds each notch for as long as the rule of §10.1 says, and that
+  differs from notch to notch.
+
+## 10.4 The stroke function, and a curve as a thread of strokes (Proposed)
+
+```
+stroke:   X —(step)— X                    the loop of §7, where the step also turns the pair
+call:     stroke(X, laps, pair, bend)     with bend 0 it is line(X, laps, phase), the pair being the phase
+circle:   stroke(X, pair, bend)           run until the pair is the first pair again
+```
+
+- **A stroke ends when its pair has turned a set amount**, or after a set number of laps. A quarter circle
+  ends when the pair is the first pair turned a quarter, at any radius. Held that way, nothing in the stroke
+  depends on its size.
+- **A curve is a thread of strokes.** At a joint the pair carries over or turns. Carried over, the curve is
+  smooth there. Turned, it is a corner, and the turn is §8's.
+- **An S**, drawn by the rule: bend +1 from the pair `(−5, 0)` until the pair is `(5, 0)`, then bend −1 until
+  it is `(−5, 0)` again. Each half takes 14 laps:
+
+  ```
+  ← ← ↙ ↙ ↙ ↓ ↓ ↓ ↓ ↘ ↘ ↘ → →  |  → → ↘ ↘ ↘ ↓ ↓ ↓ ↓ ↙ ↙ ↙ ← ←
+  ```
+
+What is the same again at every lap decides what the stroke is:
+
+| The same again at every lap | The stroke | Where |
+|---|---|---|
+| the step | a line along one of the 8 directions: today's loop of one bead | §2.1 |
+| the pair | a line at any slope | §7 |
+| the bend: the pair turns by each step | an arc, and all the way round a circle | §10.1 |
+
+What changes between strokes decides the shape. The pair turns once at a corner (§8). It turns by the same
+turn after every side of a square (§9.1). The bend changes sign in the middle of an S.
+
+A digit would be a short thread of strokes: a 1 is a line, a 7 is two lines and a turn, a 0 is an oval, a 3 is
+two arcs with a corner between them. None of this has been run.
+
+## 10.5 Reading an arc (Open)
+
+Drawing is settled. Reading, the arc's counterpart of §6, is not built.
+
+- **A circle the machine already holds** is one test for each pixel: is this the step the rule takes?
+- **The pixels hold the radius.** Brute force over every circle about a pixel that passes through the first
+  pixel and draws exactly the steps read, from every start in one quarter:
+
+  | Radius drawn | Steps read | Radius of the circles that fit, middle case | Widest case | Also a straight line |
+  |---|---|---|---|---|
+  | 10 | 8 | 7.8 to 22.9 | no limit | 2 of 14 starts |
+  | 10 | 13 | 9.1 to 11.5 | to 12.6 | none |
+  | 10 | 21 | 10.0 to 10.2 | to 10.2 | none |
+  | 20 | 13 | 16.8 to 33.2 | no limit | none |
+  | 20 | 21 | 19.9 to 21.4 | to 24.4 | none |
+  | 20 | 34 | 19.9 to 20.1 | to 21.4 | none |
+
+  The radius drawn fits every time. A third of the way round fixes the radius to one or two parts in a
+  hundred in the middle case. Circles about a point that is not a pixel were not searched, so the true ranges
+  are somewhat wider.
+- **The lines read on the way are not enough.** Take only the lines of §10.3 and ask which centres agree with
+  every one of them. The radius stays loose: at radius 20, four lines over 30 pixels leave 15.3 to 28.9. The
+  reader has to work on the steps themselves.
+- **The reader is known mathematics** (Appendix B). Each step read is one straight cut in three numbers, the
+  two of the centre and one for the radius, where the line reader of §6 cuts in two. It has not been built or
+  checked here.
+
+## 10.6 What today's machine builds for circles (Seen)
+
+One machine, set up as in §2, with only the circle's own pixels on the board. Circles of radius 3, 4, 5, 6, 8
+and 10 in one colour, each shown 8 times at shifted places, then each once more, then radius 7 and 9 for the
+first time.
+
+| Shown | Functions after | Activations left on the apex, show by show |
+|---|---|---|
+| radius 3, 8 times | 6 | 8 8 4 4 1 1 1 1 |
+| radius 4, 8 times | 12 | 10 10 5 5 1 1 1 1 |
+| radius 5, 8 times | 21 | 10 10 5 7 6 3 3 3 |
+| radius 6, 8 times | 26 | 7 7 4 4 3 2 2 2 |
+| radius 8, 8 times | 35 | 14 14 8 10 5 4 3 3 |
+| radius 10, 8 times | 43 | 16 16 9 9 6 5 3 3 |
+| radius 3, 4, 5, 6, 8, 10, once more each | 47 | 1, 11, 3, 4, 2, 2 |
+| radius 7, never shown | 49 | 13 |
+| radius 9, never shown | 50 | 14 |
+
+- **Every radius is learned afresh:** 43 functions for six circles, 5 to 13 new ones for each.
+- **A radius never shown is in pieces:** 13 and 14 of them. Its straight runs are covered. The circle is not.
+- **Learning the larger circles undid a smaller one.** Radius 4 was one activation after its eight shows, and
+  11 again when it came back.
+
+`stroke(X, pair, bend)` would be one function for all of these, and for radius 7 and 9.
+
+---
+
+# 11. Frames and shares
+
+A shape is several strokes. What is the same in every copy of a shape, whatever its size, rotation or slant,
+is how each stroke stands to the others. So a function holds each of its numbers as a **share of a frame**,
+and the call binds the frame. This is where the scaling relation of §9.2 leads.
+
+## 11.1 A frame and a share
+
+A **frame** is one pair, or two. A **share** is a pair or a point as seen from the frame. It is made of dot
+and cross products, so it is whole numbers over one whole number.
+
+```
+a frame of one pair e          v seen from e, by the rule of §8.2     ( e · v ,  e × v )
+                               over e with itself                     e · e
+                               so far along e, and so far to its left
+
+a frame of two pairs e1, e2    p = s·e1 + t·e2        s = (p × e2) / (e1 × e2)        t = (e1 × p) / (e1 × e2)
+```
+
+The first is the relation of §9.2: its direction is a turn and its size is a ratio of lengths. A place is
+held the same way as a direction, as the pair from one part of the shape to another.
+
+## 11.2 One pair: turned and scaled (Checked)
+
+Turn a whole shape by a pair `z`, by the rule of §8.2. Every pair in it is multiplied by `z`. One of its pairs
+seen from another is then the same two numbers as before, both multiplied by the length of `z` squared, over
+a bottom multiplied by the same. The share has not changed. This is an identity of the arithmetic. `check`
+tries 200,000 random cases, none wrong.
+
+```
+first side (6, 2), second side (−1, 3)           second seen from first    (0, 20) / 40     =  (0, 1) / 2
+both turned by (2, 1):
+first side (10, 10), second side (−5, 5)         second seen from first    (0, 100) / 200   =  (0, 1) / 2
+```
+
+So a function that holds its sides as shares of its first side fits every turned and scaled copy, and the
+call binds one pair: the first side.
+
+Turning by a pair also scales by its length, so the exact copies are turned and scaled together. A copy that
+is turned and not scaled lands between pixels. The ranges of §6.7 and §8.3 take that up: the share held has
+to lie inside the range read. That is the test that never failed on the 245,228 corners of §8.6.
+
+## 11.3 Two pairs: slanted and stretched (Checked)
+
+A slant or a stretch is a whole-number change `M` of every point. It multiplies every cross product by the
+same number, `det M`. A share of two pairs is a cross product over a cross product, so it does not change.
+Again an identity, with 200,000 random cases tried and none wrong.
+
+A slant does change turns and ratios of lengths. A slanted square is not a square, and its corners no longer
+read as turn 2. What a number is held as decides which copies the function fits:
+
+| A number held as | Stays the same when the shape is |
+|---|---|
+| a lap count or an offset, as today | moved |
+| a turn and a ratio, seen from one pair | moved, turned, scaled |
+| a share of two pairs | moved, turned, scaled, slanted, stretched |
+
+For the second row the call binds one pair, two numbers. For the third it binds two pairs, four numbers.
+
+## 11.4 The circle of a frame (Checked)
+
+In a frame of two pairs, the circle is every point whose two shares, squared, add up to 1. In whole numbers:
+
+```
+(p × e2)² + (e1 × p)²  =  (e1 × e2)²
+```
+
+It is a plain circle when the second pair is the first turned a quarter, and an oval otherwise. The rule of
+§10.1 draws it. A step is measured in the frame instead of by `g·(s · s)`, and turned a quarter in the frame:
+
+```
+a = e1y² + e2y²        h = −(e1x·e1y + e2x·e2y)        c = e1x² + e2x²
+
+for each candidate s        H(s) = H − 2·(w × s) + (a·sx² + 2h·sx·sy + c·sy²)
+then                        w = w + (−h·sx − c·sy,  a·sx + h·sy)
+```
+
+It starts on the end of the first pair with remainder 0.
+
+First pairs up to 10 each way, with second pairs of even numbers up to 10 each way to their left: 8,896
+frames, 120 of them plain circles. The 16,880 frames whose sharpest bend is tighter than a circle of radius 2
+were left out.
+
+- **Every one comes back** to its first pixel with the same pair and remainder.
+- **Its two halves are alike**, each the other four ring places on.
+- **It passes through the frame's own four points:** the ends of both pairs, and of both pairs reversed.
+- **No pixel is more than about 0.6 of a pixel from the true curve.**
+
+## 11.5 One face in four frames
+
+```
+face(X, e1, e2):
+    outline     the circle of the frame (e1, e2)
+    eyes        at shares (−1/3, 1/3) and (1/3, 1/3)
+    mouth       the line from share (−1/3, −1/3) to share (1/3, −1/3)
+```
+
+The same function in four frames. Each is drawn by the rules above. Nothing here has been read back.
+
+```
+                  .......###.......
+                  .....##...##.....
+.....#####.....   ....#.......#....   .........#####...
+....#.....#....   ...#.........#...   .......##.....#..
+...#.......#...   ..#......o....#..   .....##.......#..
+..#.........#..   ..#...........#..   ....#..........#.
+.#...o...o...#.   .#...o.........#.   ...#...o...o...#.
+.#...........#.   .#.............#.   ...#..........#..
+.#...........#.   .#.........=...#.   ..#...........#..   ...###...
+.#...........#.   ..#......==...#..   ..#..........#...   ..#...#..
+.#...=====...#.   ..#....==.....#..   .#...=====...#...   .#.o.o.#.
+..#.........#..   ...#.........#...   .#..........#....   .#.....#.
+...#.......#...   ....#.......#....   ..#.......##.....   .#.===.#.
+....#.....#....   .....##...##.....   ..#.....##.......   ..#...#..
+.....#####.....   .......###.......   ...#####.........   ...###...
+upright           turned, larger      slanted             half size
+```
+
+| Frame | Outline | Eyes | Mouth |
+|---|---|---|---|
+| upright: `(6, 0)` and `(0, 6)` | 32 pixels, a circle | (−2, 2) and (2, 2) | 5 pixels, (−2, −2) to (2, −2) |
+| turned, a little larger: `(6, 3)` and `(−3, 6)` | 36 pixels, a circle | (−3, 1) and (1, 3) | 5 pixels, (−1, −3) to (3, −1) |
+| slanted: `(6, 0)` and `(3, 6)` | 36 pixels, an oval | (−1, 2) and (3, 2) | 5 pixels, (−3, −2) to (1, −2) |
+| half size: `(3, 0)` and `(0, 3)` | 16 pixels, a circle | (−1, 1) and (1, 1) | 3 pixels, (−1, −1) to (1, −1) |
+
+`check` draws the face in ten frames, and the fifth picture of the visual shows each of them.
+
+The call binds the frame: four numbers at most. Every other number of the face follows from it. That is the
+saving: the places, lengths and directions of all the parts for the price of one frame.
+
+## 11.6 Reading in a frame (Proposed)
+
+- **The first part read binds the frame**, inside a range. One pair comes from the first stroke. The second
+  pair comes from the first stroke that is not parallel to it. Where the function holds no slant, the second
+  pair is the first turned a quarter and nothing more is bound.
+- **Each further part is predicted** from the frame and the share the function holds, and tested the way a
+  corner is in §8.4: the predicted pair has to lie inside the range read.
+- **Each part read narrows the frame**, as each pixel narrows the phase of a line in §6.7.
+- **Generalizing two functions is finding one frame.** Two functions of the same shape whose numbers differ
+  are one function with the frame open, when one frame carries every number of the first onto the second.
+
+## 11.7 What today's machine builds for a face (Seen)
+
+One machine, with only the inked pixels on the board. An outline of radius 7, two eyes of 2 pixels and a
+mouth of 5 pixels, with nothing touching.
+
+| Shown | Functions after | Activations left on the apex |
+|---|---|---|
+| the outline alone, 8 times | 11 | 16 16 8 8 1 1 1 1 |
+| the whole face, 10 times | 11 | 4 every time |
+| the outline alone, again | 11 | 1 |
+| the eyes and the mouth alone | 11 | 3 |
+| the face with the eyes one pixel higher | 11 | 4 |
+| the face with the mouth turned upright | 11 | 4 |
+
+Ten shows of the face make no function. It stays four activations, and it is four just the same with the eyes
+moved or the mouth turned. A board edge joins neighbouring pixels only (D5, D6), so parts that do not touch
+have no relation between them, and there is nothing for a function to be made of.
+
+## 11.8 What a frame still needs (Open)
+
+- **Parts that do not touch.** Either a relation may hold a place as a share of the frame, which is a new
+  kind of relation, or the ground between the parts is on the board and carries the distance as a chain of
+  its own pixels. Neither is worked out. A digit is mostly one piece, so digits do not wait on this.
+- **How far a frame may go.** With any slant allowed, a 7, an L and a V are one shape. With any turn allowed,
+  a 6 is a 9. A frame's number has to be able to hold a range it has been seen in, and not only "anything".
+  For a neuron that is the class of D41. For a number it is not defined.
+
+---
+
+# 12. Variables and price
+
+## 12.1 Three kinds of value
 
 | Variable | Its value | A relation between two of them |
 |---|---|---|
 | `X` | a neuron: D38's parameter or class | the same neuron again, by a cycle (D38) |
 | `laps` | a whole number | a ratio `p/q` |
 | `phase`, `turn` | a pair of whole numbers | a turn |
+| `bend` | a whole number | the same bend again, or the opposite one (§10.4) |
+| a frame | one pair, or two | a share: one pair seen from another (§11.1) |
 
 A number stops being free in three ways, and each is a relation: it equals a constant, it equals another
 number, or it stands in a fixed ratio or turn to another number.
 
-## 10.2 Price (Decided)
+## 12.2 Price (Decided)
 
 **A number left open costs one binding**, like any argument. D12 and D54 already charge `1` for each bound
 variable argument, so nothing new is needed.
@@ -939,25 +1350,44 @@ the call pays depends on what the function leaves open:
 - **Short lines stop being calls.** The fully general line pays 3, so it needs 5 pixels to fit by D54.
 - **Today's exact functions stay possible** as the case where everything is a constant. Each survives only
   where it recurs enough to beat the general one.
+- **A bend is one more number.** A stroke binds its bend where the function leaves it open. A circle of any
+  size, anywhere, is `X`, a pair and a bend.
+- **A frame is bound once.** One pair, or two. Every number the function holds as a share of it then costs
+  nothing more. A square of any size and rotation was three bindings above. In a frame it is `X` and one pair.
 
-## 10.3 Not settled
+## 12.3 Not settled
 
 - **The start remainder** (§6.6). Today a cycle call may begin on any bead and D13 prices a pose at nothing.
   The start remainder is the same thing for `line`, so it should be free. It is not decided.
 - **A phase as one binding.** A phase is one pair. Whether it is one binding or one for each number is not
-  decided.
+  decided. The same holds for each pair of a frame.
+
+## 12.4 A line whose pixels all differ (Proposed)
+
+People see a line even when every pixel of it is different, though less easily, and only against an even
+ground. Here that is `line` with `X` bound again at each lap and not once: the member of a class named at
+each node (D41) where the solid line has one parameter bound for the whole call (D44).
+
+By the price above it never pays for itself. Bare, `n` different pixels in a row cost `n − 1` edges. As a call
+they cost `n` names, `laps` and `phase`: 3 more, at every length. So such a call is elected only for what its
+pixels share: a stripe that repeats (§9.3), or one ground they all stand out from. This has been derived from
+the price and not run. It comes after the general function.
 
 ---
 
-# 11. What would change in the specification (Proposed)
+# 13. What would change in the specification (Proposed)
 
 | Item | Today | Change |
 |---|---|---|
 | D34, a function's relation | one fixed offset in `{-1, 0, +1}^d` | a loop's relation may be `step`: direction `k` or `k + 1` of the ring, chosen by the call's phase and remainder. Board edges do not change |
+| D34, a stroke | none | a `step` relation may carry a bend: after each step the call's pair turns by that step, times the bend (§10.1). Bend 0 is the line |
+| A relation between two calls | a lap on each side and an offset: `#14@l3 → #15@l0 [+1,+0]` | one pair seen from another: the turn, the ratio and the place of one call in the frame of the other (§11) |
+| A call's arguments | neurons | also a frame, one pair or two, bound by the first parts read and narrowed by the rest (§11.6) |
+| The test of a learned number | the relation's offset matches or it does not | the number lies inside the range read: two cross products (§8.4) |
 | A call's tip | `phase_id`, `lap`, `step` | for a `step` relation the call also holds the reader of §6.1 |
 | D38, D41, D44, variables | an open node: a neuron | a variable may also be a number: a lap count, a phase or a turn |
 | D12, D54, price | `1` for each bound variable argument | unchanged: an open number is an argument |
-| D13, pose | a pose, a neuron with its `phase_id` and lap, is a name and costs nothing | the length of a call, left open, is a binding (§10.2); the start remainder stays part of the pose (§10.3) |
+| D13, pose | a pose, a neuron with its `phase_id` and lap, is a name and costs nothing | the length of a call, left open, is a binding (§12.2); the start remainder stays part of the pose (§12.3) |
 | R52, generalizing | pairs relations "with the same dimension and offset" | also pairs loops that differ only in their offset, and threads that differ only in the turn between their two callees; the variable made is the phase or the turn |
 | R52, laps | lap constants are compared as they are | a lap that is always its callee's last becomes "its last lap" |
 | R53, finding | a listener keyed on the neuron at the other end and the offset | `line` has no fixed neuron: its entry is "both ends hold the same neuron" |
@@ -978,9 +1408,20 @@ the call pays depends on what the function leaves open:
 
 Steps 3 and 5 are what is expected. Neither has been run.
 
+**What this means for the code.**
+
+- **Functions hold pairs.** Today a thread reads `#14@l3 → #15@l0 [+1,+0]`: a lap number on each side and an
+  offset. Each of those is a share of a frame instead.
+- **One stroke function at the bottom.** A pair, a remainder and a bend. Lines, arcs and circles are its
+  calls.
+- **One test everywhere.** A learned number is tested against the range read, by cross products. A line's
+  phase, a corner's turn and a part's place in a frame all use it.
+- **Every call binds a frame and pays for it:** two numbers, or four.
+- **Generalizing two functions is finding one frame** that carries the numbers of one onto the other (§11.6).
+
 ---
 
-# 12. Every check, in one place
+# 14. Every check, in one place
 
 `node docs/algorithm-phases.js check` prints all of this. Each count is a number of failures unless it says
 otherwise.
@@ -1092,27 +1533,82 @@ stretches read as a line on the way (up to 26 steps): 16872; differing from brut
 | 8 | 984 | 0 | 3,936 | 0 |
 | 13 | 4,248 | 0 | 16,992 | 0 |
 
+**Strokes.**
+
+| Check | Cases | Result |
+|---|---|---|
+| Bend 0, every notch of a 13-step line and every start remainder: not a line of §4, or read back as another phase | 8,496 | 0 |
+| Bend 0 from remainder 0, every pair up to 20 each way: does not end on its own pair with remainder 0 | 1,680 | 0 |
+| Bend 1, radius 1 to 120 about a pixel: differs from the midpoint circle, or has a pixel more than half a pixel from the true circle | 120 | 0 |
+| Every radius squared from 1 to 3,600 about a pixel: does not come back to its start, or its quarters are not alike | 3,600 | 0 |
+| Different circles among those 3,600 | | 1,211 |
+| Centre on a pixel corner, four times the radius squared from 2 to 14,400: does not come back, or its quarters are not alike | 14,399 | 0 |
+
+| Bend | Circles, from every start pair up to 30 each way | Does not come back with the same pair and remainder | Furthest pixel from the true circle |
+|---|---|---|---|
+| 1 | 3,712 | 0 | 0.496 |
+| 2 | 3,676 | 0 | 0.493 |
+| 3 | 3,612 | 0 | 0.515 |
+| 5 | 3,416 | 0 | 0.557 |
+| −1 | 3,712 | 0 | 0.518 |
+| −2 | 3,676 | 0 | 0.631 |
+
+That is 21,804 circles, and 39,803 with the two rows above.
+
+**Circles read by the line reader.** Radius 2 to 200 about a pixel. The table of §10.3 is printed in full.
+
+| Check | Cases | Result |
+|---|---|---|
+| A line's range holds the circle's own direction at none of its pixels | 8,265 lines | 0 |
+| The range of the next line lies wholly before the range of the last | 8,066 joints | 0 |
+| The simplest phase of the next line is an earlier one | 8,066 joints | 117 |
+| The longest line, over the square root of the radius | radius 2 to 200 | 2.72 at most, at radius 122 |
+| Radius squared 2 to 56: lines read | 55 circles | 4 to 12, and more than 8 for one |
+
+| Steps | Notches, one period each, laid end to end | Pixels round | Closes | Nearest corner over furthest |
+|---|---|---|---|---|
+| 3 | 32 | 72 | exactly | 0.944 |
+| 5 | 80 | 296 | exactly | 0.939 |
+| 8 | 176 | 984 | exactly | 0.941 |
+| 13 | 464 | 4,248 | exactly | 0.942 |
+
+The two tables of §10.5 are printed too: what a stretch of a circle says of its radius, and what the lines
+alone say.
+
+**Frames.**
+
+| Check | Cases | Result |
+|---|---|---|
+| Turned by a pair `z`: one pair seen from another is not the same two numbers, both times the length of `z` squared | 200,000 random | 0 |
+| Under a whole-number slant `M`: the three numbers of a share are not all multiplied by `det M` | 200,000 random | 0 |
+| The circle of a frame does not come back to its start | 8,896 frames | 0 |
+| Its halves are not alike | 8,896 frames | 0 |
+| It misses one of the frame's own four points | 8,896 frames | 0 |
+| Furthest pixel from the true curve | 8,896 frames | about 0.60 |
+| The face: the outline does not close, or the mouth does not end on its far share | 10 frames | 0 |
+
 **What the checks do not cover.** Every line in them is one pixel wide and of one colour, and its pixels are
-given to the reader in order along the stroke. No turn sharper than three eighths was drawn. Nothing was run
-inside the machine.
+given to the reader in order along the stroke. No turn sharper than three eighths was drawn. Arcs, ovals and
+the face were drawn and not read back: there is no arc reader yet (§10.5), and no reader of frames (§11.6).
+Nothing was run inside the machine.
 
 ---
 
-# 13. Open questions
+# 15. Open questions
 
 1. **The order of the pixels.** The reader takes a stroke's pixels in order. On the board a call grows lap by
    lap along active edges, which gives that order for a stroke one pixel wide. Where two neighbours both hold
    `X`, the call has a choice, and the rule for it is not worked out.
-2. **Real strokes.** A digit's strokes are thick, shaded and curved. A thick stroke may be a line of short
-   lines across it (§9.3) and shading a class of grey levels as `X`. Neither has been tried. A filled area
-   also reads two ways, as rows of columns or columns of rows, and election has to choose the same one every
-   time.
+2. **Real strokes.** A digit's strokes are thick, shaded and curved. Curves are §10. A thick stroke may be a
+   line of short lines across it (§9.3) and shading a class of grey levels as `X`. Neither has been tried. A
+   filled area also reads two ways, as rows of columns or columns of rows, and election has to choose the
+   same one every time.
 3. **Sharp corners.** With a turn past three eighths the two lines run side by side near the tip, and their
    pixels touch. The arithmetic is the same. What the board's edges do there is not examined.
 4. **Who covers the zone pixels.** Either call can. The turn does not depend on it, but the fit needs a rule,
    and a call may have to give a pixel back.
-5. **Price of the start remainder and of a phase** (§10.3).
-6. **When the phase opens.** Proposed: at the second direction seen (§11). Whether the phases between
+5. **Price of the start remainder and of a phase** (§12.3).
+6. **When the phase opens.** Proposed: at the second direction seen (§13). Whether the phases between
    directions should come with it at once, as proposed, or be opened by a staircase, is not settled.
 7. **Several whole turns in range.** Short lines can fit more than one whole turn. The rule used takes the one
    nearest the turn between the two phases held. It was never wrong on whole turns, and it is still a choice.
@@ -1122,10 +1618,24 @@ inside the machine.
 10. **Time.** A line in time and value is a trend, and only the half of the ring that goes forward in time
     exists. Not examined.
 11. **More than two axes.** Directions in space form a sphere, not a ring. Not examined.
+12. **The arc reader** (§10.5). Drawing an arc is checked. Reading one, with the radius not known beforehand,
+    is not built. It is known mathematics: each step read is one straight cut in the centre and the radius.
+13. **When the bend opens.** A circle read as lines is a thread of line calls whose phases advance (§10.3).
+    The bend is what those advances have in common. The step from that thread to one stroke with a bend is
+    not worked out.
+14. **Thick strokes, read by their outline.** Where ink meets ground is a closed curve one pixel wide, and the
+    rules here read it as they stand: a thick 1 is a thin loop of two long lines and two short ends. Not
+    tried. It is an alternative to the line of short lines of question 2.
+15. **Parts that do not touch** (§11.8). They need a relation at a distance, or the ground on the board.
+16. **How far a frame may go** (§11.8). A frame's number has to be able to hold a learned range.
+17. **Where and what.** A relation between two calls says where the second is and what it is. Holding the two
+    apart, a place in the frame and a callee, would let one shape take another part in the same place. To be
+    taken up after generalization.
+18. **A line whose pixels all differ** (§12.4). After the general function.
 
 ---
 
-# 14. Order of work (Proposed)
+# 16. Order of work (Proposed)
 
 Each step ends in a test on pictures the machine has not seen.
 
@@ -1135,10 +1645,16 @@ Each step ends in a test on pictures the machine has not seen.
 | 2 | R52 widened to offsets: the phase opens | Starting from nothing, flat then upright lines give `line` with the phase open |
 | 3 | The corner thread with "its last lap" and the turn | The corners run of §2.2: one function where there are four threads. The corner at a rotation never shown is one call |
 | 4 | A loop of lines | A square of a size and rotation never shown is one call with three bindings |
-| 5 | Strokes: thickness, shading, curves (open questions 1 to 4) | MNIST strokes covered by few calls |
-| 6 | MNIST, 14×14, `--silent-black`, on images never shown | The neuron count stops growing with further showings, and digits not seen are recognized |
+| 5 | Frames over threads of lines: each relation between two calls held as a pair seen from a pair (§11) | A shape of lines at a size, rotation and slant never shown is one call |
+| 6 | The bend, and the arc reader (§10) | A circle of a radius never shown is one call |
+| 7 | Strokes: thickness and shading (open questions 1 to 4 and 14) | MNIST strokes covered by few calls |
+| 8 | MNIST, 14×14, `--silent-black`, on images never shown | The neuron count stops growing with further showings, and digits not seen are recognized |
 
-Steps 1 to 4 are specified by this note. Step 5 is not designed.
+Steps 1 to 4 are specified by this note. Step 5 is specified as arithmetic, and its reader is proposed
+(§11.6). Step 6 waits on the arc reader. Step 7 is not designed.
+
+Lines, corners and frames come before the bend because small curves are polygons: a circle that a 14×14 board
+can hold reads as 4 to 8 lines, with one exception of 12 (§10.3).
 
 ---
 
@@ -1158,6 +1674,12 @@ Steps 1 to 4 are specified by this note. Step 5 is not designed.
 | Simplest | a whole direction first, then the fraction with the smallest bottom number |
 | Zone | the pixels of a corner that either line could claim |
 | Octant | the eighth of the ring between direction `k` and direction `k + 1` |
+| Stroke | a call that holds a pair, a remainder and a bend, and takes one step at each lap |
+| Bend | the whole number by which a stroke's pair turns at each step: 0 for a line |
+| Circle, oval | a stroke with a bend, run until it is back on its first pixel. An oval is the circle of a frame whose two pairs are not a quarter turn apart |
+| Seen from | one pair seen from another: their dot product and their cross product, which say how far the one lies along the other and to its left |
+| Frame | one pair, or two, bound by a call. The function's numbers are shares of it |
+| Share | a pair or a point as seen from a frame: whole numbers over one whole number |
 
 # Appendix B. Sources
 
@@ -1172,5 +1694,13 @@ loops, is what this note adds.
   digital curves", International Journal of Pattern Recognition and Artificial Intelligence, 1995.
 - **The remainder** (§4) is the error term of J. Bresenham's line algorithm, 1965.
 - **Turning pairs** (§8.2) is multiplication of Gaussian integers.
-- **The count of straight patterns** (§12) is a known formula for digital straight segments. The check
+- **The count of straight patterns** (§14) is a known formula for digital straight segments. The check
   confirms it for 1 to 13 steps.
+- **The stroke with a bend** (§10.1) is the midpoint circle: M. L. V. Pitteway, "Algorithm for drawing
+  ellipses or hyperbolae with a digital plotter", The Computer Journal, 1967, and J. Bresenham, "A linear
+  algorithm for incremental digital display of circular arcs", Communications of the ACM, 1977. Carrying the
+  pair and turning it by each step is how it is written here, so that a line is the same rule with bend 0.
+- **Reading an arc** (§10.5): D. Coeurjolly, Y. Gérard, J.-P. Reveillès and L. Tougne, "An elementary
+  algorithm for digital arc segmentation", Discrete Applied Mathematics, 2004, and T. P. Nguyen and
+  I. Debled-Rennesson, "Arc segmentation in linear time", CAIP 2011.
+- **Shares of two pairs** (§11.3) are affine coordinates. A slant multiplies every area by its determinant.
