@@ -10,7 +10,7 @@
  *                                           or in the body when there is none
  *
  * Everything works in whole numbers: no angle, no sine and no rounding takes part in drawing a line, an arc or
- * a circle, in turning a line, or in reading it back from its pixels.
+ * a circle, in turning a line, or in reading a line or an arc back from its pixels.
  */
 (function () {
 	'use strict';
@@ -256,8 +256,19 @@
 	/** A pair turned a quarter of the way round the ring. */
 	const quarter = s => [-s[1], s[0]];
 
-	/** The octant of a pair: the direction k with the pair at direction k or past it, and short of direction k + 1. */
-	const octantOf = v => { for (let k = 0; k < 8; k++) if (cross(DIRS[k], v) >= 0 && cross(v, DIRS[next(k)]) > 0) return k; return -1; };
+	/**
+	 * The octant of a pair: the direction k with the pair between direction k and direction k + 1. A pair that
+	 * lies on a ring direction belongs to the octant the stroke is turning into: the one that starts there for a
+	 * line and for a stroke that goes round to the left (way 1), the one that ends there for a stroke that goes
+	 * round to the right (way -1). That makes a stroke to the right the mirror image of the stroke to the left.
+	 */
+	const octantOf = (v, way) => {
+		for (let k = 0; k < 8; k++) {
+			const a = cross(DIRS[k], v), b = cross(v, DIRS[next(k)]);
+			if (way < 0 ? a > 0 && b >= 0 : a >= 0 && b > 0) return k;
+		}
+		return -1;
+	};
 
 	/**
 	 * A measure says how long a step is, and what a quarter turn of it is. It is three whole numbers [a, h, c]:
@@ -269,15 +280,18 @@
 	const turned = (m, s) => [-m[1] * s[0] - m[2] * s[1], m[0] * s[0] + m[1] * s[1]];
 	const bendOf = g => [g, 0, g];
 
+	/** The way a measure goes round: 1 to the left, and for a line; -1 to the right. */
+	const wayOf = m => (m[0] + m[2] < 0 ? -1 : 1);
+
 	/**
 	 * One lap of a stroke. The call holds a pair w and a remainder H. Of the two ring directions either side of
 	 * the pair it takes the one that leaves the remainder nearest 0, and then turns the pair by that step.
 	 * Returns [direction taken, pair, remainder].
 	 */
 	function lapOf(w, m, H) {
-		const k = octantOf(w), s1 = DIRS[k], s2 = DIRS[next(k)];
+		const way = wayOf(m), k = octantOf(w, way), s1 = DIRS[k], s2 = DIRS[next(k)];
 		const H1 = H - 2 * cross(w, s1) + sized(m, s1), H2 = H - 2 * cross(w, s2) + sized(m, s2);
-		const A1 = Math.abs(H1), A2 = Math.abs(H2), way = m[0] + m[2] < 0 ? -1 : 1;
+		const A1 = Math.abs(H1), A2 = Math.abs(H2);
 		const straight = A1 < A2 || (A1 === A2 && way * H1 > way * H2), t = turned(m, straight ? s1 : s2);
 		return [straight ? k : next(k), [w[0] + t[0], w[1] + t[1]], straight ? H1 : H2];
 	}
@@ -326,7 +340,316 @@
 	}
 
 	// -----------------------------------------------------------------------------------------------------------
-	// 7. Frames and shares
+	// 7. Reading an arc
+	// -----------------------------------------------------------------------------------------------------------
+
+	/*
+	 * A stroke with a bend takes the outer of its two steps exactly when the point half way between the two
+	 * pixels they lead to is inside the circle of radius squared R² − 1/4, or on it. So each step read says of
+	 * one such point that it is inside, or that it is outside, and a centre fits when every inside point is
+	 * nearer to it than every outside point. "Nearer to a than to b" is one side of a straight line, so what is
+	 * left for the centre is cut out by straight lines, and every test is the sign of a whole number.
+	 *
+	 * Coordinates in this section are doubled, so that half-way points are whole numbers. A line is [A, B, C]
+	 * and keeps the points with A·x + B·y + C <= 0.
+	 */
+
+	/** No centre is looked for further off than this. A shape that reaches it has no limit. */
+	const FAR = 1 << 22;
+
+	const det3 = (a, b, c) => a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
+
+	/** The side of line L on which lines p and q cross: -1 kept, 0 on the line, 1 cut off. */
+	const sideAt = (p, q, L) => Math.sign(det3(p, q, L)) * Math.sign(p[0] * q[1] - q[0] * p[1]);
+
+	/**
+	 * A shape is what is left for the centre: an area with its edge lines in order round it, a stretch of one
+	 * line between two others, or the point where two lines cross. These are the sides of line L at its corners.
+	 */
+	function sidesAt(shape, L) {
+		if (shape.kind === 'area') return shape.lines.map((M, i) => Math.sign(det3(M, shape.lines[(i + 1) % shape.lines.length], L)));
+		if (shape.kind === 'stretch') return [sideAt(shape.line, shape.a, L), sideAt(shape.line, shape.b, L)];
+		return [sideAt(shape.p, shape.q, L)];
+	}
+
+	/** What line L leaves of a shape, or null when it leaves nothing. */
+	function cut(shape, L) {
+		const s = sidesAt(shape, L);
+		if (!s.some(v => v > 0)) return shape;
+		if (shape.kind === 'point') return null;
+		if (shape.kind === 'stretch') {
+			if (s[0] > 0 && s[1] > 0) return null;
+			if (s[0] > 0) return s[1] === 0 ? { kind: 'point', p: shape.line, q: shape.b } : { kind: 'stretch', line: shape.line, a: L, b: shape.b };
+			return s[0] === 0 ? { kind: 'point', p: shape.line, q: shape.a } : { kind: 'stretch', line: shape.line, a: shape.a, b: L };
+		}
+		const lines = shape.lines, m = lines.length;
+		if (!s.some(v => v < 0)) {
+			// no corner is clear of the line: one corner on it is left, or the edge between two
+			const on = [];
+			for (let i = 0; i < m; i++) if (s[i] === 0) on.push(i);
+			if (!on.length) return null;
+			if (on.length === 1) return { kind: 'point', p: lines[on[0]], q: lines[(on[0] + 1) % m] };
+			const i = (on[0] + 1) % m === on[1] ? on[0] : on[1];
+			return { kind: 'stretch', line: lines[(i + 1) % m], a: lines[i], b: lines[(i + 2) % m] };
+		}
+		// corner i is where lines i and i + 1 cross. The corners cut off are one run, from a to b.
+		let a = 0;
+		while (!(s[a] > 0 && !(s[(a + m - 1) % m] > 0))) a++;
+		let b = a;
+		while (s[(b + 1) % m] > 0) b = (b + 1) % m;
+		// lines b + 1 round to a keep a part; one whose part is a single point on L goes
+		const from = s[(b + 1) % m] === 0 ? (b + 2) % m : (b + 1) % m, to = s[(a + m - 1) % m] === 0 ? (a + m - 1) % m : a, kept = [];
+		for (let j = from; ; j = (j + 1) % m) { kept.push(lines[j]); if (j === to) break; }
+		kept.push(L);
+		return { kind: 'area', lines: kept };
+	}
+
+	/** The corners of a shape, in pixels. */
+	function cornersOf(shape) {
+		const at = (L, M) => { const W = L[0] * M[1] - M[0] * L[1]; return [(L[1] * M[2] - M[1] * L[2]) / W / 2, (M[0] * L[2] - L[0] * M[2]) / W / 2]; };
+		if (shape.kind === 'area') return shape.lines.map((L, i) => at(L, shape.lines[(i + 1) % shape.lines.length]));
+		if (shape.kind === 'stretch') return [at(shape.line, shape.a), at(shape.line, shape.b)];
+		return [at(shape.p, shape.q)];
+	}
+
+	/** The axis step that leads inward from a pixel whose pair is in octant k. */
+	const inwardOf = (k, way) => { const a = DIRS[k], b = DIRS[next(k)]; return way > 0 ? [b[0] - a[0], b[1] - a[1]] : [a[0] - b[0], a[1] - b[1]]; };
+
+	/**
+	 * The two lines that keep the centre where the pair at pixel P is in octant k. The pair may lie on the ring
+	 * direction the stroke comes from, so the first line may be met; the second may not.
+	 */
+	function coneOf(P, k, way) {
+		const a = DIRS[k], b = DIRS[next(k)], pa = dot(a, P), pb = dot(b, P);
+		return way > 0 ? [[a[0], a[1], -pa], [-b[0], -b[1], pb]] : [[b[0], b[1], -pb], [-a[0], -a[1], pa]];
+	}
+
+	/** The line that keeps the centre nearer to point a than to point b. */
+	const nearer = (a, b) => [b[0] - a[0], b[1] - a[1], (dot(a, a) - dot(b, b)) / 2];
+
+	/**
+	 * A new reading of an arc that goes round to the left (way 1) or to the right (way -1). It holds the steps
+	 * read, the pixel it is on, and one case for each run of octants the pairs at the pixels could have been in.
+	 * A case holds what is left for the centre (its shape), every line that touches that shape with whether the
+	 * line itself is shut out, and the inside and outside points that still matter.
+	 */
+	const newArc = way => ({ way, P: [0, 0], steps: [], cases: null });
+
+	/** One more line for a case. A line that is itself shut out leaves nothing of a stretch or point that lies on it. */
+	function addLine(c, L, shut) {
+		if (!c.shape || sidesAt(c.shape, L).every(v => v < 0)) return;
+		c.lines.push([L, shut]);
+		c.shape = cut(c.shape, L);
+		if (c.shape && c.shape.kind !== 'area' && c.lines.some(([M, sh]) => sh && sidesAt(c.shape, M).every(v => v === 0))) c.shape = null;
+	}
+
+	/**
+	 * One more point that has to be inside the circle (addIn) or outside it (addOut). A point is left out when
+	 * another of its kind says more wherever the centre may still be: an inside point when another is further
+	 * from every such centre, an outside point when another is nearer to every one.
+	 */
+	const everywhere = (shape, L) => sidesAt(shape, L).every(v => v <= 0);
+	function addIn(c, a) {
+		if (!c.shape || c.ins.some(o => everywhere(c.shape, nearer(a, o)))) return;
+		c.ins = c.ins.filter(o => !everywhere(c.shape, nearer(o, a)));
+		c.ins.push(a);
+		for (const b of c.outs) addLine(c, nearer(a, b), true);
+	}
+	function addOut(c, b) {
+		if (!c.shape || c.outs.some(o => everywhere(c.shape, nearer(o, b)))) return;
+		c.outs = c.outs.filter(o => !everywhere(c.shape, nearer(b, o)));
+		c.outs.push(b);
+		for (const a of c.ins) addLine(c, nearer(a, b), true);
+	}
+
+	/** One more step of an arc. Returns false, and changes nothing, when no circle draws the steps any more. */
+	function feedArc(st, d) {
+		const P = st.P, way = st.way, cases = [];
+		const grow = (c, k, first) => {
+			const cone = coneOf(P, k, way), n = inwardOf(k, way);
+			addLine(c, cone[0], false);
+			addLine(c, cone[1], true);
+			// the first pixel is the pixel of its row or column that the circle passes nearest
+			if (first) { addIn(c, [P[0] + n[0], P[1] + n[1]]); addOut(c, [P[0] - n[0], P[1] - n[1]]); }
+			// the point half way between the two pixels this pixel can step to
+			const M = [P[0] + DIRS[k][0] + DIRS[next(k)][0], P[1] + DIRS[k][1] + DIRS[next(k)][1]];
+			if (d === (way > 0 ? k : next(k))) addIn(c, M); else addOut(c, M);
+			if (c.shape) { c.k = k; cases.push(c); }
+		};
+		if (!st.cases) {
+			for (const k of [d, prev(d)]) grow({ k, shape: { kind: 'area', lines: [[1, 0, -FAR], [0, 1, -FAR], [-1, 0, -FAR], [0, -1, -FAR]] }, lines: [], ins: [], outs: [] }, k, true);
+		} else for (const c of st.cases) {
+			// the pair at the next pixel is in the same octant, or in the next one the way the arc goes round
+			for (const k of [c.k, way > 0 ? next(c.k) : prev(c.k)]) if (d === k || d === next(k)) grow({ k, shape: c.shape, lines: c.lines.slice(), ins: c.ins.slice(), outs: c.outs.slice() }, k, false);
+		}
+		if (!cases.length) return false;
+		st.cases = cases;
+		st.steps.push(d);
+		st.P = [P[0] + 2 * DIRS[d][0], P[1] + 2 * DIRS[d][1]];
+		return true;
+	}
+
+	/** True when a reading still has room for the centre C / den, in pixels from the first pixel. */
+	const keeps = (st, C, den) => !!st.cases && st.cases.some(c => c.lines.every(([L, shut]) => { const v = 2 * (L[0] * C[0] + L[1] * C[1]) + L[2] * den; return shut ? v < 0 : v <= 0; }));
+
+	/**
+	 * The circles about one centre that draw the steps, worked out directly. The centre is C / den from the
+	 * first pixel, in pixels. Returns null when there is none, or [lo, hi]: twice the remainder at the first
+	 * pixel may be any whole number from lo to hi, for the stroke with pair way·(Cy, −Cx) and bend way·den.
+	 */
+	function arcAt(steps, way, C, den) {
+		let maxIn = -Infinity, minOut = Infinity, px = 0, py = 0;
+		// how far the doubled point (mx, my) is from the centre, squared, in units of 1 / (2·den)
+		const far = (mx, my) => { const x = den * mx - 2 * C[0], y = den * my - 2 * C[1]; return x * x + y * y; };
+		for (let i = 0; i < steps.length; i++) {
+			const u = [den * px - C[0], den * py - C[1]], d = steps[i];
+			let k = -1;
+			for (let j = 0; j < 8 && k < 0; j++) {
+				const a = dot(u, DIRS[j]), b = dot(u, DIRS[next(j)]);
+				if (way > 0 ? a >= 0 && b < 0 : a < 0 && b >= 0) k = j;
+			}
+			if (k < 0 || (d !== k && d !== next(k))) return null;
+			const n = inwardOf(k, way), mx = 2 * px + DIRS[k][0] + DIRS[next(k)][0], my = 2 * py + DIRS[k][1] + DIRS[next(k)][1];
+			if (i === 0) { maxIn = Math.max(maxIn, far(n[0], n[1])); minOut = Math.min(minOut, far(-n[0], -n[1])); }
+			if (d === (way > 0 ? k : next(k))) maxIn = Math.max(maxIn, far(mx, my)); else minOut = Math.min(minOut, far(mx, my));
+			px += DIRS[d][0]; py += DIRS[d][1];
+		}
+		if (!(maxIn < minOut)) return null;
+		const base = 4 * dot(C, C) - den * den, hi = (base - maxIn) / (2 * den), lo = (base - minOut) / (2 * den);
+		return way > 0 ? [lo + 1, hi] : [-hi, -lo - 1];
+	}
+
+	/** The lines whose meeting is a shape: a stretch lies on its line, a point on two. */
+	function linesOfShape(s) {
+		const neg = L => [-L[0], -L[1], -L[2]];
+		return s.kind === 'area' ? s.lines : s.kind === 'stretch' ? [s.line, neg(s.line), s.a, s.b] : [s.p, neg(s.p), s.q, neg(s.q)];
+	}
+
+	/**
+	 * The simplest circle that draws the steps read: the smallest bend that has a centre left on its grid, then
+	 * the shortest pair, then the remainder nearest 0. Returns the stroke { w, g, H } that draws the steps
+	 * again, with its centre C / den from the first pixel, its radius, and the range of twice the remainder.
+	 * Returns null when no centre is found within `reach` pixels, up to bend `maxBend`. The corners of the room,
+	 * in fractions, only say which rows to look in: every centre taken is tested in whole numbers by arcAt.
+	 */
+	function simplestArc(st, maxBend, reach) {
+		const way = st.way;
+		reach = reach || 512;
+		for (let den = 1; den <= (maxBend || 16); den++) {
+			let best = null;
+			for (const c of st.cases) {
+				const lines = linesOfShape(c.shape), ys = cornersOf(c.shape).map(p => p[1]);
+				const j0 = Math.max(-reach * den, Math.ceil(Math.min(...ys) * den) - 1), j1 = Math.min(reach * den, Math.floor(Math.max(...ys) * den) + 1);
+				for (let j = j0; j <= j1; j++) {
+					// the stretch of row j inside the shape: 2·A·i <= rest for every line
+					let lo = -reach * den, hi = reach * den;
+					for (const L of lines) {
+						const rest = -(2 * L[1] * j + L[2] * den);
+						if (L[0] > 0) hi = Math.min(hi, Math.floor(rest / (2 * L[0])));
+						else if (L[0] < 0) lo = Math.max(lo, Math.ceil(rest / (2 * L[0])));
+						else if (rest < 0) hi = lo - 1;
+					}
+					for (let i = lo; i <= hi; i++) {
+						const size = i * i + j * j;
+						if (best && size > best.size) continue;
+						const range = arcAt(st.steps, way, [i, j], den);
+						if (!range) continue;
+						const N = range[0] > 0 ? range[0] : range[1] < 0 ? range[1] : 0;
+						if (!best || size < best.size || Math.abs(N) < Math.abs(best.N)) best = { size, N, C: [i, j], range };
+					}
+				}
+			}
+			if (!best) continue;
+			// a whole remainder at this bend when the range has one; else the same circle at twice the bend
+			let N = best.N;
+			const even = N > 0 ? N + 1 : N - 1;
+			if (N % 2 !== 0 && best.range[0] <= even && even <= best.range[1]) N = even;
+			const w = [way * best.C[1], -way * best.C[0]], radius = Math.sqrt(best.size / (den * den) - N / (2 * way * den));
+			return N % 2 === 0 ? { w, g: way * den, H: N / 2, C: best.C, den, radius, range: best.range }
+				: { w: [2 * w[0], 2 * w[1]], g: 2 * way * den, H: N, C: best.C, den, radius, range: best.range };
+		}
+		return null;
+	}
+
+	/**
+	 * The radius left: no circle that still fits is smaller than the first number or larger than the second,
+	 * and the second is Infinity when there is no limit. These are bounds taken from the corners of what is left
+	 * for the centre, in fractions of a pixel. They are for showing, and take no part in reading.
+	 */
+	function radiusOf(st) {
+		const toEdge = (p, a, b) => {
+			const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy, t = L2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2)) : 0;
+			return (a[0] + t * dx - p[0]) ** 2 + (a[1] + t * dy - p[1]) ** 2;
+		};
+		let lo = Infinity, hi = 0, open = false;
+		for (const c of st.cases) {
+			const cs = cornersOf(c.shape), n = cs.length;
+			if (cs.some(p => Math.abs(p[0]) >= FAR / 4 || Math.abs(p[1]) >= FAR / 4)) open = true;
+			// every inside point is inside, so the radius is at least as far as the nearest the centre can be to it
+			let least = 0, most = Infinity;
+			for (const a of c.ins) {
+				let d = Infinity;
+				for (let i = 0; i < n; i++) d = Math.min(d, toEdge([a[0] / 2, a[1] / 2], cs[i], cs[(i + 1) % n]));
+				least = Math.max(least, d);
+			}
+			// every outside point is outside, so the radius is less than the furthest the centre can be from it
+			for (const b of c.outs) most = Math.min(most, Math.max(...cs.map(p => (b[0] / 2 - p[0]) ** 2 + (b[1] / 2 - p[1]) ** 2)));
+			lo = Math.min(lo, Math.sqrt(least + 0.25));
+			hi = Math.max(hi, Math.sqrt(most + 0.25));
+		}
+		return [lo, open ? Infinity : hi];
+	}
+
+	/**
+	 * A chain of steps read as strokes, each taking every step it can. A stroke is a line when the line reader
+	 * of section 4 takes all of its steps, and an arc otherwise. An arc carries the way it goes round, the
+	 * simplest circle that draws its steps, and the radius left.
+	 */
+	function strokesOf(steps, maxBend) {
+		return splitOf(steps).map(p => (p.line
+			? { kind: 'line', from: p.from, to: p.to, phase: heldPhase(p.line), range: heldRange(p.line) }
+			: { kind: 'arc', from: p.from, to: p.to, way: p.arc.way, circle: simplestArc(p.arc, maxBend), radius: radiusOf(p.arc) }));
+	}
+
+	/** Where each stroke of a chain starts and ends, with the reading that took it. */
+	function splitOf(steps) {
+		const out = [];
+		for (let i = 0; i < steps.length;) {
+			const line = newReader(), arcs = [newArc(1), newArc(-1)], on = [true, true, true], to = [i, i, i];
+			for (let j = i; j < steps.length && (on[0] || on[1] || on[2]); j++) {
+				if (on[0]) { if (feed(line, steps[j])) to[0] = j + 1; else on[0] = false; }
+				for (const q of [1, 2]) if (on[q]) { if (feedArc(arcs[q - 1], steps[j])) to[q] = j + 1; else on[q] = false; }
+			}
+			const end = Math.max(...to);
+			out.push(to[0] === end ? { from: i, to: end, line } : { from: i, to: end, arc: arcs[to[1] === end ? 0 : 1] });
+			i = end;
+		}
+		return out;
+	}
+
+	/**
+	 * A closed chain read as strokes. Where the reading starts is free on a closed chain. When one stroke goes
+	 * all the way round, that is the reading. Otherwise, when the chain is 4 or 2 equal parts, each the one
+	 * before turned round the ring, one part is read and the rest are laps of it. The reading starts at the
+	 * first pixel that leaves the fewest strokes. Returns the start, the laps, the ring places each lap is turned
+	 * by, and the strokes of one lap.
+	 */
+	function loopOf(steps, maxBend) {
+		const n = steps.length, from = s0 => steps.slice(s0).concat(steps.slice(0, s0));
+		let laps = 1, by = 0;
+		for (const p of [4, 2]) for (const q of [8 / p, 8 - 8 / p]) if (laps === 1 && repeats(steps, p, q)) { laps = p; by = q; }
+		const whole = [];
+		for (let s0 = 0; s0 < n / laps; s0++) {
+			const count = splitOf(from(s0)).length;
+			if (count === 1) return { start: s0, laps: 1, by: 0, strokes: strokesOf(from(s0), maxBend) };
+			whole.push(count);
+		}
+		const parts = laps === 1 ? whole : whole.map((c, s0) => splitOf(from(s0).slice(0, n / laps)).length), start = parts.indexOf(Math.min(...parts));
+		return { start, laps, by, strokes: strokesOf(from(start).slice(0, n / laps), maxBend) };
+	}
+
+	// -----------------------------------------------------------------------------------------------------------
+	// 8. Frames and shares
 	// -----------------------------------------------------------------------------------------------------------
 
 	/** A point as shares of a frame of two pairs: [share of the first pair, share of the second, the bottom of both]. */
@@ -368,12 +691,13 @@
 	const core = {
 		DIRS, ARROWS, pairOf, phaseOf, show, turnBy, seenFrom, stepsOf, pointsOf, farey, ringOf,
 		newReader, feed, heldPhase, heldRange, readSteps, simplestBetween, zoneOf, turnRange, within, simplestTurn, readCorner,
-		quarter, octantOf, sized, turned, bendOf, lapOf, strokeOf, roundOf, circleOf, repeats, linesOf,
+		quarter, octantOf, sized, turned, bendOf, wayOf, lapOf, strokeOf, roundOf, circleOf, repeats, linesOf,
+		newArc, feedArc, keeps, arcAt, simplestArc, radiusOf, strokesOf, loopOf, cut, cornersOf, inwardOf,
 		sharesOf, measureOf, ovalOf, faceOf, FRAMES,
 	};
 
 	// -----------------------------------------------------------------------------------------------------------
-	// 8. The visual (browser)
+	// 9. The visual (browser)
 	// -----------------------------------------------------------------------------------------------------------
 
 	const CSS = `
@@ -389,7 +713,10 @@ font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--i
 .ph-row{display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap}
 .ph-grid{flex:none;background:var(--bg);border:1px solid var(--line)}
 .ph-gl{stroke:var(--line);stroke-width:.5;fill:none}
-.ph-ink{fill:var(--ink)}.ph-foot{fill:var(--foot)}.ph-moved{fill:var(--moved)}.ph-zone{fill:var(--zone)}
+.ph-ink{fill:var(--ink)}.ph-foot{fill:var(--foot)}.ph-moved{fill:var(--moved)}.ph-zone{fill:var(--zone)}.ph-rest{fill:var(--line)}
+.ph-room{fill:var(--zone);fill-opacity:.4;stroke:var(--zone);stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round}
+.ph-dot{fill:var(--accent)}.ph-ring{fill:none;stroke:var(--moved);stroke-width:2}
+.ph-chain{font-family:ui-monospace,Consolas,monospace;font-size:15px;word-break:break-all;margin-top:4px}
 .ph-side{flex:1;min-width:260px}
 .ph-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .ph-card{background:var(--panel);border-radius:8px;padding:10px 12px}
@@ -417,7 +744,7 @@ font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--i
 
 	const HTML = `
 <h1>Phases: lines, corners and curves in whole numbers</h1>
-<p>The pictures that go with <code>docs/algorithm-phases.md</code>. Every line here is drawn, turned and read back from its pixels with whole numbers alone, and so is every arc, circle and oval drawn.</p>
+<p>The pictures that go with <code>docs/algorithm-phases.md</code>. Every line, arc and circle here is drawn and read back from its pixels with whole numbers alone, and every oval is drawn with them.</p>
 
 <h2>1. A line, turned one notch at a time</h2>
 <p>A call of <code>line(X, laps, phase)</code>. The phase is <code>k + a/b</code>: of every <code>b</code> steps, <code>a</code> go in direction <code>k + 1</code> and the rest in direction <code>k</code>. Turning takes the next fraction. Press Play and watch which pixels move.</p>
@@ -502,6 +829,28 @@ ${controls('k', 'Steps in the pair', 2, 9, 6)}
 <div class="ph-legend">The outline is dark, the mouth purple, the eyes amber. The two gray pixels are the ends of the frame's two pairs.</div>
 </div></div>
 <div class="ph-ctl"><label for="ph-f-frame">Frame</label><select id="ph-f-frame">${FRAMES.map((f, i) => '<option value="' + i + '">' + f[0] + ': (' + f[1].join(', ') + ') and (' + f[2].join(', ') + ')</option>').join('')}</select></div>
+
+<h2>6. Reading an arc: each step leaves less room for the centre</h2>
+<p>A stroke with a bend, read back from its pixels. Each step says of one point, half way between two pixels, that it is inside the circle or outside it. Every inside point has to be nearer the centre than every outside point, and each such pair cuts the room left for the centre with one straight line. Read more steps and watch the room close in.</p>
+<div class="ph-row">${svg('a-svg', 'Pixel grid with the arc and the room left for its centre')}
+<div class="ph-side">
+<div class="ph-cards">${card('a-read', 'Steps read')}${card('a-rad', 'Radius left')}${card('a-line', 'A line also fits')}${card('a-cases', 'Cases held')}</div>
+<div class="ph-k">The steps read</div><div class="ph-chain" id="ph-a-steps"></div>
+<div class="ph-k">The simplest circle that draws them</div><div id="ph-a-simple"></div>
+<div class="ph-k">Left for the centre</div><div id="ph-a-left"></div>
+<div class="ph-legend">The strong pixels are the steps read, from the gray one. The faint pixels are the rest of the circle drawn. Amber is where the centre can still be. The blue dot is the centre of the circle drawn, the purple ring the centre of the simplest circle that draws the same steps.</div>
+</div></div>
+<div class="ph-ctl"><label for="ph-a-circle">Circle drawn</label><select id="ph-a-circle">
+<option value="0">radius 10 about a pixel</option>
+<option value="1">radius 5 about a pixel</option>
+<option value="2">radius 8 about a pixel</option>
+<option value="3">radius 12 about a pixel</option>
+<option value="4">radius 6½, centre half way between two pixels (bend 2)</option>
+<option value="5">radius 9½, centre half way between two pixels (bend 2)</option>
+<option value="6">radius 9, round to the right (bend −1)</option>
+</select></div>
+<div class="ph-ctl"><label for="ph-a-len">Steps read</label><input type="range" id="ph-a-len" min="1" max="56" value="8" step="1"><span id="ph-a-lenv">8</span></div>
+<div class="ph-ctl"><label for="ph-a-start">First pixel</label><input type="range" id="ph-a-start" min="0" max="55" value="0" step="1"><span id="ph-a-startv">1</span></div>
 `;
 
 	function buildVisual(root) {
@@ -668,8 +1017,8 @@ ${controls('k', 'Steps in the pair', 2, 9, 6)}
 			$('k-what').textContent = (!round ? 'Steps' : part < steps.length ? 'The first quarter of the steps' : 'Steps, all the way round') + ', with the remainder under each';
 			let v = w, H = 0, sh = '', rh = '';
 			for (let i = 0; i < part; i++) {
-				const oct = octantOf(v), lap = lapOf(v, m, H);
-				sh += '<span' + (lap[0] !== oct ? ' class="ph-turned"' : '') + '>' + ARROWS[lap[0]] + '</span>';
+				const oct = octantOf(v, wayOf(m)), lap = lapOf(v, m, H);
+				sh += '<span' + (lap[0] !== (g < 0 ? next(oct) : oct) ? ' class="ph-turned"' : '') + '>' + ARROWS[lap[0]] + '</span>';
 				rh += '<span>' + lap[2] + '</span>';
 				v = lap[1]; H = lap[2];
 			}
@@ -703,10 +1052,57 @@ ${controls('k', 'Steps in the pair', 2, 9, 6)}
 		};
 		frameSel.addEventListener('change', drawFace);
 		drawFace();
+
+		// 6. reading an arc
+		const arcG = grid('a-svg'), arcSel = $('a-circle'), arcLen = $('a-len'), arcStart = $('a-start');
+		const ARCS = [[[0, 10], 1], [[0, 5], 1], [[0, 8], 1], [[0, 12], 1], [[0, 13], 2], [[0, 19], 2], [[0, -9], -1]];
+		const drawArc = () => {
+			const [w0, g] = ARCS[+arcSel.value], way = g > 0 ? 1 : -1, den = Math.abs(g), m = bendOf(g), full = roundOf(w0, m, 0, 400).steps, n = full.length;
+			arcLen.max = n; arcStart.max = n - 1;
+			const len = Math.min(+arcLen.value, n), s0 = Math.min(+arcStart.value, n - 1);
+			$('a-lenv').textContent = len; $('a-startv').textContent = s0 + 1;
+			// the round is put about its own centre; the pair and remainder at the first pixel read are kept
+			const ox = idiv(w0[1], g), oy = -idiv(w0[0], g), pts = pointsOf(full).slice(0, n).map(p => [p[0] + ox, p[1] + oy]);
+			let w = w0, H = 0;
+			for (let i = 0; i < s0; i++) { const lap = lapOf(w, m, H); w = lap[1]; H = lap[2]; }
+			const st = newArc(way), steps = [];
+			for (let i = 0; i < len && feedArc(st, full[(s0 + i) % n]); i++) steps.push(full[(s0 + i) % n]);
+			const p0 = pts[s0], X = (x, y) => ((O + x + 0.5) * C).toFixed(1) + ',' + ((O - y + 0.5) * C).toFixed(1), xy = (x, y) => { const q = X(x, y).split(','); return ' cx="' + q[0] + '" cy="' + q[1] + '"'; };
+			// what is left for the centre, cut to the picture
+			const view = [[1, 0, -(27 - 2 * p0[0])], [-1, 0, -(27 + 2 * p0[0])], [0, 1, -(27 - 2 * p0[1])], [0, -1, -(27 + 2 * p0[1])]], kinds = { area: 0, stretch: 0, point: 0 };
+			let h = '';
+			for (const c of st.cases) {
+				kinds[c.shape.kind]++;
+				let shape = c.shape;
+				for (const L of view) if (shape) shape = cut(shape, L);
+				if (!shape) continue;
+				const cs = cornersOf(shape).map(q => X(p0[0] + q[0], p0[1] + q[1]));
+				h += cs.length > 2 ? '<polygon class="ph-room" points="' + cs.join(' ') + '"/>' : cs.length === 2 ? '<polyline class="ph-room" points="' + cs.join(' ') + '"/>' : '<circle class="ph-room" r="2.5"' + xy(p0[0] + cornersOf(shape)[0][0], p0[1] + cornersOf(shape)[0][1]) + '/>';
+			}
+			pts.forEach((q, i) => { const at = (i - s0 + n) % n; h += rect(q[0], q[1], at === 0 ? 'ph-foot' : at <= steps.length ? 'ph-ink' : 'ph-rest'); });
+			const own = [-way * w[1], way * w[0]], sim = simplestArc(st, 8, 64), range = radiusOf(st), at = arcAt(steps, way, own, den);
+			h += '<circle class="ph-dot" r="3"' + xy(p0[0] + own[0] / den, p0[1] + own[1] / den) + '/>';
+			if (sim) h += '<circle class="ph-ring" r="5.5"' + xy(p0[0] + sim.C[0] / sim.den, p0[1] + sim.C[1] / sim.den) + '/>';
+			arcG.innerHTML = h;
+			$('a-read').textContent = steps.length + ' of ' + n;
+			$('a-rad').textContent = range[0].toFixed(1) + (range[1] === Infinity ? ' and up' : ' to ' + range[1].toFixed(1));
+			$('a-line').textContent = readSteps(steps) ? 'yes' : 'no';
+			$('a-cases').textContent = st.cases.length;
+			$('a-steps').textContent = steps.map(d => ARROWS[d]).join('') + (steps.length < len ? '   no circle fits the next step' : '');
+			$('a-simple').textContent = !sim ? 'none found up to bend 8' : 'pair (' + sim.w.join(', ') + '), bend ' + sim.g + ', remainder ' + sim.H + ': radius ' + sim.radius.toFixed(2)
+				+ (sim.den === den && sim.C[0] === own[0] && sim.C[1] === own[1] ? ', about the centre drawn' : ', about another centre');
+			const names = [['area', 'area', 'areas'], ['stretch', 'stretch of a line', 'stretches of a line'], ['point', 'single point', 'single points']];
+			$('a-left').textContent = names.filter(q => kinds[q[0]]).map(q => kinds[q[0]] + ' ' + q[kinds[q[0]] > 1 ? 2 : 1]).join(', ')
+				+ (keeps(st, own, den) && at && at[0] <= 2 * H && 2 * H <= at[1] ? '; the circle drawn is among them' : '; the circle drawn is not among them');
+		};
+		arcSel.addEventListener('change', drawArc);
+		arcLen.addEventListener('input', drawArc);
+		arcStart.addEventListener('input', drawArc);
+		drawArc();
 	}
 
 	// -----------------------------------------------------------------------------------------------------------
-	// 9. The checks (node)
+	// 10. The checks (node)
 	// -----------------------------------------------------------------------------------------------------------
 
 	function runChecks() {
@@ -1013,7 +1409,7 @@ ${controls('k', 'Steps in the pair', 2, 9, 6)}
 			out('   any start pair up to 30 each way, remainder 0 (radius 2 and up):');
 			out('      bend   circles   does not come back with the same pair and remainder   furthest pixel from the true circle');
 			let all = 0;
-			for (const g of [1, 2, 3, 5, -1, -2]) {
+			for (const g of [1, 2, 3, 5, -1, -2, -3, -5]) {
 				let n = 0, bad = 0, worst = 0;
 				for (let wx = -30; wx <= 30; wx++) for (let wy = -30; wy <= 30; wy++) {
 					const rad = Math.hypot(wx, wy) / Math.abs(g);
@@ -1027,6 +1423,24 @@ ${controls('k', 'Steps in the pair', 2, 9, 6)}
 				out('      ' + pad(g, 4) + pad(n, 10) + pad(bad, 30) + pad(worst.toFixed(3), 46));
 			}
 			out('      in all ' + all + ' circles');
+			// the mirror image of the stroke (w, g, H) is the stroke ((-wx, wy), -g, -H), with every direction d become 4 - d
+			let rings = 0, unlike = 0, runs = 0, unlikeRuns = 0;
+			const mirrors = (left, right) => left.length === right.length && left.every((d, i) => right[i] === (12 - d) % 8);
+			for (const g of [1, 2, 3, 5]) for (let wx = -30; wx <= 30; wx++) for (let wy = -30; wy <= 30; wy++) {
+				const rad = Math.hypot(wx, wy) / g;
+				if (rad < 2) continue;
+				rings++;
+				if (!mirrors(roundOf([wx, wy], bendOf(g), 0, Math.ceil(8 * rad) + 60).steps, roundOf([-wx, wy], bendOf(-g), 0, Math.ceil(8 * rad) + 60).steps)) unlike++;
+				if (Math.max(Math.abs(wx), Math.abs(wy)) > 12) continue;
+				const X = Math.abs(cross([wx, wy], inwardOf(octantOf([wx, wy], 1), 1)));
+				for (let H = -X - g; H <= X; H++) {
+					runs++;
+					if (!mirrors(strokeOf([wx, wy], bendOf(g), H, (w, h, laps) => laps >= 24).steps, strokeOf([-wx, wy], bendOf(-g), -H, (w, h, laps) => laps >= 24).steps)) unlikeRuns++;
+				}
+			}
+			out('   a stroke round to the right against the mirror image of the stroke round to the left, bends 1, 2, 3 and 5:');
+			out('      whole rounds from remainder 0, every start pair up to 30 each way: ' + rings + ' pairs of circles; not mirror images: ' + unlike);
+			out('      24 laps from every remainder within a pixel of the circle, start pairs up to 12 each way: ' + runs + ' pairs of strokes; not mirror images: ' + unlikeRuns);
 		}
 
 		// ---- 6. circles read as lines --------------------------------------------------------------------------
@@ -1166,8 +1580,241 @@ ${controls('k', 'Steps in the pair', 2, 9, 6)}
 			}
 		}
 
-		// ---- 7. frames and shares ------------------------------------------------------------------------------
-		out('\n7. FRAMES AND SHARES');
+		// ---- 7. arcs read back ---------------------------------------------------------------------------------
+		out('\n7. ARCS READ BACK');
+		{
+			const until = n => (w, H, laps) => laps >= n;
+			let most = 0;
+			const reading = (way, steps) => {
+				const st = newArc(way);
+				for (const d of steps) { if (!feedArc(st, d)) return null; most = Math.max(most, st.cases.length); }
+				return st;
+			};
+
+			/**
+			 * Every stroke of n steps whose first pixel is the nearest of its row or column to the circle: from
+			 * every centre on the grids of bends 1 to G that is 2.5 to RMAX pixels from the first pixel, both ways
+			 * round, and from every remainder that keeps the first pixel the nearest. Returns the chains drawn, each
+			 * with the centres that drew it, and counts the cases where the reading at the centre (arcAt) is not
+			 * exactly the remainders that drew the chain.
+			 */
+			function drawnFrom(G, n, RMAX) {
+				const chains = new Map(), centres = [];
+				let strokes = 0, wrong = 0;
+				for (let den = 1; den <= G; den++) for (let cx = -RMAX * den; cx <= RMAX * den; cx++) for (let cy = -RMAX * den; cy <= RMAX * den; cy++) {
+					const r2 = (cx * cx + cy * cy) / (den * den);
+					if (r2 < 6.25 || r2 > RMAX * RMAX) continue;
+					centres.push([den, cx, cy]);
+					for (const way of [1, -1]) {
+						const w = [way * cy, -way * cx], g = way * den, X = Math.abs(cross(w, inwardOf(octantOf(w, way), way))), found = new Map();
+						for (let N = -2 * X - den + 1; N <= 2 * X - den; N++) {
+							// twice the remainder is way·N: a whole remainder at bend g when it is even, else the same circle at bend 2g
+							const T = way * N, st = T % 2 === 0 ? strokeOf(w, bendOf(g), T / 2, until(n)) : strokeOf([2 * w[0], 2 * w[1]], bendOf(2 * g), T, until(n)), key = st.steps.join('');
+							strokes++;
+							if (!found.has(key)) found.set(key, []);
+							found.get(key).push(T);
+						}
+						for (const [key, list] of found) {
+							const r = arcAt(key.split('').map(Number), way, [cx, cy], den), lo = Math.min(...list), hi = Math.max(...list);
+							if (!r || r[0] !== lo || r[1] !== hi || list.length !== hi - lo + 1) wrong++;
+							const ck = way + ':' + key;
+							if (!chains.has(ck)) chains.set(ck, new Set());
+							chains.get(ck).add(den + ',' + cx + ',' + cy);
+						}
+					}
+				}
+				return { chains, centres, strokes, wrong };
+			}
+
+			/** The reader against every centre of the grids: a centre that draws a chain is kept, and a centre that is kept draws it. */
+			function against(set, every) {
+				let read = 0, room = 0, noRoom = 0, missed = 0, extra = 0;
+				const kinds = { area: 0, stretch: 0, point: 0 };
+				const one = (way, steps, drew) => {
+					read++;
+					const st = reading(way, steps);
+					if (!st) { if (drew.size) noRoom++; missed += drew.size; return; }
+					room++;
+					for (const c of st.cases) kinds[c.shape.kind]++;
+					for (const [den, cx, cy] of set.centres) {
+						const kept = keeps(st, [cx, cy], den), draws = drew.has(den + ',' + cx + ',' + cy);
+						if (draws && !kept) missed++;
+						if (kept && !draws) extra++;
+					}
+				};
+				if (!every) for (const [key, drew] of set.chains) { const [way, st] = key.split(':'); one(+way, st.split('').map(Number), drew); }
+				else for (const way of [1, -1]) for (let code = 0; code < 8 ** every; code++) {
+					const steps = [];
+					for (let i = 0, c = code; i < every; i++) { steps.push(c % 8); c = Math.floor(c / 8); }
+					one(way, steps, set.chains.get(way + ':' + steps.join('')) || new Set());
+				}
+				return { read, room, noRoom, missed, extra, kinds };
+			}
+
+			out('   strokes drawn from every centre on the grids of bends 1 to G, 2.5 to 7 pixels off (6 for the last row), both ways round, from every remainder that keeps the first pixel the nearest of its row or column:');
+			out('      G   steps   strokes drawn   chains   the reading at the centre is not the remainders that drew it   chains read   no room left   centres that draw a chain and are not kept   centres kept that do not draw it');
+			const sets = {};
+			for (const [G, n, RMAX] of [[3, 5, 7], [3, 8, 7], [2, 14, 6]]) {
+				const set = drawnFrom(G, n, RMAX), a = against(set, 0);
+				sets[n] = set;
+				out('      ' + G + pad(n, 8) + pad(set.strokes, 16) + pad(set.chains.size, 9) + pad(set.wrong, 40) + pad(a.read, 36) + pad(a.noRoom, 15) + pad(a.missed, 28) + pad(a.extra, 40));
+			}
+			{
+				const a = against(sets[5], 5);
+				out('   every chain of 5 steps over the 8 directions, read both ways round: ' + a.read + ' readings; a circle fits ' + a.room + '; centres that draw a chain and are not kept: ' + a.missed + '; centres kept that do not draw it: ' + a.extra);
+			}
+
+			// larger circles, against a brute force written apart: it works from the pairs, as the rule of section 6 does
+			{
+				const brute = (steps, wx, wy) => {
+					let w = [wx, wy];
+					const n0 = dot(w, w), m0 = Math.max(Math.abs(wx), Math.abs(wy));
+					let lo2 = 2 * n0 - 2 * m0 + 1, hi2 = 2 * n0 + 2 * m0 + 1;       // lo2 <= twice the radius squared < hi2
+					for (const d of steps) {
+						const k = octantOf(w), other = d === k ? next(k) : d === next(k) ? k : -1;
+						if (other < 0) return null;
+						const a = [w[0] - DIRS[d][1], w[1] + DIRS[d][0]], b = [w[0] - DIRS[other][1], w[1] + DIRS[other][0]], na = dot(a, a), nb = dot(b, b);
+						if (na > nb) lo2 = Math.max(lo2, na + nb); else hi2 = Math.min(hi2, na + nb);
+						if (lo2 >= hi2) return null;
+						w = a;
+					}
+					const tLo = Math.max(1, Math.ceil(lo2 / 2)), tHi = Math.ceil(hi2 / 2) - 1;
+					return tLo <= tHi ? [tLo, tHi] : null;
+				};
+				let stretches = 0, tried = 0, some = 0, differ = 0;
+				for (const [R, lens] of [[10, [8, 13, 21]], [20, [13, 21, 34]], [33, [20, 40]]]) for (const len of lens) {
+					const full = circleOf(R * R).steps, n = full.length, W = 3 * R + 10;
+					for (let i = 0; i < n; i += 3) {
+						const steps = [];
+						for (let j = 0; j < len; j++) steps.push(full[(i + j) % n]);
+						stretches++;
+						for (let wx = -W; wx <= W; wx++) for (let wy = -W; wy <= W; wy++) {
+							if (wx * wx + wy * wy < 9) continue;
+							tried++;
+							// the pair (wx, wy) puts the centre at (-wy, wx); a whole radius squared is |w|² less a whole remainder
+							const a = brute(steps, wx, wy), r = arcAt(steps, 1, [-wy, wx], 1), size = wx * wx + wy * wy;
+							let b = null;
+							if (r) { const hLo = Math.ceil(r[0] / 2), hHi = Math.floor(r[1] / 2); if (hLo <= hHi) b = [Math.max(1, size - hHi), size - hLo]; }
+							if (a || b) some++;
+							if ((a ? a.join() : '') !== (b ? b.join() : '')) differ++;
+						}
+					}
+				}
+				out('   stretches of circles of radius 10, 20 and 33, against a brute force written apart, at every centre on a pixel within reach: ' + stretches + ' stretches, ' + tried + ' centres tried; either finds a circle at ' + some + '; the two give different radii: ' + differ);
+			}
+
+			// whole rounds
+			let rounds = 0, broken = 0, lost = 0, laps = 0, longest = 0, other = 0;
+			const kinds = { area: 0, stretch: 0, point: 0 };
+			const whole = (w, g, H, simplest) => {
+				const way = g > 0 ? 1 : -1, den = Math.abs(g), r = roundOf(w, bendOf(g), H, 4000);
+				if (!r.closed) return;
+				rounds++; laps += r.steps.length; longest = Math.max(longest, r.steps.length);
+				const st = reading(way, r.steps), C = [-way * w[1], way * w[0]];
+				if (!st) { broken++; return; }
+				const at = arcAt(r.steps, way, C, den);
+				if (!keeps(st, C, den) || !at || 2 * H < at[0] || 2 * H > at[1]) lost++;
+				for (const c of st.cases) kinds[c.shape.kind]++;
+				if (simplest) { const sim = simplestArc(st); if (!sim || sim.den !== den || sim.C[0] !== C[0] || sim.C[1] !== C[1]) other++; }
+			};
+			const start = T => { let x0 = 0; while ((x0 + 1) * (x0 + 1) <= T) x0++; if ((x0 + 1) * (x0 + 1) - T < T - x0 * x0) x0++; return x0; };
+			out('   whole rounds read as one arc:');
+			out('      rounds                                                       number   steps   not read as one arc   own circle not kept   the simplest circle has another centre');
+			const row = (title, run, simplest) => {
+				const before = [rounds, laps, broken, lost, other];
+				run();
+				out('      ' + title.padEnd(60) + pad(rounds - before[0], 7) + pad(laps - before[1], 8) + pad(broken - before[2], 22) + pad(lost - before[3], 22) + pad(simplest ? other - before[4] : 'not looked for', 41));
+			};
+			row('about a pixel, every radius squared from 4 to 150', () => { for (let T = 4; T <= 150; T++) whole([0, start(T)], 1, start(T) * start(T) - T, true); }, true);
+			row('about a pixel, every 7th radius squared from 151 to 3600', () => { for (let T = 151; T <= 3600; T += 7) whole([0, start(T)], 1, start(T) * start(T) - T, false); }, false);
+			for (const g of [2, 3, -1, -2, -3]) row('bend ' + g + ', every start pair of radius 3 to 7, remainder 0', () => {
+				for (let wx = -7 * Math.abs(g); wx <= 7 * Math.abs(g); wx++) for (let wy = -7 * Math.abs(g); wy <= 7 * Math.abs(g); wy++) { const r2 = (wx * wx + wy * wy) / (g * g); if (r2 >= 9 && r2 <= 49) whole([wx, wy], g, 0, false); }
+			}, false);
+			out('      in all ' + rounds + ' rounds, ' + laps + ' steps, the longest ' + longest + ' steps; left for the centre at the end: areas ' + kinds.area + ', stretches of a line ' + kinds.stretch + ', single points ' + kinds.point);
+
+			// stretches cut from a round
+			const middle = list => list.slice().sort((p, q) => p - q)[Math.floor(list.length / 2)], rad = x => (x === Infinity ? 'no limit' : x.toFixed(1));
+			out('   stretches cut from a circle about a pixel, from every pixel of its round:');
+			out('      radius   steps read   part of the round   the drawn circle is kept   a line also fits   radius left: middle case; widest case   simplest circle has the drawn centre   it draws the steps again');
+			for (const [R, lens] of [[5, [4, 7, 10, 14, 28]], [10, [8, 13, 21, 28, 56]], [20, [13, 21, 34, 56, 112]], [40, [21, 34, 55, 114, 228]]]) {
+				const full = roundOf([0, R], bendOf(1), 0, 4000).steps, n = full.length, states = [];
+				{ let w = [0, R], H = 0; for (let i = 0; i < n; i++) { states.push([w, H]); const r = lapOf(w, bendOf(1), H); w = r[1]; H = r[2]; } }
+				for (const len of lens) {
+					let kept = 0, alsoLine = 0, same = 0, again = 0;
+					const los = [], his = [];
+					for (let s0 = 0; s0 < n; s0++) {
+						const steps = [];
+						for (let i = 0; i < len; i++) steps.push(full[(s0 + i) % n]);
+						const st = reading(1, steps), [w, H] = states[s0], C = [-w[1], w[0]];
+						if (!st) continue;
+						const at = arcAt(steps, 1, C, 1), range = radiusOf(st), line = !!readSteps(steps);
+						if (keeps(st, C, 1) && at && at[0] <= 2 * H && 2 * H <= at[1]) kept++;
+						los.push(range[0]); his.push(range[1]);
+						if (line) { alsoLine++; continue; }
+						const sim = simplestArc(st, 4);
+						if (!sim) continue;
+						if (sim.den === 1 && sim.C[0] === C[0] && sim.C[1] === C[1]) same++;
+						if (strokeOf(sim.w, bendOf(sim.g), sim.H, until(len)).steps.join('') === steps.join('')) again++;
+					}
+					out('      ' + pad(R, 6) + pad(len, 13) + pad((len / n).toFixed(2), 20) + pad(kept + ' of ' + n, 27) + pad(alsoLine + ' of ' + n, 19) + pad(rad(middle(los)) + ' to ' + rad(middle(his)) + '; ' + rad(Math.min(...los)) + ' to ' + rad(Math.max(...his)), 40)
+						+ pad(same + ' of ' + (n - alsoLine), 39) + pad(again + ' of ' + (n - alsoLine), 27));
+				}
+			}
+
+			// finer bends: is the circle that drew a stretch among those the reading keeps?
+			out('   a quarter of a round cut from every pixel of every round, start pairs of radius 3 to 7, remainder 0:');
+			out('      bend   rounds   stretches   no circle fits   the drawn circle is kept   first pixel not the nearest of its row or column');
+			for (const g of [1, 2, 3, -2]) {
+				const way = g > 0 ? 1 : -1, den = Math.abs(g);
+				let count = 0, cuts = 0, kept = 0, off = 0, none = 0;
+				for (let wx = -7 * den; wx <= 7 * den; wx++) for (let wy = -7 * den; wy <= 7 * den; wy++) {
+					const r2 = (wx * wx + wy * wy) / (g * g);
+					if (r2 < 9 || r2 > 49) continue;
+					const full = roundOf([wx, wy], bendOf(g), 0, 4000);
+					if (!full.closed) continue;
+					const n = full.steps.length, len = Math.max(4, n >> 2);
+					count++;
+					let w = [wx, wy], H = 0;
+					for (let s0 = 0; s0 < n; s0++) {
+						const steps = [];
+						for (let i = 0; i < len; i++) steps.push(full.steps[(s0 + i) % n]);
+						const X = Math.abs(cross(w, inwardOf(octantOf(w, way), way))), N = 2 * H * way, st = reading(way, steps);
+						cuts++;
+						if (!(-2 * X - den < N && N <= 2 * X - den)) off++;
+						if (!st) none++;
+						else { const at = arcAt(steps, way, [-way * w[1], way * w[0]], den); if (at && at[0] <= 2 * H && 2 * H <= at[1]) kept++; }
+						const r = lapOf(w, bendOf(g), H);
+						w = r[1]; H = r[2];
+					}
+				}
+				out('      ' + pad(g, 4) + pad(count, 9) + pad(cuts, 12) + pad(none, 17) + pad(kept + ' (' + (100 * kept / cuts).toFixed(2) + '%)', 27) + pad(off, 30));
+			}
+
+			// arcs with wrong steps: whatever the reader takes, and finds a simplest circle for, that circle draws again
+			{
+				let seed = 987654321, tried = 0, fits = 0, found = 0, again = 0;
+				const rnd = n => { seed = (seed * 48271) % 2147483647; return seed % n; };
+				for (let it = 0; it < 20000; it++) {
+					const g = [1, 1, 2, 3, -1, -2][rnd(6)], den = Math.abs(g), R = 3 + rnd(12), wx = rnd(2 * R * den + 1) - R * den, wy = rnd(2 * R * den + 1) - R * den;
+					if ((wx * wx + wy * wy) / (g * g) < 6.25) continue;
+					const len = 6 + rnd(30), steps = strokeOf([wx, wy], bendOf(g), 0, until(len)).steps;
+					for (let q = rnd(3); q > 0; q--) { const i = rnd(len); steps[i] = (steps[i] + (rnd(2) ? 1 : 7)) % 8; }
+					tried++;
+					const st = reading(g > 0 ? 1 : -1, steps);
+					if (!st) continue;
+					fits++;
+					const sim = simplestArc(st, 12, 200);
+					if (!sim) continue;
+					found++;
+					if (strokeOf(sim.w, bendOf(sim.g), sim.H, until(len)).steps.join('') === steps.join('')) again++;
+				}
+				out('   arcs of 6 to 35 steps drawn at random, then given up to two wrong steps (random cases): ' + tried + ' chains; a circle fits ' + fits + '; a simplest circle is found for ' + found + ' (up to bend 12, within 200 pixels); it does not draw the steps again: ' + (found - again));
+			}
+			out('   most cases held at once, in every reading of this section: ' + most);
+		}
+
+		// ---- 8. frames and shares ------------------------------------------------------------------------------
+		out('\n8. FRAMES AND SHARES');
 		{
 			let seed = 12345;
 			const rnd = n => { seed = (seed * 48271) % 2147483647; return seed % n; }, rp = m => [rnd(2 * m + 1) - m, rnd(2 * m + 1) - m];
@@ -1209,8 +1856,8 @@ ${controls('k', 'Steps in the pair', 2, 9, 6)}
 			}
 		}
 
-		// ---- 8. the examples the document quotes ---------------------------------------------------------------
-		out('\n8. EXAMPLES');
+		// ---- 9. the examples the document quotes ---------------------------------------------------------------
+		out('\n9. EXAMPLES');
 		const arrows = st => st.map(d => ARROWS[d]).join(' ');
 		const rems = (a, b, n) => { let e = 0; const r = []; for (let i = 0; i < n; i++) { e += a; if (e >= b) e -= b; r.push(e); } return r.join('  '); };
 		out('   phase 0 + 2/5    remainder: ' + rems(2, 5, 5) + '    steps: ' + arrows(stepsOf(0, 2, 5, 5, 0)));
@@ -1286,6 +1933,53 @@ ${controls('k', 'Steps in the pair', 2, 9, 6)}
 			out('\n   an S: bend +1 from the pair (-5,0) until the pair is (5,0), ' + up.steps.length + ' laps; then bend -1 until it is (-5,0) again, ' + down.steps.length + ' laps');
 			out('     ' + up.steps.map(d => ARROWS[d]).join('') + ' | ' + down.steps.map(d => ARROWS[d]).join(''));
 		}
+		function traceArc(title, steps) {
+			out('\n   ' + title + '\n   steps: ' + arrows(steps));
+			out('     step       cases   left for the centre       radius left        a line still fits   simplest circle: pair, bend, remainder');
+			const st = newArc(1), line = newReader();
+			let straight = true;
+			for (let i = 0; i < steps.length; i++) {
+				if (!feedArc(st, steps[i])) { out('     step ' + pad(i + 1, 2) + ' ' + ARROWS[steps[i]] + '  no circle fits: the call ends at the pixel before'); break; }
+				straight = straight && feed(line, steps[i]);
+				const kinds = { area: 0, stretch: 0, point: 0 }, r = radiusOf(st), sim = simplestArc(st, 8, 64);
+				for (const c of st.cases) kinds[c.shape.kind]++;
+				const left = [kinds.area && kinds.area + (kinds.area > 1 ? ' areas' : ' area'), kinds.stretch && kinds.stretch + (kinds.stretch > 1 ? ' stretches' : ' stretch'), kinds.point && kinds.point + (kinds.point > 1 ? ' points' : ' point')].filter(Boolean).join(', ');
+				out('     step ' + pad(i + 1, 2) + ' ' + ARROWS[steps[i]] + pad(st.cases.length, 7) + '   ' + left.padEnd(26) + (r[0].toFixed(1) + ' to ' + (r[1] === Infinity ? 'no limit' : r[1].toFixed(1))).padEnd(19) + (straight ? 'yes' : 'no').padEnd(20)
+					+ (sim ? '(' + sim.w + '), ' + sim.g + ', ' + sim.H + '   radius ' + sim.radius.toFixed(2) : 'none within 64 pixels'));
+			}
+		}
+		traceArc('a circle of radius 10, read from its rightmost pixel', circleOf(100).steps.slice(0, 24));
+		function tell(title, steps, closed) {
+			const read = closed ? loopOf(steps) : { start: 0, laps: 1, strokes: strokesOf(steps) }, turnedSteps = steps.slice(read.start).concat(steps.slice(0, read.start)), pts = pointsOf(steps);
+			out('\n   ' + title + ': ' + steps.length + ' steps' + (closed ? ', closed, read from step ' + (read.start + 1) : '') + '\n   ' + turnedSteps.map(d => ARROWS[d]).join(''));
+			if (read.laps > 1) out('     ' + read.laps + ' laps of the strokes below, each lap turned ' + read.by + ' ring places from the one before');
+			const frac = (v, den) => (v % den === 0 ? String(v / den) : (v / den).toFixed(2));
+			for (const k of read.strokes) {
+				const where = 'steps ' + pad(k.from + 1, 2) + ' to ' + pad(k.to, 2);
+				if (k.kind === 'line') { out('     line   ' + where + '   phase ' + show(k.phase)); continue; }
+				const c = k.circle, p = pts[(k.from + read.start) % steps.length], r = k.radius;
+				const again = c && strokeOf(c.w, bendOf(c.g), c.H, (w, H, laps) => laps >= k.to - k.from).steps.join('') === turnedSteps.slice(k.from, k.to).join('');
+				out('     arc    ' + where + '   to the ' + (k.way > 0 ? 'left ' : 'right') + '   radius left ' + (r[0].toFixed(1) + ' to ' + (r[1] === Infinity ? 'no limit' : r[1].toFixed(1))).padEnd(16)
+					+ (c ? '   simplest: centre (' + frac(p[0] * c.den + c.C[0], c.den) + ', ' + frac(p[1] * c.den + c.C[1], c.den) + '), radius ' + c.radius.toFixed(2) + ', as pair (' + c.w + '), bend ' + c.g + ', remainder ' + c.H + (again ? '' : '   DOES NOT DRAW THE STEPS AGAIN') : '   no simple circle within reach'));
+			}
+		}
+		{
+			const until = (g, to) => (v, H_, laps) => laps > 0 && sameDir(v, to), arc = (w, g, to) => strokeOf(w, bendOf(g), 0, until(g, to)).steps, side = (k, n) => stepsOf(k, 0, 1, n, 0);
+			out('\n   curves read as strokes, each stroke taking every step it can (positions are in pixels from the first pixel of the chain as drawn)');
+			for (const T of [9, 21, 25, 100]) tell('the circle of radius squared ' + T + ' about a pixel', circleOf(T).steps, true);
+			tell('an S: a half circle of radius 5 to the left, then one to the right', arc([-5, 0], 1, [5, 0]).concat(arc([5, 0], -1, [-5, 0])), false);
+			tell('an S: a half circle of radius 12 to the left, then one to the right', arc([-12, 0], 1, [12, 0]).concat(arc([12, 0], -1, [-12, 0])), false);
+			tell('a 3: a half circle of radius 4 over one of radius 5, both to the right', arc([4, 0], -1, [-4, 0]).concat(arc([5, 0], -1, [-5, 0])), false);
+			tell('a hook: 12 steps down, then a half circle of radius 4 to the left', side(6, 12).concat(arc([0, -4], 1, [0, 4])), false);
+			tell('a square, 8 steps a side', [0, 2, 4, 6].flatMap(k => side(k, 8)), true);
+			const rounded = (n, r) => [0, 1, 2, 3].flatMap(q => side(2 * q, n).concat(arc([[r, 0], [0, r], [-r, 0], [0, -r]][q], 1, [[0, r], [-r, 0], [0, -r], [r, 0]][q])));
+			tell('a square with round corners: sides of 8 steps, corners of radius 4', rounded(8, 4), true);
+			tell('a square with round corners: sides of 20 steps, corners of radius 8', rounded(20, 8), true);
+			tell('an oval: the circle of the frame (9,0) and (0,6)', ovalOf([9, 0], [0, 6]).steps, true);
+			tell('a slanted oval: the circle of the frame (6,0) and (3,6)', ovalOf([6, 0], [3, 6]).steps, true);
+			tell('a line at 0 + 2/5', stepsOf(0, 2, 5, 20, 0), false);
+			tell('a corner: a line at 0 + 1/3, then the same line a quarter turn on', stepsOf(0, 1, 3, 9, 0).concat(stepsOf(2, 1, 3, 9, 0)), false);
+		}
 		out('\n   one face in four frames (# outline, o eyes, = mouth)');
 		{
 			const blocks = [0, 1, 4, 2].map(i => {
@@ -1302,7 +1996,7 @@ ${controls('k', 'Steps in the pair', 2, 9, 6)}
 	}
 
 	// -----------------------------------------------------------------------------------------------------------
-	// 10. Today's brain (node, with libs/node built)
+	// 11. Today's brain (node, with libs/node built)
 	// -----------------------------------------------------------------------------------------------------------
 
 	async function runBrain() {
@@ -1403,7 +2097,7 @@ ${controls('k', 'Steps in the pair', 2, 9, 6)}
 	}
 
 	// -----------------------------------------------------------------------------------------------------------
-	// 11. Serving the visual (node)
+	// 12. Serving the visual (node)
 	// -----------------------------------------------------------------------------------------------------------
 
 	async function serve(open) {

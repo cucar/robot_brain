@@ -9,24 +9,25 @@ stands on every pixel, `laps` is the length, and `phase` is the angle: the angle
 loop. A corner is two calls of `line` and one more phase between them, the turn. A curve is a line whose phase
 turns as it goes, by the same rule and one more number, the bend. A shape holds each of its numbers as a share
 of a frame, and the call binds the frame. All of these are whole numbers. A line, an arc and a circle are
-drawn, and a line is turned and read back from its pixels, with no angle, no sine and no rounding.
+drawn and read back from their pixels, and a line is turned, with no angle, no sine and no rounding.
 
 **Why it matters.** Generalizing is refactoring. Functions that differ in one thing become one function with a
 variable there. That costs a little at each activation and saves entries in the dictionary. Shown plain lines
 and corners, today's machine builds one function for each colour, direction, slope, run length and corner.
 `line` and `corner` cover all of those, and every line and corner it has not seen yet. Shown circles, it
-learns every radius afresh (§10.6). A stroke with a bend covers every one of them, and a frame carries a whole
+learns every radius afresh (§10.7). A stroke with a bend covers every one of them, and a frame carries a whole
 shape to any size, rotation and slant (§11).
 
 **What stands behind it.** Every rule marked *Checked* below was run on every case of its kind, with no
-failure: 131,056 pixel patterns for single lines, 245,964 corners, 5,528 squares, 39,803 circles and 8,896
-ovals. One part of the arithmetic is not built: reading an arc back from its pixels (§10.5). The checks, the
-runs on today's machine and the pictures are one file beside this one,
-[algorithm-phases.js](algorithm-phases.js), with no dependencies:
+failure: 131,056 pixel patterns for single lines, 245,964 corners, 5,528 squares, 46,831 circles and 8,896
+ovals drawn, and 4,020 circles read back as one arc each. The arc reader agrees with brute force on every one
+of 7,992 drawn chains and on all 65,536 chains of five steps (§10.5). The checks, the runs on today's machine
+and the pictures are one file beside this one, [algorithm-phases.js](algorithm-phases.js), with no
+dependencies:
 
 ```
-node docs/algorithm-phases.js           the pictures, in a browser: a line, a corner, a square, a stroke with a bend, a face in a frame
-node docs/algorithm-phases.js check     every check quoted here, run again (about four seconds)
+node docs/algorithm-phases.js           the pictures, in a browser: a line, a corner, a square, a stroke with a bend, a face in a frame, an arc read back
+node docs/algorithm-phases.js check     every check quoted here, run again (about 17 seconds)
 node docs/algorithm-phases.js brain     lines, corners, circles and a face shown to today's machine (libs/node has to be built)
 ```
 
@@ -51,7 +52,8 @@ Every statement here carries one of five marks:
 7. [The line function](#7-the-line-function)
 8. [Corners](#8-corners)
 9. [Shapes and scaling](#9-shapes-and-scaling)
-10. [Curves: the stroke](#10-curves-the-stroke): a line that turns its own pair, arcs and circles
+10. [Curves: the stroke](#10-curves-the-stroke): a line that turns its own pair, arcs and circles, drawn and
+    read back
 11. [Frames and shares](#11-frames-and-shares): one shape at any size, rotation and slant
 12. [Variables and price](#12-variables-and-price)
 13. [What would change in the specification](#13-what-would-change-in-the-specification-proposed)
@@ -74,12 +76,13 @@ Appendices: [words used here](#appendix-a-words-used-here), [sources](#appendix-
 | Reading | one whole-number test per pixel. The call holds the simplest phase that fits and stops at a corner (§6) | Checked, 131,056 patterns |
 | The corner | `line —(turn)— line`. The turn is a pair of whole numbers, read as the simplest one that fits (§8) | Checked, 245,228 corners |
 | The square | `line`, turn 2, four laps. It closes exactly at every rotation (§9) | Checked, 5,528 squares |
-| The stroke | a line whose pair turns by each step it takes, times a whole-number bend. Bend 0 is the line, any other bend an arc (§10) | Checked, 8,496 lines and 39,803 circles |
+| The stroke | a line whose pair turns by each step it takes, times a whole-number bend. Bend 0 is the line, any other bend an arc (§10) | Checked, 8,496 lines and 46,831 circles |
 | The circle | a stroke with a bend, left to run, comes back exactly. Four equal quarters: `quarter`, turn 2, four laps (§10.2) | Checked |
-| Reading an arc | the pixels hold the radius. The reader is known mathematics and is not built (§10.5) | Open |
+| Reading an arc | each step read cuts the room left for the centre with straight lines. The call stops at the pixel no circle fits, and holds the simplest circle that does (§10.5) | Checked against brute force, and on 4,020 whole circles |
+| A curve as strokes | a chain of pixels read as lines and arcs, each taking every step it can. A closed chain of equal parts is laps of one part (§10.6) | Run on 15 drawn shapes. Which split to hold is Open |
 | The frame | a shape holds its numbers as shares of one pair or two. A turned, scaled or slanted copy has the same shares (§11) | Checked as arithmetic. Reading in a frame is Proposed |
 | Scaling | a side ratio and a turn are one ratio of two pairs (§9.2): a share of a frame of one pair (§11.2) | Checked as arithmetic. Reading it is Open |
-| Today's machine | 18 functions for the lines and 4 threads for the corners that `line` and `corner` cover (§2). 43 functions for six circles (§10.6). None for a face whose parts do not touch (§11.7) | Seen |
+| Today's machine | 18 functions for the lines and 4 threads for the corners that `line` and `corner` cover (§2). 43 functions for six circles (§10.7). None for a face whose parts do not touch (§11.7) | Seen |
 | Price | a number left open costs one binding, like any argument (§12) | Decided |
 | Getting there | the phase opens when two loops differ only in their offset: R52, widened (§13) | Proposed |
 | Real strokes | thick and shaded ones (§15) | Open |
@@ -97,8 +100,10 @@ The line of thought, in order:
 7. A shape is a loop of lines whose phase advances by the turn at every lap.
 8. A curve is a line whose pair turns by each step it takes. The bend is how fast. Left to run, it is a
    circle.
-9. A shape's numbers are shares of a frame. Turning, scaling and slanting the shape change the frame and
-   nothing else.
+9. Reading a curve is the same rule backwards. Each step says of one point that it is inside the circle or
+   outside it, and that leaves the centre less room, cut by straight lines.
+10. A shape's numbers are shares of a frame. Turning, scaling and slanting the shape change the frame and
+    nothing else.
 
 ---
 
@@ -933,7 +938,9 @@ then                        w = w + g·(s turned a quarter)
 ```
 
 On a tie the step that leaves the pixel outside the curve is taken. For a line that is the step in
-direction `k`.
+direction `k`. A pair that lies exactly on a ring direction has that direction as one candidate. The other is
+the next direction the way the stroke bends: one further round for a line and for a stroke to the left, one
+back for a stroke to the right.
 
 - **Bend 0 is the line of §4.** The pair never changes. `H` rises by `2a` at a step in direction `k` and falls
   by `2(b − a)` at a turned step. That is the remainder of §4, doubled and centred on 0: it stays between
@@ -944,6 +951,9 @@ direction `k`.
   where the pair, turned a quarter and divided by the bend, points from the pixel. So bend 1 puts the centre
   on a pixel, bend 2 on a half pixel, and bend `g` on a grid `g` times finer than the pixels.
 - **A positive bend goes round the way the ring is numbered**, to the left. A negative bend goes to the right.
+- **Left and right are mirror images.** The stroke with pair `(−x, y)`, bend `−g` and remainder `−H` is the
+  stroke with pair `(x, y)`, bend `g` and remainder `H` seen in a mirror, step for step: 14,416 pairs of whole
+  circles and 43,988 pairs of strokes of 24 laps, none differing.
 - **What the numbers are.** The pair is the spoke from the centre to the pixel, turned a quarter and
   multiplied by the bend. The remainder is the bend times how far the pixel is off the true circle, in
   squared distance. Nearest 0 is nearest the curve, as it is for a line.
@@ -985,11 +995,11 @@ A stroke with a bend, left to run, comes back to its first pixel.
 ```
 
 - **It comes back exactly:** on its first pixel, with the pair and the remainder it started with. Every radius
-  squared from 1 to 3,600 about a pixel, 14,399 circles about a pixel corner, and 21,804 more from every
-  start pair up to 30 each way at bends 1, 2, 3, 5, −1 and −2: no failure.
+  squared from 1 to 3,600 about a pixel, 14,399 circles about a pixel corner, and 28,832 more from every
+  start pair up to 30 each way at bends 1, 2, 3 and 5, to the left and to the right: no failure.
 - **Bend 1 about a pixel is the classic circle.** For radius 1 to 120 the pixels are those of the midpoint
-  circle, and none is more than half a pixel from the true circle. From any start pair, at any of the six
-  bends, the furthest pixel is 0.49 to 0.63 of a pixel off.
+  circle, and none is more than half a pixel from the true circle. From any start pair, at any of those
+  bends, the furthest pixel is 0.49 to 0.56 of a pixel off, the same to the right as to the left.
 - **Four equal quarters.** Each quarter is the one before, two ring places on, in every circle about a pixel
   or a pixel corner. So a circle is a loop of the same kind as the square of §9.1:
 
@@ -1081,36 +1091,216 @@ What changes between strokes decides the shape. The pair turns once at a corner 
 turn after every side of a square (§9.1). The bend changes sign in the middle of an S.
 
 A digit would be a short thread of strokes: a 1 is a line, a 7 is two lines and a turn, a 0 is an oval, a 3 is
-two arcs with a corner between them. None of this has been run.
+two arcs with a corner between them. Drawn shapes of this kind are read back as such threads in §10.6. No
+digit of MNIST has been read.
 
-## 10.5 Reading an arc (Open)
+## 10.5 Reading an arc (Checked)
 
-Drawing is settled. Reading, the arc's counterpart of §6, is not built.
+The arc's counterpart of §6. A call reads a stroke one step at a time, holds every circle that is still
+possible, and stops at the first pixel no circle fits. Neither the centre nor the radius is known beforehand.
+Panel 6 of the pictures shows it at work.
 
-- **A circle the machine already holds** is one test for each pixel: is this the step the rule takes?
-- **The pixels hold the radius.** Brute force over every circle about a pixel that passes through the first
-  pixel and draws exactly the steps read, from every start in one quarter:
+**What one step says.** The rule of §10.1 has a plain meaning. Of its two candidate steps, one leads to a
+pixel further out and the other to that pixel's neighbour, one place inward. Take the point half way between
+those two pixels:
 
-  | Radius drawn | Steps read | Radius of the circles that fit, middle case | Widest case | Also a straight line |
-  |---|---|---|---|---|
-  | 10 | 8 | 7.8 to 22.9 | no limit | 2 of 14 starts |
-  | 10 | 13 | 9.1 to 11.5 | to 12.6 | none |
-  | 10 | 21 | 10.0 to 10.2 | to 10.2 | none |
-  | 20 | 13 | 16.8 to 33.2 | no limit | none |
-  | 20 | 21 | 19.9 to 21.4 | to 24.4 | none |
-  | 20 | 34 | 19.9 to 20.1 | to 21.4 | none |
+```
+the outer step is taken      exactly when that point is inside the circle of radius squared R² − 1/4, or on it
+```
 
-  The radius drawn fits every time. A third of the way round fixes the radius to one or two parts in a
-  hundred in the middle case. Circles about a point that is not a pixel were not searched, so the true ranges
-  are somewhat wider.
-- **The lines read on the way are not enough.** Take only the lines of §10.3 and ask which centres agree with
-  every one of them. The radius stays loose: at radius 20, four lines over 30 pixels leave 15.3 to 28.9. The
-  reader has to work on the steps themselves.
-- **The reader is known mathematics** (Appendix B). Each step read is one straight cut in three numbers, the
-  two of the centre and one for the radius, where the line reader of §6 cuts in two. It has not been built or
-  checked here.
+So each step read says of one point that it is **inside**, or that it is **outside**. The first pixel says it
+of two more. A stroke starts on the pixel of its row or column that the circle passes nearest, so the point
+half a pixel inward of the first pixel is inside, and the point half a pixel outward of it is outside.
 
-## 10.6 What today's machine builds for circles (Seen)
+**What that leaves for the centre.** Some radius puts every inside point inside and every outside point
+outside exactly when every inside point is nearer the centre than every outside point. "Nearer to this point
+than to that one" is one side of a straight line: the line half way between the two points. So the **room**
+left for the centre is cut out by straight lines, and each step read cuts it again. The radius is not held.
+At any centre still possible, it is whatever lies between the furthest inside point and the nearest outside
+point.
+
+**Cases.** Which two steps are the candidates depends on the octant of the pair, and the pair is the spoke
+from the centre turned a quarter. The reader does not know the centre. So it holds one **case** for each run
+of octants the pairs at the pixels could have been in. Along an arc the octant stays, or moves on by one, so
+at each step a case becomes two at most, and a case ends when its room is cut away. Within a case each pixel
+adds two more lines: the centre has to lie where that pixel's pair is in that octant.
+
+**What the call holds.**
+
+| Held | What it is |
+|---|---|
+| The way round | left or right. An arc to the left and an arc to the right are read by two calls |
+| The cases | 17 at most at any time, in every run below |
+| In each case, the room | an area with straight sides, a stretch of one line, or a single point |
+| In each case, the points that still matter | a point is dropped when another says more wherever the centre can still be |
+
+Every test is the sign of a whole number worked out from three lines, as a line's test is the sign of a cross
+product. The numbers stay small. In a separate run over whole circles up to radius 60, 340 steps, the largest
+was 3.7 × 10⁹.
+
+**Read step by step.** The circle of radius 10 about a pixel, from its rightmost pixel. *Radius left* is a
+bound: no circle still possible is smaller than the first number or larger than the second. The *simplest
+circle* is the one the call would name: the smallest bend that has a centre left on its grid, then the
+shortest pair, then the remainder nearest 0.
+
+```
+step      cases   radius left      a line still fits   simplest circle: pair, bend, remainder, and its radius
+ 1  ↑       2     0.5 and up       yes                 (0, 1),  1, −1      1.41
+ 2  ↑       3     1.2 and up       yes                 (1, 1),  1,  0      1.41
+ 3  ↑       4     1.8 and up       yes                 (1, 3),  1, −1      3.32
+ 4  ↖       3     1.8 and up       yes                 (1, 3),  1, −1      3.32
+ 5  ↑       3     3.6 and up       yes                 (1, 5),  1, −3      5.39
+ 6  ↖       3     4.1 and up       no                  (1, 6),  1,  0      6.08
+ 7  ↖       6     4.9 to 26.9      no                  (1, 7),  1,  0      7.07
+ 8  ↖       6     5.9 to 20.6      no                  (1, 8),  1,  0      8.06
+ 9  ↖       7     7.1 to 19.6      no                  (1, 9),  1,  4      8.83
+10  ←       6     7.1 to 14.6      no                  (1, 9),  1,  4      8.83
+11  ↖       6     8.2 to 14.6      no                  (1, 9),  1,  4      8.83
+12  ←       6     8.2 to 14.4      no                  (1, 9),  1,  4      8.83
+13  ←       6     8.2 to 13.4      no                  (1, 9),  1,  4      8.83
+14  ←       8     8.2 to 12.9      no                  (1, 9),  1,  4      8.83
+15  ←      10     8.5 to 12.5      no                  (1, 9),  1,  4      8.83
+16  ←       9     8.8 to 12.4      no                  (0, 10), 1,  0     10.00
+17  ←       8     9.2 to 12.4      no                  (0, 10), 1,  0     10.00
+18  ↙       6     9.2 to 11.1      no                  (0, 10), 1,  0     10.00
+19  ←       6     9.4 to 11.1      no                  (0, 10), 1,  0     10.00
+20  ↙       6     9.4 to 10.9      no                  (0, 10), 1,  0     10.00
+21  ↙       6     9.4 to 10.7      no                  (0, 10), 1,  0     10.00
+22  ↙       8     9.4 to 10.7      no                  (0, 10), 1,  0     10.00
+23  ↙       8     9.7 to 10.7      no                  (0, 10), 1,  0     10.00
+24  ↓       8     9.7 to 10.6      no                  (0, 10), 1,  0     10.00
+```
+
+- **Step 6 is where a line stops fitting.** A call of `line` ends there. The arc goes on.
+- **From step 7 the radius has an upper limit**, and it closes in from both sides.
+- **From step 16 the simplest circle is the circle drawn:** pair `(0, 10)`, bend 1, remainder 0. That is two
+  sevenths of the way round.
+
+**The reader agrees with brute force.** Strokes of 5, 8 and 14 steps were drawn from every centre whose
+coordinates are whole pixels, halves or thirds, 2.5 to 7 pixels from the first pixel, both ways round, from
+every start remainder that keeps the first pixel the nearest of its row or column. The 14-step strokes have
+centres on whole and half pixels, up to 6 pixels off.
+
+| Steps | Strokes drawn | Different chains | The remainders that draw a chain are not the range read at that centre | A centre draws a chain and is left out | A centre is kept and does not draw it |
+|---|---|---|---|---|---|
+| 5 | 175,584 | 728 | 0 | 0 | 0 |
+| 8 | 175,584 | 3,768 | 0 | 0 | 0 |
+| 14 | 26,528 | 3,496 | 0 | 0 | 0 |
+
+- **Chains that are not arcs are refused.** Every chain of 5 steps over the 8 directions was read both ways
+  round: 65,536 readings. A circle fits 1,328 of them. Against the same centres, none is left out and none is
+  kept that does not draw the chain.
+- **Larger circles, against a second brute force.** It is written apart from the reader and works from the
+  pairs. 297 stretches of circles of radius 10, 20 and 33 were tried at every centre on a pixel within reach,
+  8,676,072 centres. One or the other finds a circle at 2,742 of them, and they give the same radii at every
+  one.
+
+**Whole circles read as one arc.** 4,020 circles, 221,456 steps, the longest 340 steps.
+
+| Circles | Number | Not read as one arc | Own circle not among those kept |
+|---|---|---|---|
+| About a pixel, every radius squared from 4 to 150 | 147 | 0 | 0 |
+| About a pixel, every 7th radius squared from 151 to 3,600 | 493 | 0 | 0 |
+| Bend 2, every start pair of radius 3 to 7 | 504 | 0 | 0 |
+| Bend 3, the same | 1,124 | 0 | 0 |
+| Bends −1, −2 and −3, the same | 124, 504 and 1,124 | 0 | 0 |
+
+For each of the first 147, the simplest circle read has the centre drawn.
+
+**How fast the radius is fixed.** Stretches cut from a circle about a pixel, one starting on every pixel of
+its round: 2,120 stretches. The circle drawn is among those kept in every one. The whole table is in §14.
+
+| Radius drawn | Steps read | Part of the round | Radius left, middle case | Widest case | A line also fits | The simplest circle has the centre drawn |
+|---|---|---|---|---|---|---|
+| 5 | 7 | 0.25 | 3.6 to 8.9 | 3.3 to 11.3 | none | 16 of 28 |
+| 5 | 10 | 0.36 | 4.3 to 6.1 | 4.1 to 7.2 | none | 28 of 28 |
+| 10 | 8 | 0.14 | 6.3 to 26.4 | 4.9 and up | 8 of 56 | none of the other 48 |
+| 10 | 13 | 0.23 | 8.5 to 13.4 | 7.6 to 13.8 | none | 24 of 56 |
+| 10 | 21 | 0.38 | 9.5 to 10.7 | 9.4 to 11.0 | none | 56 of 56 |
+| 20 | 21 | 0.19 | 17.8 to 22.9 | 17.2 to 26.7 | none | 64 of 112 |
+| 20 | 34 | 0.30 | 19.3 to 20.7 | 19.2 to 22.2 | none | 112 of 112 |
+| 40 | 34 | 0.15 | 37.9 to 41.4 | 36.0 to 46.9 | none | 112 of 228 |
+| 40 | 55 | 0.24 | 39.6 to 40.4 | 39.1 to 40.6 | none | 228 of 228 |
+
+- **A larger circle needs a smaller part of itself:** 10 steps of 28 at radius 5, 21 of 56 at radius 10, 34 of
+  112 at radius 20, and 55 of 228 at radius 40 bring the simplest circle to the centre drawn every time.
+- **The circle held draws the steps again.** In all 2,092 stretches that no line fits, the simplest circle
+  read, drawn by the rule of §10.1, gives the same steps.
+- **Short stretches are lines too.** At radius 10, 8 of the 56 stretches of 8 steps also read as a line. From
+  13 steps on, none does.
+
+**Wrong steps.** 17,699 arcs of 6 to 35 steps were drawn at random and given up to two wrong steps each.
+A circle still fits 7,875 of them. A simplest circle is found for 7,769, and it draws the changed steps again
+in every one. For the other 106 a circle fits, but no centre is found on a grid up to bend 12.
+
+**Where the reader is narrower than the drawing rule.** About a centre that is not on a pixel, the rule of
+§10.1 now and then passes through a pixel that is not the nearest of its row or column: just over half a
+pixel off, next to where the octant changes. A stretch that starts on such a pixel still reads as an arc. The
+circle that drew it is not among those kept.
+
+| Bend | Circles | Quarter rounds, one from every pixel | No circle fits | The circle drawn is among those kept | First pixel not the nearest of its row or column |
+|---|---|---|---|---|---|
+| 1 | 124 | 3,568 | 0 | 3,568 | 0 |
+| 2 | 504 | 14,800 | 0 | 14,784 (99.89%) | 16 |
+| 3 | 1,124 | 33,008 | 0 | 32,884 (99.62%) | 124 |
+| −2 | 504 | 14,800 | 0 | 14,784 (99.89%) | 16 |
+
+**The lines read on the way are not enough.** Take only the lines of §10.3 and ask which centres agree with
+every one of them. The radius stays loose: at radius 20, four lines over 30 pixels leave 15.3 to 28.9, where
+the arc reader, on 34 steps, leaves 19.3 to 20.7. The reader has to work on the steps themselves.
+
+**What it does not do.**
+
+- **Ovals.** Only plain circles are read as one stroke. An oval reads as two arcs or more (§10.6).
+- **Radius 1.** Its four steps each turn a quarter, and the octant moves on by two. Circles about a pixel
+  read as one arc from radius 2 up. The brute-force runs start at radius 2.5.
+- **Thick strokes and pixels out of order**, as for lines (§15).
+
+It is also more to hold than a line's four pixels: up to 17 cases, each with its room.
+
+## 10.6 A curve read as strokes
+
+A chain of pixels is read as strokes, each taking every step it can. Three calls read side by side from the
+same pixel: a line (§6), an arc to the left and an arc to the right (§10.5). The one that gets furthest is
+the stroke, a line when it gets as far as either arc. The next stroke starts on the pixel after it.
+
+Fifteen drawn shapes, read back. `check` prints each in full.
+
+| Drawn | Read as |
+|---|---|
+| A circle about a pixel: radius squared 9, 21, 25 and 100 | one arc all the way round, about the centre drawn |
+| An S: two half circles of radius 5 | an arc of 16 steps to the left, then one of 12 steps to the right, about the two centres drawn |
+| An S: two half circles of radius 12 | an arc of 37 steps to the left, then one of 31 to the right, about the two centres drawn |
+| A 3: a half circle of radius 4 over one of radius 5 | two arcs to the right, 12 and 14 steps: the two circles drawn, centre and radius |
+| A hook: 12 steps down, then a half circle of radius 4 | a line of 15 steps, then an arc of 9 about the centre drawn, radius 4 |
+| A square, 8 steps a side | 4 laps of one line of 8 steps, each lap 2 ring places on: §9.1 |
+| A square with round corners: sides of 8 steps, corners of radius 4 | 4 laps of one arc of 14 steps, radius 5.4 to 6.0, each lap 2 ring places on |
+| The same with sides of 20 steps and corners of radius 8 | 4 laps of a line of 24 steps and an arc of 7, each lap 2 ring places on |
+| An oval 18 by 12: the circle of the frame `(9, 0)` and `(0, 6)` | 2 laps of one arc of 22 steps, radius 10.1 to 10.4, each lap 4 ring places on |
+| A slanted oval: the circle of the frame `(6, 0)` and `(3, 6)` | 2 laps of two arcs, 11 and 7 steps, each lap 4 ring places on |
+| A line at `0 + 2/5`, 20 steps | one line at `0 + 2/5` |
+| A corner: a line at `0 + 1/3`, then the same a quarter turn on | two lines, at `0 + 1/3` and `2 + 1/3` |
+
+- **Every arc read draws its own steps again**, from the simplest circle held for it. (Checked, on these.)
+- **A closed chain has no first pixel.** When one stroke goes all the way round, that is the reading. When
+  the chain is 4 or 2 equal parts, each the one before turned round the ring, one part is read and the rest
+  are laps of it. The reading starts on the first pixel that leaves the fewest strokes. This is the loop of
+  §9.1, found from the pixels: the square comes out as `line`, turn 2, four laps.
+- **Small shapes read simpler than they were drawn.** The round-cornered square 16 pixels across was drawn
+  as four lines and four quarter circles. Half a side, a corner and half the next side are also, pixel for
+  pixel, one arc of radius 5.85. So it reads as four arcs where it was drawn as eight strokes. The oval of 18
+  by 12 is two arcs of radius 10.3 in the same way. Both descriptions draw the same pixels, and the reading is
+  the shorter one.
+- **The first stroke takes the joint.** In the S of radius 5 the first arc takes 16 steps where 14 were
+  drawn. The two flat steps after the joint fit both circles: they are a zone, as at a corner (§8.3). The
+  second arc is read from the 12 steps left. The circle held for it has the centre drawn, and radius 5.29
+  where 5 was drawn. The hook's line takes 3 steps of its curve the same way.
+
+**Open: which split to hold.** Each stroke taking all it can gives the fewest strokes from where it starts.
+It is not the only split, and it puts the joints late. Who covers a zone is open question 4, now for arcs
+too.
+
+## 10.7 What today's machine builds for circles (Seen)
 
 One machine, set up as in §2, with only the circle's own pixels on the board. Circles of radius 3, 4, 5, 6, 8
 and 10 in one colour, each shown 8 times at shifted places, then each once more, then radius 7 and 9 for the
@@ -1384,7 +1574,7 @@ the price and not run. It comes after the general function.
 | A relation between two calls | a lap on each side and an offset: `#14@l3 → #15@l0 [+1,+0]` | one pair seen from another: the turn, the ratio and the place of one call in the frame of the other (§11) |
 | A call's arguments | neurons | also a frame, one pair or two, bound by the first parts read and narrowed by the rest (§11.6) |
 | The test of a learned number | the relation's offset matches or it does not | the number lies inside the range read: two cross products (§8.4) |
-| A call's tip | `phase_id`, `lap`, `step` | for a `step` relation the call also holds the reader of §6.1 |
+| A call's tip | `phase_id`, `lap`, `step` | for a `step` relation the call also holds the reader of §6.1, and for a stroke with a bend the cases of §10.5 |
 | D38, D41, D44, variables | an open node: a neuron | a variable may also be a number: a lap count, a phase or a turn |
 | D12, D54, price | `1` for each bound variable argument | unchanged: an open number is an argument |
 | D13, pose | a pose, a neuron with its `phase_id` and lap, is a name and costs nothing | the length of a call, left open, is a binding (§12.2); the start remainder stays part of the pose (§12.3) |
@@ -1414,6 +1604,8 @@ Steps 3 and 5 are what is expected. Neither has been run.
   offset. Each of those is a share of a frame instead.
 - **One stroke function at the bottom.** A pair, a remainder and a bend. Lines, arcs and circles are its
   calls.
+- **Two readers in a call's tip.** A line's is four pixels and one test (§6). An arc's is up to 17 cases,
+  each with the room left for the centre, and tests of the same kind (§10.5).
 - **One test everywhere.** A learned number is tested against the range read, by cross products. A line's
   phase, a corner's turn and a part's place in a frame all use it.
 - **Every call binds a frame and pays for it:** two numbers, or four.
@@ -1550,10 +1742,17 @@ stretches read as a line on the way (up to 26 steps): 16872; differing from brut
 | 2 | 3,676 | 0 | 0.493 |
 | 3 | 3,612 | 0 | 0.515 |
 | 5 | 3,416 | 0 | 0.557 |
-| −1 | 3,712 | 0 | 0.518 |
-| −2 | 3,676 | 0 | 0.631 |
+| −1 | 3,712 | 0 | 0.496 |
+| −2 | 3,676 | 0 | 0.493 |
+| −3 | 3,612 | 0 | 0.515 |
+| −5 | 3,416 | 0 | 0.557 |
 
-That is 21,804 circles, and 39,803 with the two rows above.
+That is 28,832 circles, and 46,831 with the two rows above.
+
+| A stroke to the right against the mirror image of the stroke to the left, bends 1, 2, 3 and 5 | Pairs | Not mirror images |
+|---|---|---|
+| Whole circles from remainder 0, every start pair up to 30 each way | 14,416 | 0 |
+| 24 laps from every remainder within a pixel of the circle, start pairs up to 12 each way | 43,988 | 0 |
 
 **Circles read by the line reader.** Radius 2 to 200 about a pixel. The table of §10.3 is printed in full.
 
@@ -1572,8 +1771,42 @@ That is 21,804 circles, and 39,803 with the two rows above.
 | 8 | 176 | 984 | exactly | 0.941 |
 | 13 | 464 | 4,248 | exactly | 0.942 |
 
-The two tables of §10.5 are printed too: what a stretch of a circle says of its radius, and what the lines
-alone say.
+Two more tables are printed: what a stretch of a circle says of its radius among circles about a pixel alone,
+by brute force, and what the lines alone say (§10.5).
+
+**Arcs read back** (§10.5). The tables of §10.5 are printed in full: the reader against brute force at every
+centre on whole, half and third pixels, every chain of five steps, the second brute force at radius 10, 20 and
+33, whole circles, quarter rounds at finer bends, and arcs with wrong steps. The whole table of stretches:
+
+| Radius drawn | Steps read | Part of the round | The circle drawn is kept | A line also fits | Radius left, middle case | Widest case | The simplest circle has the centre drawn | It draws the steps again |
+|---|---|---|---|---|---|---|---|---|
+| 5 | 4 | 0.14 | 28 of 28 | 20 of 28 | 2.1 and up | 1.8 and up | 0 of 8 | 8 of 8 |
+| 5 | 7 | 0.25 | 28 of 28 | 0 | 3.6 to 8.9 | 3.3 to 11.3 | 16 of 28 | 28 of 28 |
+| 5 | 10 | 0.36 | 28 of 28 | 0 | 4.3 to 6.1 | 4.1 to 7.2 | 28 of 28 | 28 of 28 |
+| 5 | 14 | 0.50 | 28 of 28 | 0 | 4.7 to 5.8 | 4.6 to 5.8 | 28 of 28 | 28 of 28 |
+| 5 | 28 | 1.00 | 28 of 28 | 0 | 4.9 to 5.3 | 4.9 to 5.3 | 28 of 28 | 28 of 28 |
+| 10 | 8 | 0.14 | 56 of 56 | 8 of 56 | 6.3 to 26.4 | 4.9 and up | 0 of 48 | 48 of 48 |
+| 10 | 13 | 0.23 | 56 of 56 | 0 | 8.5 to 13.4 | 7.6 to 13.8 | 24 of 56 | 56 of 56 |
+| 10 | 21 | 0.38 | 56 of 56 | 0 | 9.5 to 10.7 | 9.4 to 11.0 | 56 of 56 | 56 of 56 |
+| 10 | 28 | 0.50 | 56 of 56 | 0 | 9.8 to 10.5 | 9.8 to 10.6 | 56 of 56 | 56 of 56 |
+| 10 | 56 | 1.00 | 56 of 56 | 0 | 10.0 to 10.3 | 10.0 to 10.3 | 56 of 56 | 56 of 56 |
+| 20 | 13 | 0.12 | 112 of 112 | 0 | 14.4 to 34.8 | 12.4 and up | 8 of 112 | 112 of 112 |
+| 20 | 21 | 0.19 | 112 of 112 | 0 | 17.8 to 22.9 | 17.2 to 26.7 | 64 of 112 | 112 of 112 |
+| 20 | 34 | 0.30 | 112 of 112 | 0 | 19.3 to 20.7 | 19.2 to 22.2 | 112 of 112 | 112 of 112 |
+| 20 | 56 | 0.50 | 112 of 112 | 0 | 19.8 to 20.2 | 19.8 to 20.2 | 112 of 112 | 112 of 112 |
+| 20 | 112 | 1.00 | 112 of 112 | 0 | 19.9 to 20.1 | 19.9 to 20.1 | 112 of 112 | 112 of 112 |
+| 40 | 21 | 0.09 | 228 of 228 | 0 | 34.3 to 48.0 | 25.4 to 70.0 | 8 of 228 | 228 of 228 |
+| 40 | 34 | 0.15 | 228 of 228 | 0 | 37.9 to 41.4 | 36.0 to 46.9 | 112 of 228 | 228 of 228 |
+| 40 | 55 | 0.24 | 228 of 228 | 0 | 39.6 to 40.4 | 39.1 to 40.6 | 228 of 228 | 228 of 228 |
+| 40 | 114 | 0.50 | 228 of 228 | 0 | 39.9 to 40.1 | 39.9 to 40.1 | 228 of 228 | 228 of 228 |
+| 40 | 228 | 1.00 | 228 of 228 | 0 | 40.0 to 40.0 | 40.0 to 40.0 | 228 of 228 | 228 of 228 |
+
+The radius left is a bound worked out from the corners of the room. Against every circle found on the grids
+of bends 1 to 6, in a separate run of 163 stretches, no circle lay outside it, and it was wider than they
+were by 0.29 at most below and 0.44 above.
+
+**Curves read as strokes** (§10.6). The fifteen shapes are printed stroke by stroke, with the circle held for
+each arc.
 
 **Frames.**
 
@@ -1588,9 +1821,11 @@ alone say.
 | The face: the outline does not close, or the mouth does not end on its far share | 10 frames | 0 |
 
 **What the checks do not cover.** Every line in them is one pixel wide and of one colour, and its pixels are
-given to the reader in order along the stroke. No turn sharper than three eighths was drawn. Arcs, ovals and
-the face were drawn and not read back: there is no arc reader yet (§10.5), and no reader of frames (§11.6).
-Nothing was run inside the machine.
+given to the reader in order along the stroke. No turn sharper than three eighths was drawn. The arc reader
+was held against brute force for centres on whole, half and third pixels, 2.5 to 7 pixels off, and for centres
+on a pixel up to radius 33. Whole circles were read up to radius 60. Ovals are read as arcs, not as one
+stroke, and the face was drawn and not read back: there is no reader of frames (§11.6). Nothing was run inside
+the machine.
 
 ---
 
@@ -1618,11 +1853,12 @@ Nothing was run inside the machine.
 10. **Time.** A line in time and value is a trend, and only the half of the ring that goes forward in time
     exists. Not examined.
 11. **More than two axes.** Directions in space form a sphere, not a ring. Not examined.
-12. **The arc reader** (§10.5). Drawing an arc is checked. Reading one, with the radius not known beforehand,
-    is not built. It is known mathematics: each step read is one straight cut in the centre and the radius.
+12. **Which split of a curve to hold** (§10.6). Each stroke taking every step it can is one split of several.
+    It puts the joints late, and at small sizes it reads a line, a corner arc and a line as one arc. The
+    steps at a joint that both strokes fit are a zone, as in question 4.
 13. **When the bend opens.** A circle read as lines is a thread of line calls whose phases advance (§10.3).
     The bend is what those advances have in common. The step from that thread to one stroke with a bend is
-    not worked out.
+    not worked out. The reader that the stroke then needs is §10.5.
 14. **Thick strokes, read by their outline.** Where ink meets ground is a closed curve one pixel wide, and the
     rules here read it as they stand: a thick 1 is a thin loop of two long lines and two short ends. Not
     tried. It is an alternative to the line of short lines of question 2.
@@ -1632,6 +1868,12 @@ Nothing was run inside the machine.
     apart, a place in the frame and a callee, would let one shape take another part in the same place. To be
     taken up after generalization.
 18. **A line whose pixels all differ** (§12.4). After the general function.
+19. **An oval as one stroke.** A plain circle is read as one arc (§10.5). The circle of a frame of two pairs
+    is drawn by the same rule (§11.4) and reads as two arcs or more. Reading it as one stroke means reading
+    the frame with it, and is not worked out.
+20. **The first pixel of an arc** (§10.5). The reader takes the first pixel to be the nearest of its row or
+    column to the circle. About a centre off the pixels, the drawing rule leaves that by a hair at 1 to 4
+    pixels in a thousand. Either the rule or the reader should give way.
 
 ---
 
@@ -1646,12 +1888,13 @@ Each step ends in a test on pictures the machine has not seen.
 | 3 | The corner thread with "its last lap" and the turn | The corners run of §2.2: one function where there are four threads. The corner at a rotation never shown is one call |
 | 4 | A loop of lines | A square of a size and rotation never shown is one call with three bindings |
 | 5 | Frames over threads of lines: each relation between two calls held as a pair seen from a pair (§11) | A shape of lines at a size, rotation and slant never shown is one call |
-| 6 | The bend, and the arc reader (§10) | A circle of a radius never shown is one call |
+| 6 | The bend, with the arc reader of §10.5 in a call's tip | A circle of a radius never shown is one call |
 | 7 | Strokes: thickness and shading (open questions 1 to 4 and 14) | MNIST strokes covered by few calls |
 | 8 | MNIST, 14×14, `--silent-black`, on images never shown | The neuron count stops growing with further showings, and digits not seen are recognized |
 
 Steps 1 to 4 are specified by this note. Step 5 is specified as arithmetic, and its reader is proposed
-(§11.6). Step 6 waits on the arc reader. Step 7 is not designed.
+(§11.6). Step 6 has its reader (§10.5). How the bend opens is not worked out (question 13). Step 7 is not
+designed.
 
 Lines, corners and frames come before the bend because small curves are polygons: a circle that a 14×14 board
 can hold reads as 4 to 8 lines, with one exception of 12 (§10.3).
@@ -1677,6 +1920,10 @@ can hold reads as 4 to 8 lines, with one exception of 12 (§10.3).
 | Stroke | a call that holds a pair, a remainder and a bend, and takes one step at each lap |
 | Bend | the whole number by which a stroke's pair turns at each step: 0 for a line |
 | Circle, oval | a stroke with a bend, run until it is back on its first pixel. An oval is the circle of a frame whose two pairs are not a quarter turn apart |
+| Way | the side a stroke with a bend goes round to: left for a positive bend, right for a negative one |
+| Inside point, outside point | a point half way between two pixels. A step read puts it inside the circle or outside it |
+| Room | what the steps read leave for the centre of an arc: an area with straight sides, a stretch of one line, or a point |
+| Case | one run of octants the pairs at an arc's pixels could have been in, with the room that goes with it |
 | Seen from | one pair seen from another: their dot product and their cross product, which say how far the one lies along the other and to its left |
 | Frame | one pair, or two, bound by a call. The function's numbers are shares of it |
 | Share | a pair or a point as seen from a frame: whole numbers over one whole number |
@@ -1700,7 +1947,10 @@ loops, is what this note adds.
   ellipses or hyperbolae with a digital plotter", The Computer Journal, 1967, and J. Bresenham, "A linear
   algorithm for incremental digital display of circular arcs", Communications of the ACM, 1977. Carrying the
   pair and turning it by each step is how it is written here, so that a line is the same rule with bend 0.
-- **Reading an arc** (§10.5): D. Coeurjolly, Y. Gérard, J.-P. Reveillès and L. Tougne, "An elementary
-  algorithm for digital arc segmentation", Discrete Applied Mathematics, 2004, and T. P. Nguyen and
-  I. Debled-Rennesson, "Arc segmentation in linear time", CAIP 2011.
+- **Reading an arc** (§10.5): the room left for the centre, cut by the lines half way between an inside and
+  an outside point, is the arc centre domain of D. Coeurjolly, Y. Gérard, J.-P. Reveillès and L. Tougne, "An
+  elementary algorithm for digital arc segmentation", Discrete Applied Mathematics, 2004. See also
+  T. P. Nguyen and I. Debled-Rennesson, "Arc segmentation in linear time", CAIP 2011. Taking the inside and
+  outside points from the stroke rule's own steps, one step at a time, with a case for each run of octants,
+  is how it is written here. That part was worked out for this note and rests on the checks of §10.5.
 - **Shares of two pairs** (§11.3) are affine coordinates. A slant multiplies every area by its determinant.
