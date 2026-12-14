@@ -447,7 +447,7 @@ fn test_board_window_keeps_the_last_t_frames() {
     // An edge lives only while both of its base activations stand inside the window.
     assert_eq!(board.edges.len(), 3);
     for e in board.edges.values() {
-        assert!(board.activations.contains_key(&e.base_a) && board.activations.contains_key(&e.base_b));
+        assert!(board.activations.contains_key(&e.a_base_activation_id) && board.activations.contains_key(&e.b_base_activation_id));
     }
     let listed: Vec<FrameNumber> = board.frames.iter().map(|f| f.no).collect();
     assert_eq!(listed, vec![5, 6, 7, 8]);
@@ -525,7 +525,7 @@ fn test_coordinate_shift_scrolls_space_like_time() {
     assert_eq!(columns(&brain, 3), vec![3, 4, 5], "nothing stands outside the window, seen or guessed");
     let board = brain.get_board();
     for e in board.edges.values() {
-        assert!(board.activations.contains_key(&e.base_a) && board.activations.contains_key(&e.base_b));
+        assert!(board.activations.contains_key(&e.a_base_activation_id) && board.activations.contains_key(&e.b_base_activation_id));
     }
 }
 
@@ -947,7 +947,7 @@ fn test_inline_merge_rewrites_history_board_and_reward_phases() {
         }
     }
     for e in board.edges.values() {
-        assert!(e.end_a.iter().chain(e.end_b.iter()).all(|s| !is_spliced(s.neuron_id)), "an edge stack names a spliced thread");
+        assert!(e.a_stack.iter().chain(e.b_stack.iter()).all(|s| !is_spliced(s.neuron_id)), "an edge stack names a spliced thread");
     }
 
     // The next laps are each covered by one call of the merged thread, and no function is added.
@@ -1450,13 +1450,13 @@ fn test_position_index_handles_full_half_partial_and_time_only_neighbors() {
     let board = brain.get_board();
     let strip_act = board.frames.back().unwrap().events[0];
     let strip_neighbors: Vec<Position> = board
-        .edges_by_act
+        .edges_by_activation
         .get(&strip_act)
         .map(|eids| {
             eids.iter()
                 .map(|eid| {
                     let e = board.edge(*eid).unwrap();
-                    let other = if e.base_a == strip_act { e.base_b } else { e.base_a };
+                    let other = if e.a_base_activation_id == strip_act { e.b_base_activation_id } else { e.a_base_activation_id };
                     board.act(other).unwrap().pos.clone()
                 })
                 .collect()

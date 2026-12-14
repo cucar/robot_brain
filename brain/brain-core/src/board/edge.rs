@@ -11,22 +11,22 @@ use crate::types::*;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Edge {
     pub id: EdgeId,
-    pub base_a: ActivationId,
-    pub base_b: ActivationId,
+    pub a_base_activation_id: ActivationId,
+    pub b_base_activation_id: ActivationId,
     pub offset: Offset,
-    pub end_a: Vec<ActivationState>,
-    pub end_b: Vec<ActivationState>,
+    pub a_stack: Vec<ActivationState>,
+    pub b_stack: Vec<ActivationState>,
 }
 
 impl Edge {
     #[inline]
     pub fn top_a(&self) -> &ActivationState {
-        self.end_a.last().expect("Edge.end_a non-empty")
+        self.a_stack.last().expect("Edge.end_a non-empty")
     }
 
     #[inline]
     pub fn top_b(&self) -> &ActivationState {
-        self.end_b.last().expect("Edge.end_b non-empty")
+        self.b_stack.last().expect("Edge.end_b non-empty")
     }
 
     /// Snapshot oriented as stored (`end_a -> end_b`, `+offset`).
@@ -34,8 +34,8 @@ impl Edge {
         EdgeSnapshot {
             edge_id: self.id,
             offset: self.offset.clone(),
-            end_a: self.end_a.iter().map(ActivationState::to_neuron_state).collect(),
-            end_b: self.end_b.iter().map(ActivationState::to_neuron_state).collect(),
+            end_a: self.a_stack.iter().map(ActivationState::to_neuron_state).collect(),
+            end_b: self.b_stack.iter().map(ActivationState::to_neuron_state).collect(),
         }
     }
 

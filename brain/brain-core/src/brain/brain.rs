@@ -231,7 +231,7 @@ impl Brain {
             if let Some(notifies) = self
                 .thalamus
                 .board
-                .add_base_activation(nid, facts.kind, activation_dimensions, pos, true)
+                .activate_base(nid, facts.kind, activation_dimensions, pos, true)
             {
                 base_count += 1;
                 prior_notifies.extend(notifies);
@@ -251,11 +251,11 @@ impl Brain {
                 continue;
             }
 
-            // A guess the sensor has since moved away from is rejected by `add_base_activation` (D9).
+            // A guess the sensor has since moved away from is rejected by `activate_base` (D9).
             if let Some(notifies) = self
                 .thalamus
                 .board
-                .add_base_activation(nid, facts.kind, activation_dimensions, pos, false)
+                .activate_base(nid, facts.kind, activation_dimensions, pos, false)
             {
                 base_count += 1;
                 prior_notifies.extend(notifies);

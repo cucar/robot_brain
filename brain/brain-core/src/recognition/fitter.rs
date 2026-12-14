@@ -39,7 +39,7 @@ fn find_best_matching_edge(
     forward: bool,
     exclude: &FxHashSet<ActivationId>,
 ) -> Option<(EdgeId, ActivationId, f32)> {
-    let eids = board.edges_by_act.get(&from_act)?;
+    let eids = board.edges_by_activation.get(&from_act)?;
     let mut best: Option<(EdgeId, ActivationId, f32)> = None;
     for &eid in eids {
         let Some(edge) = board.edges.get(&eid) else {
@@ -198,7 +198,7 @@ fn fit_closed_shape(
     // Helper: check if an active edge exists directly between two already-placed beads `u` and `v` for `rels[r_idx]`
     let match_between = |u_act: ActivationId, v_act: ActivationId, r_idx: usize| -> Option<(EdgeId, f32)> {
         let rel = &def.rels[r_idx];
-        let eids = board.edges_by_act.get(&u_act)?;
+        let eids = board.edges_by_activation.get(&u_act)?;
         let mut best: Option<(EdgeId, f32)> = None;
         for &eid in eids {
             let Some(edge) = board.edges.get(&eid) else {
@@ -439,7 +439,7 @@ pub(super) fn fit_extend_live_call(thalamus: &Thalamus, call_id: ActivationId) -
 
     // The edges of a covered Call stand on the Call that covers it at the apex.
     let apex = board.find_apex(call_id);
-    let eids = board.edges_by_act.get(&apex)?;
+    let eids = board.edges_by_activation.get(&apex)?;
 
     // Find best active edge touching `call_id` at its tip (`step == call.step`) whose stack, stripped of
     // the Call and of every Call covering it, matches `first_rel`
@@ -454,8 +454,8 @@ pub(super) fn fit_extend_live_call(thalamus: &Thalamus, call_id: ActivationId) -
         let snap = edge.snapshot();
         let ta = edge.top_a();
         let tb = edge.top_b();
-        let at_a = edge.end_a.iter().position(is_at_tip).filter(|&i| i >= 1);
-        let at_b = edge.end_b.iter().position(is_at_tip).filter(|&i| i >= 1);
+        let at_a = edge.a_stack.iter().position(is_at_tip).filter(|&i| i >= 1);
+        let at_b = edge.b_stack.iter().position(is_at_tip).filter(|&i| i >= 1);
         let (other_act, err_opt) = if let Some(i) = at_a {
             let stripped_a = &snap.end_a[..i];
             (tb.activation_id, match_oriented(first_rel, stripped_a, &snap.end_b, &snap.offset))
@@ -547,7 +547,7 @@ fn fit_extend_non_advancing_call(
     let board = &thalamus.board;
     let call = board.act(call_id)?;
     let k = def.rels.len();
-    let eids = board.edges_by_act.get(&call_id)?;
+    let eids = board.edges_by_activation.get(&call_id)?;
 
     let mut covered_phases: FxHashSet<PhaseId> = FxHashSet::default();
     for &cid in &call.covers {
@@ -732,7 +732,7 @@ fn find_closing_edge_to_call(
     forward: bool,
     already_used: &[(EdgeId, RelId, f32)],
 ) -> Option<(EdgeId, f32)> {
-    let eids = board.edges_by_act.get(&from_act)?;
+    let eids = board.edges_by_activation.get(&from_act)?;
     let mut best: Option<(EdgeId, f32)> = None;
     for &eid in eids {
         if already_used.iter().any(|&(u, _, _)| u == eid) {
@@ -819,7 +819,7 @@ pub fn find_and_fit(
 
         // 1. Self-Stripping live-Call notifications (D34): the Call on top of each end, and every
         //    covered Call beneath it, which extends under its cover when it is an advancing cycle.
-        for frame in edge.end_a.iter().chain(edge.end_b.iter()) {
+        for frame in edge.a_stack.iter().chain(edge.b_stack.iter()) {
             let Some(act) = board.act(frame.activation_id) else {
                 continue;
             };

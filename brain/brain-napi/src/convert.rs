@@ -199,7 +199,7 @@ pub(crate) fn describe_activation(
 
     let relations = if with_relations {
         board
-            .edges_by_act
+            .edges_by_activation
             .get(&a.id)
             .map(|eids| {
                 eids.iter()

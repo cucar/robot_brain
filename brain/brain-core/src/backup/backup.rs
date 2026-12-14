@@ -225,12 +225,12 @@ impl Brain {
         let mut edges_by_act: FxHashMap<ActivationId, Vec<EdgeId>> = FxHashMap::default();
         for edge in dump.edges {
             let eid = edge.id;
-            board.edge_by_base.insert((edge.base_a, edge.base_b), eid);
+            board.edge_by_base.insert((edge.a_base_activation_id, edge.b_base_activation_id), eid);
             edges_by_act.entry(edge.top_a().activation_id).or_default().push(eid);
             edges_by_act.entry(edge.top_b().activation_id).or_default().push(eid);
             board.edges.insert(eid, edge);
         }
-        board.edges_by_act = edges_by_act;
+        board.edges_by_activation = edges_by_act;
         // Rebuild `position_indexes` from restored base activations
         board.rebuild_position_indexes();
         self.thalamus.board = board;

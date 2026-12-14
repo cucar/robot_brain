@@ -52,12 +52,12 @@ impl Brain {
 
             // The edges of a covered Call stand on the Call that covers it at the apex.
             let apex = board.find_apex(call.id);
-            let Some(eids) = board.edges_by_act.get(&apex) else {
+            let Some(eids) = board.edges_by_activation.get(&apex) else {
                 continue;
             };
             for &eid in eids {
                 let touches = board.edge(eid).map_or(false, |e| {
-                    e.end_a.iter().chain(e.end_b.iter()).any(|f| f.activation_id == call.id)
+                    e.a_stack.iter().chain(e.b_stack.iter()).any(|f| f.activation_id == call.id)
                 });
                 if touches {
                     edges.push(eid);
@@ -175,7 +175,7 @@ impl Brain {
             probe_set.extend(extra_probe_edges.iter().copied());
         }
         for &aid in newly_act.iter().chain(extended_acts.iter()) {
-            if let Some(eids) = self.thalamus.board.edges_by_act.get(&aid) {
+            if let Some(eids) = self.thalamus.board.edges_by_activation.get(&aid) {
                 probe_set.extend(eids.iter().copied());
             }
         }
@@ -201,7 +201,7 @@ impl Brain {
             let nid = act.neuron;
             let phase = act.phase_id;
             let mut edges = Vec::new();
-            if let Some(eids) = self.thalamus.board.edges_by_act.get(&aid) {
+            if let Some(eids) = self.thalamus.board.edges_by_activation.get(&aid) {
                 for &eid in eids {
                     if let Some(snap) = self.thalamus.board.edge(eid).and_then(|e| e.snapshot_from(aid)) {
                         edges.push(snap);
