@@ -13,7 +13,7 @@ use crate::types::*;
 /// - `activations`: base leaves and covering interneuron Calls (a forest of trees whose roots are the apex).
 /// - `edges`: active radius-1 links between adjacent base leaves sitting under different apex trees.
 ///
-/// Everything below (`frames`, `edge_by_base`, `edges_by_act`, `unactivated`, `position_indexes`) is an index.
+/// Everything below (`frames`, `edges_by_activation`, `unactivated`, `position_indexes`) is an index.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Board {
     // ── Window geometry & policy ─────────────────────────────────────────────
@@ -40,8 +40,6 @@ pub struct Board {
     // ── Indexes over activations and edges ───────────────────────────────────
     /// Recent frame records in chronological order, used for listing, reward attribution, and pruning.
     pub frames: VecDeque<Frame>,
-    /// Chess-board uniqueness: `(canonical_base_a, canonical_base_b) -> EdgeId`.
-    pub edge_by_base: FxHashMap<(ActivationId, ActivationId), EdgeId>,
     /// Active edges indexed by the top-of-stack `ActivationId` on each end.
     pub edges_by_activation: FxHashMap<ActivationId, Vec<EdgeId>>,
     /// Newly created activations awaiting wave batch activation into their neurons' histories.
@@ -69,7 +67,6 @@ impl Board {
             activations: FxHashMap::default(),
             edges: FxHashMap::default(),
             frames: VecDeque::new(),
-            edge_by_base: FxHashMap::default(),
             edges_by_activation: FxHashMap::default(),
             unactivated: Vec::new(),
             position_indexes: FxHashMap::default(),
@@ -253,12 +250,9 @@ impl Board {
         prior_notifies: &mut Vec<(EdgeId, ActivationId)>,
     ) {
 
-        // Orient canonically (D6) and enforce chess-board uniqueness per `(a_id, b_id)` pair.
+        // Orient canonically (D6).
         let (a_base_activation_id, b_base_activation_id) =
             self.orient_pair(existing_activation_id, new_activation_id);
-        if self.edge_by_base.contains_key(&(a_base_activation_id, b_base_activation_id)) {
-            return;
-        }
 
         // Only `existing_activation_id` (when from frame `t - 1`) can already be covered by Calls;
         // `new_activation_id` was just created on frame `t` before Pass 1 and is always uncovered.
@@ -291,7 +285,6 @@ impl Board {
         self.next_edge_id += 1;
         let edge = Edge { id: eid, a_base_activation_id, b_base_activation_id, offset, a_stack, b_stack };
         self.edges.insert(eid, edge);
-        self.edge_by_base.insert((a_base_activation_id, b_base_activation_id), eid);
         self.edges_by_activation.entry(existing_top).or_default().push(eid);
         self.edges_by_activation.entry(new_activation_id).or_default().push(eid);
 
@@ -488,9 +481,7 @@ impl Board {
                     let snap = edge.snapshot();
                     absorbed.push(snap);
                     // Clean up board maps
-                    let (ba, bb) = (edge.a_base_activation_id, edge.b_base_activation_id);
                     self.edges.remove(&eid);
-                    self.edge_by_base.remove(&(ba, bb));
                 }
                 (Some(sa), None) => {
                     let other_act = edge.top_b().activation_id;
@@ -517,7 +508,6 @@ impl Board {
     /// Remove an active edge cleanly from all board maps.
     fn remove_edge(&mut self, eid: EdgeId) -> Option<Edge> {
         let edge = self.edges.remove(&eid)?;
-        self.edge_by_base.remove(&(edge.a_base_activation_id, edge.b_base_activation_id));
         let top_a = edge.top_a().activation_id;
         let top_b = edge.top_b().activation_id;
         if let Some(list) = self.edges_by_activation.get_mut(&top_a) {
@@ -679,9 +669,7 @@ impl Board {
                 let cut_b = edge.b_stack.iter().position(|f| f.activation_id == absorber).map_or(snap.end_b.len(), |i| i + 1);
                 snap.end_a.truncate(cut_a);
                 snap.end_b.truncate(cut_b);
-                let (ba, bb) = (edge.a_base_activation_id, edge.b_base_activation_id);
                 self.edges.remove(&eid);
-                self.edge_by_base.remove(&(ba, bb));
                 if let Some(list) = self.edges_by_activation.get_mut(&apex) {
                     list.retain(|&id| id != eid);
                 }
@@ -1054,7 +1042,6 @@ impl Board {
         self.activations.clear();
         self.frames.clear();
         self.edges.clear();
-        self.edge_by_base.clear();
         self.edges_by_activation.clear();
         self.unactivated.clear();
         self.position_indexes.clear();
