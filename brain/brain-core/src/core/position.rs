@@ -89,7 +89,7 @@ impl Position {
         Position::make(self.len(), |d| self.get(d).map(|v| v + offset[d]))
     }
 
-    /// The offset that leads from `other` to this position, carrying only the dimensions both positions share (D6).
+    /// The offset that leads from `other` to this position, carrying only the dimensions both positions share.
     pub fn minus(&self, other: &Position) -> Offset {
         let count = self.len().max(other.len());
         Offset::make(count, |d| match (self.get(d), other.get(d)) {

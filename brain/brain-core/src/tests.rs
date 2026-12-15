@@ -1470,7 +1470,7 @@ fn test_position_index_handles_full_half_partial_and_time_only_neighbors() {
 
 #[test]
 fn test_offset_shared_dimensions_and_coordinate_invariant_orientation() {
-    // 1. Position::minus carries only shared dimensions (D6): unshared dimensions are None, never 0.
+    // 1. Position::minus carries only shared dimensions: unshared dimensions are None, never 0.
     let p_2d = Position::make(3, |d| [Some(2), Some(5), Some(7)][d]);
     let p_1d = Position::make(3, |d| [Some(1), Some(4), None][d]);
     let p_0d = Position::make(3, |d| [Some(2), None, None][d]);
@@ -1484,7 +1484,7 @@ fn test_offset_shared_dimensions_and_coordinate_invariant_orientation() {
     assert!(!off_2d_1d.is_zero());
 
     // 2. orient_pair ignores unshared dimensions so pixel+cue associations orient identically at
-    //    (0, 0), positive (3, 2), and shifted negative (-2, -1) coordinates (D6, D11).
+    //    (0, 0), positive (3, 2), and shifted negative (-2, -1) coordinates.
     let mut brain = Brain::new(
         64,
         Policy::all_on(),

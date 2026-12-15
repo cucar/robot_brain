@@ -242,7 +242,7 @@ impl Board {
 
     /// Insert one canonical base edge between an already-present neighbor and a newly admitted base activation,
     /// lifting `existing_activation_id` if it already sits under Calls from frame `t - 1` and appending any
-    /// prior-end notification to `prior_notifies` (D18).
+    /// prior-end notification to `prior_notifies`.
     fn insert_base_edge(
         &mut self,
         existing_activation_id: ActivationId,
@@ -250,16 +250,13 @@ impl Board {
         prior_notifies: &mut Vec<(EdgeId, ActivationId)>,
     ) {
 
-        // Orient canonically (D6).
-        let (a_base_activation_id, b_base_activation_id) =
-            self.orient_pair(existing_activation_id, new_activation_id);
-
         // Only `existing_activation_id` (when from frame `t - 1`) can already be covered by Calls;
         // `new_activation_id` was just created on frame `t` before Pass 1 and is always uncovered.
         let existing_stack = self.build_stack_for_base(existing_activation_id);
         let existing_top = existing_stack.last().unwrap().activation_id;
         debug_assert_ne!(existing_top, new_activation_id, "new base activation cannot share a top Call");
 
+        // Create the new stack for the edge.
         let new_act = &self.activations[&new_activation_id];
         debug_assert!(new_act.covered_by.is_none() && !new_act.activated);
         let new_stack = vec![ActivationState {
@@ -270,15 +267,18 @@ impl Board {
             step: 0,
         }];
 
-        // Pair each stack with its canonical end and compute the direction-only offset `b - a`.
+        // Orient canonically to de-dupe, keeping each base activation paired with its stack.
+        let ((a_base_activation_id, a_stack), (b_base_activation_id, b_stack)) =
+            if self.is_canonical_order(existing_activation_id, new_activation_id) {
+                ((existing_activation_id, existing_stack), (new_activation_id, new_stack))
+            } else {
+                ((new_activation_id, new_stack), (existing_activation_id, existing_stack))
+            };
+
+        // Compute the direction-only offset `b - a` on shared activation dimensions.
         let offset = self.activations[&b_base_activation_id]
             .pos
             .minus(&self.activations[&a_base_activation_id].pos);
-        let (a_stack, b_stack) = if a_base_activation_id == existing_activation_id {
-            (existing_stack, new_stack)
-        } else {
-            (new_stack, existing_stack)
-        };
 
         // Allocate the edge and register it in primary state and both lookup indexes.
         let eid = self.next_edge_id;
@@ -294,14 +294,14 @@ impl Board {
         }
     }
 
-    /// Canonical edge orientation (D6): earlier time, then smaller spatial position on shared
-    /// dimensions, then smaller neuron, then smaller activation id.
-    fn orient_pair(&self, x_id: ActivationId, y_id: ActivationId) -> (ActivationId, ActivationId) {
+    /// Whether `x_id` precedes `y_id` in canonical edge orientation: earlier time, then
+    /// smaller spatial position on shared dimensions, then smaller neuron, then smaller activation id.
+    fn is_canonical_order(&self, x_id: ActivationId, y_id: ActivationId) -> bool {
         let x = &self.activations[&x_id];
         let y = &self.activations[&y_id];
 
         // Compare only the dimensions both endpoints share (via `y.pos - x.pos`), so unshared
-        // dimensions never leak raw coordinates into edge orientation (D6, D11).
+        // dimensions never leak raw coordinates into edge orientation.
         let diff = y.pos.minus(&x.pos);
         let shared_ord = (0..diff.len())
             .find_map(|d| match diff.get(d) {
@@ -316,12 +316,7 @@ impl Board {
             .then_with(|| x.neuron_id.cmp(&y.neuron_id))
             .then_with(|| x.id.cmp(&y.id));
 
-        // Return `(a, b)` with the smaller endpoint first.
-        if ord == std::cmp::Ordering::Less {
-            (x_id, y_id)
-        } else {
-            (y_id, x_id)
-        }
+        ord == std::cmp::Ordering::Less
     }
 
     /// Walk up a base activation's existing `covered_by` chain to construct its full lifted stack.
@@ -341,7 +336,7 @@ impl Board {
         let mut cur = base;
         while let Some(parent_state) = cur.covered_by {
 
-            // Every covering parent's bounds enclose its covered children (D9), so a live child's parent must be on the board.
+            // Every covering parent's bounds enclose its covered children, so a live child's parent must be on the board.
             let parent = self
                 .activations
                 .get(&parent_state.activation_id)

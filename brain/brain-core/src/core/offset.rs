@@ -3,7 +3,7 @@ use std::cmp::Ordering;
 use serde::{Deserialize, Serialize};
 
 /// An offset: the displacement from one position to another, one exact integer per shared
-/// activation dimension, time first (`d == 0`, D6).
+/// activation dimension, time first (`d == 0`).
 ///
 /// An entry is an exact integer, or `None` where the two endpoints do not share that dimension.
 /// Up to 4 dimensions (`t, x, y, z`) live inline on the stack with zero heap allocations.
@@ -106,7 +106,7 @@ impl Offset {
         (0..self.len()).all(|d| self[d] == 0)
     }
 
-    /// True iff every present component is in `{-1, 0, +1}` (direction-only touch-point offset, D6).
+    /// True iff every present component is in `{-1, 0, +1}` (direction-only touch-point offset).
     pub fn is_unit(&self) -> bool {
         (0..self.len()).all(|d| self[d].abs() <= 1)
     }
