@@ -27,7 +27,7 @@ fn can_extend_call(thalamus: &Thalamus, call_id: ActivationId) -> bool {
     let Some(call) = thalamus.board.act(call_id) else {
         return false;
     };
-    call.covered_by.is_none() || thalamus.def_of(call.neuron).map_or(false, |def| def.is_advancing_cycle())
+    call.covered_by.is_none() || thalamus.def_of(call.neuron_id).map_or(false, |def| def.is_advancing_cycle())
 }
 
 /// True iff every matched edge and target slot of `fit` is still active and uncovered,
@@ -100,7 +100,7 @@ fn commit_elected_fit(thalamus: &mut Thalamus, fit: CandidateFit, frame_no: Fram
         .iter()
         .filter_map(|&(aid, _, _)| {
             let a = thalamus.board.act(aid)?;
-            Some((a.neuron, a.row_seq?))
+            Some((a.neuron_id, a.row_seq?))
         })
         .collect();
 

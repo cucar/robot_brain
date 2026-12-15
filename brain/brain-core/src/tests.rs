@@ -663,7 +663,7 @@ fn test_a_call_weighs_its_height_against_a_base_voter() {
         .activations
         .values()
         .filter(|a| a.kind == NeuronKind::Inter && a.pos[0] as FrameNumber == fno && a.on_apex())
-        .map(|a| (a.neuron, a.phase_id, a.height))
+        .map(|a| (a.neuron_id, a.phase_id, a.height))
         .collect();
     assert_eq!(calls.len(), 1, "one Call stands over the alternation");
     let (call, phase, height) = calls[0];
@@ -932,11 +932,11 @@ fn test_inline_merge_rewrites_history_board_and_reward_phases() {
 
     // The board: no call of a spliced thread is left, and each live call of the third covers c, d, a, b itself.
     let board = brain.get_board();
-    assert!(board.activations.values().all(|x| !is_spliced(x.neuron)));
-    let calls: Vec<_> = board.activations.values().filter(|x| x.neuron == over).collect();
+    assert!(board.activations.values().all(|x| !is_spliced(x.neuron_id)));
+    let calls: Vec<_> = board.activations.values().filter(|x| x.neuron_id == over).collect();
     assert_eq!(calls.len(), 2, "this lap's call and the lap before's are both inside the window");
     for call in calls {
-        let covered: Vec<NeuronId> = call.covers.iter().map(|id| board.activations[id].neuron).collect();
+        let covered: Vec<NeuronId> = call.covers.iter().map(|id| board.activations[id].neuron_id).collect();
         assert_eq!(covered, vec![c, d, a, b]);
         assert_eq!(call.phase_id, tip_phase);
         assert_eq!(call.stretch_count, 4);
@@ -956,7 +956,7 @@ fn test_inline_merge_rewrites_history_board_and_reward_phases() {
             show(&mut brain, bucket);
         }
         let board = brain.get_board();
-        let newest = board.activations.values().filter(|x| x.neuron == over).max_by_key(|x| x.pos[0]).unwrap();
+        let newest = board.activations.values().filter(|x| x.neuron_id == over).max_by_key(|x| x.pos[0]).unwrap();
         assert_eq!(newest.covers.len(), 4);
         assert_eq!(newest.hi[0] - newest.lo[0], 3);
     }
@@ -994,7 +994,7 @@ fn test_covered_advancing_cycle_extends_under_its_cover() {
     let covered_at = brain.frame_no as i32;
     let (outer_call, inner_call, outer_phase) = {
         let board = brain.get_board();
-        let outer_calls: Vec<_> = board.activations.values().filter(|x| x.neuron == outer).collect();
+        let outer_calls: Vec<_> = board.activations.values().filter(|x| x.neuron_id == outer).collect();
         assert_eq!(outer_calls.len(), 1);
         let oc = outer_calls[0];
         assert!(oc.covered_by.is_none());
@@ -1002,7 +1002,7 @@ fn test_covered_advancing_cycle_extends_under_its_cover() {
         let ic = board
             .activations
             .values()
-            .find(|x| x.neuron == inner && x.pos[0] == covered_at)
+            .find(|x| x.neuron_id == inner && x.pos[0] == covered_at)
             .expect("the alternation's Call of this lap");
         assert_eq!(ic.covered_by.map(|s| s.activation_id), Some(oc.id));
         assert_eq!(ic.covered_frame, Some(covered_at as FrameNumber));
@@ -1109,12 +1109,12 @@ fn test_a_cover_anchored_earlier_votes_at_its_offset_and_silences_its_child() {
     let fno = brain.frame_no as i32;
     let (cover_phase, child_phase) = {
         let board = brain.get_board();
-        let covers: Vec<_> = board.activations.values().filter(|a| a.neuron == outer && a.hi[0] == fno).collect();
+        let covers: Vec<_> = board.activations.values().filter(|a| a.neuron_id == outer && a.hi[0] == fno).collect();
         assert_eq!(covers.len(), 1);
         let cover = covers[0];
         assert_eq!(cover.pos[0], fno - 3, "the cover's anchor is three frames old");
         assert!(cover.covered_by.is_none());
-        let child = board.activations.values().find(|a| a.neuron == inner && a.pos[0] == fno).expect("the alternation's Call");
+        let child = board.activations.values().find(|a| a.neuron_id == inner && a.pos[0] == fno).expect("the alternation's Call");
         assert_eq!(child.covered_by.map(|s| s.activation_id), Some(cover.id));
         (cover.phase_id, child.phase_id)
     };
@@ -1156,7 +1156,7 @@ fn test_a_call_votes_across_unseen_frames_at_a_share_that_falls_with_its_gap() {
         let said = brain.process_frame(&[], Vec::new()).into_iter().find(|o| o.neuron_dimension == act).expect("the cover votes");
         let fno = brain.frame_no as i32;
         let board = brain.get_board();
-        let cover = board.activations.values().find(|a| a.neuron == outer && a.hi[0] == last_shown).expect("the cover");
+        let cover = board.activations.values().find(|a| a.neuron_id == outer && a.hi[0] == last_shown).expect("the cover");
         assert_eq!(fno - cover.hi[0], gap);
         assert_eq!((said.bucket, said.voters), (bucket, 1));
 
@@ -1295,8 +1295,8 @@ fn test_a_call_that_expects_silence_silences_the_activations_under_it() {
     let fno = brain.frame_no as i32;
     let (call_phase, covers_b) = {
         let board = brain.get_board();
-        let call = board.activations.values().find(|x| x.neuron == function && x.pos[0] == fno).expect("the Call");
-        let newest = board.activations.values().find(|x| x.neuron == b && x.pos[0] == fno).unwrap();
+        let call = board.activations.values().find(|x| x.neuron_id == function && x.pos[0] == fno).expect("the Call");
+        let newest = board.activations.values().find(|x| x.neuron_id == b && x.pos[0] == fno).unwrap();
         (call.phase_id, newest.covered_by.map(|s| s.activation_id) == Some(call.id))
     };
     assert!(covers_b);
@@ -1368,7 +1368,7 @@ fn test_six_bar_lap_closes_its_cycle_without_a_wrapper() {
         }
     }
     let board = brain.get_board();
-    assert_eq!(board.activations.values().filter(|x| x.neuron == lap_function.inter).count(), 1);
+    assert_eq!(board.activations.values().filter(|x| x.neuron_id == lap_function.inter).count(), 1);
     assert_eq!(board.activations.values().filter(|x| x.covered_by.is_none() && x.kind == NeuronKind::Inter).count(), 1);
     assert_eq!(right_in_last_ten_laps, 60, "every bar of the last ten laps is right");
 }
@@ -1466,4 +1466,81 @@ fn test_position_index_handles_full_half_partial_and_time_only_neighbors() {
     assert_eq!(strip_neighbors.len(), 2, "expected edges to (1,0,0) and (1,None,None), got {:?}", strip_neighbors);
     assert!(strip_neighbors.contains(&Position::make(3, |d| [Some(1), Some(0), Some(0)][d])));
     assert!(strip_neighbors.contains(&Position::make(3, |d| [Some(1), None, None][d])));
+}
+
+#[test]
+fn test_offset_shared_dimensions_and_coordinate_invariant_orientation() {
+    // 1. Position::minus carries only shared dimensions (D6): unshared dimensions are None, never 0.
+    let p_2d = Position::make(3, |d| [Some(2), Some(5), Some(7)][d]);
+    let p_1d = Position::make(3, |d| [Some(1), Some(4), None][d]);
+    let p_0d = Position::make(3, |d| [Some(2), None, None][d]);
+
+    let off_2d_0d = p_2d.minus(&p_0d);
+    assert_eq!((off_2d_0d.get(0), off_2d_0d.get(1), off_2d_0d.get(2)), (Some(0), None, None));
+    assert!(off_2d_0d.is_zero());
+
+    let off_2d_1d = p_2d.minus(&p_1d);
+    assert_eq!((off_2d_1d.get(0), off_2d_1d.get(1), off_2d_1d.get(2)), (Some(1), Some(1), None));
+    assert!(!off_2d_1d.is_zero());
+
+    // 2. orient_pair ignores unshared dimensions so pixel+cue associations orient identically at
+    //    (0, 0), positive (3, 2), and shifted negative (-2, -1) coordinates (D6, D11).
+    let mut brain = Brain::new(
+        64,
+        Policy::all_on(),
+        1,
+        1,
+        false,
+        act_dims(crate::brain::DEFAULT_T, &[("x", 8), ("y", 8)]),
+    );
+    let ch_img = brain.declare_channel("image", Some(("px", 2)), None, &[1, 2]);
+    let ch_cue = brain.declare_channel("cue", Some(("tag", 2)), None, &[]);
+    let d_img = brain.channels[ch_img as usize].event.unwrap();
+    let d_cue = brain.channels[ch_cue as usize].event.unwrap();
+    let px_neuron = brain.find_base_neuron(d_img, 0); // smaller neuron id
+    let cue_neuron = brain.find_base_neuron(d_cue, 0); // larger neuron id
+    assert!(px_neuron < cue_neuron);
+
+    // Frame 1: pixels at (0, 0) and (3, 2) alongside time-only cue.
+    brain.process_frame(
+        &[
+            Input { neuron_dimension: d_img, bucket: 0, pos: Position::from_slice(&[0, 0, 0]) },
+            Input { neuron_dimension: d_img, bucket: 0, pos: Position::from_slice(&[0, 3, 2]) },
+            Input { neuron_dimension: d_cue, bucket: 0, pos: Position::zero() },
+        ],
+        Vec::new(),
+    );
+
+    // Frame 2: shift board origin negative (-3, -3) so window coord (1, 2) lands at board coord (-2, -1).
+    brain.process_frame_with_shift(
+        &[
+            Input { neuron_dimension: d_img, bucket: 0, pos: Position::from_slice(&[0, 1, 2]) },
+            Input { neuron_dimension: d_cue, bucket: 0, pos: Position::zero() },
+        ],
+        Vec::new(),
+        &Offset::from_slice(&[1, -3, -3]),
+    );
+
+    let board = brain.get_board();
+    let same_frame_px_cue: Vec<_> = board
+        .edges
+        .values()
+        .filter(|e| {
+            let na = board.act(e.a_base_activation_id).unwrap().neuron_id;
+            let nb = board.act(e.b_base_activation_id).unwrap().neuron_id;
+            e.offset[0] == 0 && ((na == px_neuron && nb == cue_neuron) || (na == cue_neuron && nb == px_neuron))
+        })
+        .collect();
+    assert_eq!(same_frame_px_cue.len(), 3, "expected 3 same-frame pixel-cue edges across (0,0), (3,2), (-2,-1)");
+    for e in same_frame_px_cue {
+        let a = board.act(e.a_base_activation_id).unwrap();
+        let b = board.act(e.b_base_activation_id).unwrap();
+        assert_eq!(
+            (a.neuron_id, b.neuron_id),
+            (px_neuron, cue_neuron),
+            "pixel-cue association at {:?} flipped orientation!",
+            a.pos
+        );
+        assert_eq!((e.offset.get(0), e.offset.get(1), e.offset.get(2)), (Some(0), None, None));
+    }
 }

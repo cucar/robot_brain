@@ -127,7 +127,9 @@ impl JsBrain {
         // The shift names each spatial activation dimension in index order; time always advances by one frame.
         let moved = shift.unwrap_or_default();
         let activation_dim_count = brain.activation_dimensions.len();
-        let shift = Offset::make(activation_dim_count, |d| if d == 0 { 1 } else { moved.get(d - 1).copied().unwrap_or(0) });
+        let shift = Offset::make(activation_dim_count, |d| {
+            Some(if d == 0 { 1 } else { moved.get(d - 1).copied().unwrap_or(0) })
+        });
         let winners = brain.process_frame_with_shift(&inputs, rewards, &shift);
         let activation_dim_count = brain.activation_dimensions.len();
         winners.iter().map(|w| describe_output(w, activation_dim_count)).collect()

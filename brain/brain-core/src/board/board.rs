@@ -132,7 +132,7 @@ impl Board {
         self.next_act_id += 1;
         let act = Activation {
             id,
-            neuron,
+            neuron_id: neuron,
             kind,
             activation_dimensions: activation_dimensions.clone(),
             lo: pos.clone(),
@@ -264,7 +264,7 @@ impl Board {
         debug_assert!(new_act.covered_by.is_none() && !new_act.activated);
         let new_stack = vec![ActivationState {
             activation_id: new_activation_id,
-            neuron_id: new_act.neuron,
+            neuron_id: new_act.neuron_id,
             phase_id: 0,
             lap: 0,
             step: 0,
@@ -294,15 +294,29 @@ impl Board {
         }
     }
 
-    /// Canonical edge orientation (D6): earlier time, then smaller spatial pos, then smaller neuron, then smaller id.
+    /// Canonical edge orientation (D6): earlier time, then smaller spatial position on shared
+    /// dimensions, then smaller neuron, then smaller activation id.
     fn orient_pair(&self, x_id: ActivationId, y_id: ActivationId) -> (ActivationId, ActivationId) {
         let x = &self.activations[&x_id];
         let y = &self.activations[&y_id];
-        let ord = x.pos[0]
-            .cmp(&y.pos[0])
-            .then_with(|| x.pos.compare_space(&y.pos))
-            .then_with(|| x.neuron.cmp(&y.neuron))
+
+        // Compare only the dimensions both endpoints share (via `y.pos - x.pos`), so unshared
+        // dimensions never leak raw coordinates into edge orientation (D6, D11).
+        let diff = y.pos.minus(&x.pos);
+        let shared_ord = (0..diff.len())
+            .find_map(|d| match diff.get(d) {
+                Some(v) if v > 0 => Some(std::cmp::Ordering::Less),    // x[d] < y[d] (earlier frame / smaller coord)
+                Some(v) if v < 0 => Some(std::cmp::Ordering::Greater), // x[d] > y[d]
+                _ => None,
+            })
+            .unwrap_or(std::cmp::Ordering::Equal);
+
+        // When all shared dimensions match (`offset == 0`), tie-break by neuron id, then activation id.
+        let ord = shared_ord
+            .then_with(|| x.neuron_id.cmp(&y.neuron_id))
             .then_with(|| x.id.cmp(&y.id));
+
+        // Return `(a, b)` with the smaller endpoint first.
         if ord == std::cmp::Ordering::Less {
             (x_id, y_id)
         } else {
@@ -317,7 +331,7 @@ impl Board {
         // Bottom of every edge stack is always the base activation itself (`phase 0, lap 0, step 0`).
         let mut stack = vec![ActivationState {
             activation_id: base.id,
-            neuron_id: base.neuron,
+            neuron_id: base.neuron_id,
             phase_id: 0,
             lap: 0,
             step: 0,
@@ -403,7 +417,7 @@ impl Board {
         let tip_frame = tip_pos[0] as FrameNumber;
         let call_act = Activation {
             id: call_id,
-            neuron,
+            neuron_id: neuron,
             kind: NeuronKind::Inter,
             activation_dimensions,
             pos: tip_pos,
@@ -530,7 +544,7 @@ impl Board {
     ) -> LiveExtension {
         let (call_neuron, base_step, old_frame) = {
             let c = &self.activations[&call_id];
-            (c.neuron, c.stretch_count, c.pos[0] as FrameNumber)
+            (c.neuron_id, c.stretch_count, c.pos[0] as FrameNumber)
         };
 
         // The covering Calls over the extended Call, nearest first; the last one stands on the apex.
@@ -718,7 +732,7 @@ impl Board {
         tip_phase: PhaseId,
     ) {
         let mut child_calls: Vec<ActivationId> =
-            self.activations.values().filter(|a| a.neuron == child).map(|a| a.id).collect();
+            self.activations.values().filter(|a| a.neuron_id == child).map(|a| a.id).collect();
         child_calls.sort_unstable();
 
         for cid in child_calls {
@@ -739,7 +753,7 @@ impl Board {
 
         // A prior tip of a parent Call that stood on the child bead now names the child's own tip bead.
         for act in self.activations.values_mut() {
-            if act.neuron != parent {
+            if act.neuron_id != parent {
                 continue;
             }
             for tip in act.past_tips.iter_mut() {
@@ -784,7 +798,7 @@ impl Board {
             let Some(call) = self.activations.get_mut(&call_id) else {
                 return;
             };
-            call.neuron = parent;
+            call.neuron_id = parent;
             call.row_seq = None;
             call.phase_id = child_to_parent_phase.get(&call.phase_id).copied().unwrap_or(call.phase_id);
             for tip in call.past_tips.iter_mut() {

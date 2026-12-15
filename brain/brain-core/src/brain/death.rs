@@ -137,7 +137,7 @@ impl Brain {
 
     /// Whether any activation of `neuron` currently stands on the board.
     fn board_has_neuron(&self, neuron: NeuronId) -> bool {
-        self.thalamus.board.activations.values().any(|a| a.neuron == neuron)
+        self.thalamus.board.activations.values().any(|a| a.neuron_id == neuron)
     }
 
     /// Decommission every interneuron on `self.ledger` that has no remaining `FuncDef` and no

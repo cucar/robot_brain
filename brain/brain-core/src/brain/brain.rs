@@ -183,7 +183,7 @@ impl Brain {
 
     /// Process one frame from a static sensor: `Δt = +1` and no spatial shift (D9).
     pub fn process_frame(&mut self, inputs: &[Input], rewards: Vec<Reward>) -> Vec<Output> {
-        let shift = Offset::make(self.activation_dimensions.len(), |d| if d == 0 { 1 } else { 0 });
+        let shift = Offset::make(self.activation_dimensions.len(), |d| Some(if d == 0 { 1 } else { 0 }));
         self.process_frame_with_shift(inputs, rewards, &shift)
     }
 
@@ -365,7 +365,7 @@ impl Brain {
     pub fn count_heights(&self) -> Vec<usize> {
         let mut heights: FxHashMap<NeuronId, u32> = FxHashMap::default();
         for a in self.thalamus.board.activations.values() {
-            let e = heights.entry(a.neuron).or_default();
+            let e = heights.entry(a.neuron_id).or_default();
             if a.height > *e {
                 *e = a.height;
             }

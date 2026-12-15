@@ -125,7 +125,7 @@ impl Brain {
         let reads: Vec<(NeuronId, (PhaseId, i32))> = readers
             .iter()
             .filter_map(|aid| self.thalamus.board.act(*aid))
-            .map(|a| (a.neuron, (a.phase_id, (ahead - a.pos[0] as FrameNumber) as i32)))
+            .map(|a| (a.neuron_id, (a.phase_id, (ahead - a.pos[0] as FrameNumber) as i32)))
             .collect();
         let tallies = self.thalamus.tally_outcomes(reads);
         let mut proposals_of: FxHashMap<ActivationId, Vec<Proposal>> = FxHashMap::default();

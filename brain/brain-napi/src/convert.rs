@@ -10,7 +10,10 @@ use brain_core::dictionary::{FuncDef, FuncRelation};
 use brain_core::storage::NeuronFacts;
 use brain_core::types::*;
 
-use crate::types::*;
+use crate::types::{
+    ActRefOut, ActivationOut, BoardRelationOut, BrainOptions, ChannelOut, FrameOut, FunctionOut,
+    InputSpec, NeuronOut, OutputSpec, PoseOut, RelationOut, RewardSpec, StatsOut,
+};
 
 pub(crate) fn make_policy(options: &BrainOptions) -> Result<Policy> {
     let mut policy = match options.policy.as_deref().unwrap_or("eventsToActions") {
@@ -228,11 +231,11 @@ pub(crate) fn describe_activation(
 
     ActivationOut {
         index: index as u32,
-        neuron: a.neuron,
-        pose: a.neuron,
+        neuron: a.neuron_id,
+        pose: a.neuron_id,
         phase: if a.kind == NeuronKind::Inter {
             Some(PoseOut {
-                neuron: a.neuron,
+                neuron: a.neuron_id,
                 from: a.phase_id,
                 to: a.phase_id,
                 laps: a.lap,
@@ -241,9 +244,9 @@ pub(crate) fn describe_activation(
             None
         },
         pose_text: if a.kind == NeuronKind::Inter {
-            format!("#{}@p{}(lap={})", a.neuron, a.phase_id, a.lap)
+            format!("#{}@p{}(lap={})", a.neuron_id, a.phase_id, a.lap)
         } else {
-            format!("#{}", a.neuron)
+            format!("#{}", a.neuron_id)
         },
         numbers: vec![a.phase_id as i32, a.lap as i32, a.stretch() as i32],
         kind: describe_kind(a.kind),
@@ -263,7 +266,7 @@ pub(crate) fn describe_activation(
             .into_iter()
             .collect(),
         fired_by: if a.kind == NeuronKind::Inter {
-            Some(a.neuron)
+            Some(a.neuron_id)
         } else {
             None
         },

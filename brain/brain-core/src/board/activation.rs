@@ -8,7 +8,7 @@ use crate::types::*;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Activation {
     pub id: ActivationId,
-    pub neuron: NeuronId,
+    pub neuron_id: NeuronId,
     pub kind: NeuronKind,
     pub activation_dimensions: ActivationDimensions,
     /// Anchor position where the current `phase_id` matched: the stance of reward outcomes (D25).

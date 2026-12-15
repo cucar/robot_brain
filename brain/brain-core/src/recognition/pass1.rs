@@ -48,7 +48,7 @@ impl Brain {
         }
         let board = &self.thalamus.board;
         let mut edges: Vec<EdgeId> = Vec::new();
-        for call in board.activations.values().filter(|a| inters.contains(&a.neuron)) {
+        for call in board.activations.values().filter(|a| inters.contains(&a.neuron_id)) {
 
             // The edges of a covered Call stand on the Call that covers it at the apex.
             let apex = board.find_apex(call.id);
@@ -81,7 +81,7 @@ impl Brain {
             let Some(act) = self.thalamus.board.act(prior_act) else {
                 continue;
             };
-            let (nid, kind, seq_opt) = (act.neuron, act.kind, act.row_seq);
+            let (nid, kind, seq_opt) = (act.neuron_id, act.kind, act.row_seq);
             activity.record(nid, kind);
             if self.learning {
                 if let (Some(seq), Some(snap)) = (
@@ -120,7 +120,7 @@ impl Brain {
             let newly_act = self.activate_unactivated_batch(pending);
             for &aid in &newly_act {
                 if let Some(a) = self.thalamus.board.act(aid) {
-                    activity.record(a.neuron, a.kind);
+                    activity.record(a.neuron_id, a.kind);
                 }
             }
 
@@ -198,7 +198,7 @@ impl Brain {
             let Some(act) = self.thalamus.board.act(aid) else {
                 continue;
             };
-            let nid = act.neuron;
+            let nid = act.neuron_id;
             let phase = act.phase_id;
             let mut edges = Vec::new();
             if let Some(eids) = self.thalamus.board.edges_by_activation.get(&aid) {
@@ -270,7 +270,7 @@ impl Brain {
                         .thalamus
                         .board
                         .act(peer_act)
-                        .and_then(|a| Some((a.neuron, a.kind, a.row_seq?)))
+                        .and_then(|a| Some((a.neuron_id, a.kind, a.row_seq?)))
                     else {
                         continue;
                     };
@@ -295,7 +295,7 @@ impl Brain {
                     // observation and takes the edges that are now inside it.
                     for &ancestor in &e.covering {
                         let Some((an, aseq)) =
-                            self.thalamus.board.act(ancestor).and_then(|a| Some((a.neuron, a.row_seq?)))
+                            self.thalamus.board.act(ancestor).and_then(|a| Some((a.neuron_id, a.row_seq?)))
                         else {
                             continue;
                         };

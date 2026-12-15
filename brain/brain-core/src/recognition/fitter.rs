@@ -15,7 +15,7 @@ fn check_same_channel(thalamus: &Thalamus, slots: &[(ActivationId, PhaseId, u32)
         let Some(act) = thalamus.board.act(aid) else {
             return false;
         };
-        let n_ch = thalamus.registry.get(act.neuron).and_then(|f| f.channel);
+        let n_ch = thalamus.registry.get(act.neuron_id).and_then(|f| f.channel);
         if n_ch.is_none() {
             return false;
         }
@@ -411,7 +411,7 @@ pub(super) fn fit_extend_live_call(thalamus: &Thalamus, call_id: ActivationId) -
     if call.kind != NeuronKind::Inter {
         return None;
     }
-    let inter = call.neuron;
+    let inter = call.neuron_id;
     let def = thalamus.def_of(inter)?;
     let k = def.rels.len();
     if k == 0 {
@@ -823,7 +823,7 @@ pub fn find_and_fit(
             let Some(act) = board.act(frame.activation_id) else {
                 continue;
             };
-            if act.kind != NeuronKind::Inter || !only_inter.map_or(true, |o| o == act.neuron) {
+            if act.kind != NeuronKind::Inter || !only_inter.map_or(true, |o| o == act.neuron_id) {
                 continue;
             }
             if !checked_live_calls.insert(frame.activation_id) {

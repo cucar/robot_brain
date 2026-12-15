@@ -42,11 +42,14 @@ impl Brain {
         let dim_count = holder_act_dims.count().max(target_act_dims.count());
         Offset::make(dim_count, |d| {
             if d == 0 {
-                age as i32
+                Some(age as i32)
             } else if holder_act_dims.has(d) && target_act_dims.has(d) {
-                target_pos[d] - holder_pos[d]
+                match (target_pos.get(d), holder_pos.get(d)) {
+                    (Some(t), Some(h)) => Some(t - h),
+                    _ => None,
+                }
             } else {
-                0
+                None
             }
         })
     }
@@ -71,7 +74,7 @@ impl Brain {
             .values()
             .filter(|b| b.strong && b.on_apex() && (b.pos[0] as FrameNumber) == fno)
             .map(|b| ApexEntry {
-                neuron: b.neuron,
+                neuron: b.neuron_id,
                 phase: b.phase_id,
                 kind: b.kind,
                 activation_dimensions: b.activation_dimensions.clone(),
@@ -96,7 +99,7 @@ impl Brain {
                 .activations
                 .values()
                 .filter(|b| b.strong && b.kind == NeuronKind::Action && (b.pos[0] as FrameNumber) == fno)
-                .filter_map(|b| self.thalamus.registry[b.neuron].neuron_dimension)
+                .filter_map(|b| self.thalamus.registry[b.neuron_id].neuron_dimension)
                 .collect();
             ran.sort_unstable();
             silent_dims = self.neuron_dimensions.iter().filter(|d| d.kind == NeuronKind::Action).map(|d| d.id).collect();
@@ -114,8 +117,8 @@ impl Brain {
                 .iter()
                 .filter_map(|&aid| {
                     let a = self.thalamus.board.act(aid)?;
-                    let ch = self.thalamus.registry[a.neuron].channel?;
-                    Some((ch, a.neuron))
+                    let ch = self.thalamus.registry[a.neuron_id].channel?;
+                    Some((ch, a.neuron_id))
                 })
                 .collect();
             if !ran.is_empty() {
@@ -181,7 +184,7 @@ impl Brain {
                             outcome: RewardOutcome {
                                 holder_phase: stance_phase,
                                 target: OutcomeTarget::Silent(dim),
-                                offset: Offset::make(1, |_| age as i32),
+                                offset: Offset::make(1, |_| Some(age as i32)),
                                 frame: fno,
                                 reward: 0.0,
                             },
@@ -228,10 +231,10 @@ impl Brain {
             if writes.is_empty() {
                 continue;
             }
-            if !by_holder.contains_key(&a.neuron) {
-                order.push(a.neuron);
+            if !by_holder.contains_key(&a.neuron_id) {
+                order.push(a.neuron_id);
             }
-            by_holder.entry(a.neuron).or_default().extend(writes);
+            by_holder.entry(a.neuron_id).or_default().extend(writes);
         }
 
         // Each neuron takes the writes of its own observations.
