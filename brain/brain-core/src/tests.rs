@@ -512,13 +512,15 @@ fn test_coordinate_shift_scrolls_space_like_time() {
     assert_eq!(columns(&brain, 1), vec![0, 1, 2]);
 
     // The sensor moves one column: the window is over columns 1..4, and the leftmost column of frame 1 scrolls off.
-    brain.process_frame_with_shift(&row([0, 1, 1]), Vec::new(), &Offset::from_slice(&[1, 1, 0]));
+    brain.shift(&Offset::from_slice(&[0, 1, 0]));
+    brain.process_frame(&row([0, 1, 1]), Vec::new());
     assert_eq!(brain.get_board().origin.to_vec(3), vec![2, 1, 0]);
     assert_eq!(columns(&brain, 1), vec![1, 2]);
     assert_eq!(columns(&brain, 2), vec![1, 2, 3], "inputs are laid out in window coordinates");
 
     // Two more columns: nothing of frame 1 is left inside the window, while it is still inside in time.
-    brain.process_frame_with_shift(&row([1, 1, 0]), Vec::new(), &Offset::from_slice(&[1, 2, 0]));
+    brain.shift(&Offset::from_slice(&[0, 2, 0]));
+    brain.process_frame(&row([1, 1, 0]), Vec::new());
     assert_eq!(brain.get_board().origin.to_vec(3), vec![3, 3, 0]);
     assert_eq!(columns(&brain, 1), Vec::<i32>::new());
     assert_eq!(columns(&brain, 2), vec![3]);
@@ -658,7 +660,6 @@ fn test_a_call_weighs_its_height_against_a_base_voter() {
     let said = show(&mut brain, 'x', true, 0, 1.0).expect("the action is output");
     let fno = brain.frame_no;
     let calls: Vec<(NeuronId, PhaseId, u32)> = brain
-        .thalamus
         .board
         .activations
         .values()
@@ -1047,6 +1048,62 @@ fn test_covered_advancing_cycle_extends_under_its_cover() {
     assert_eq!(brain.get_dictionary_entries().len(), 2, "no function was added for the covered stretch");
 }
 
+#[test]
+fn test_covered_advancing_cycle_survives_past_h_under_cover() {
+    let h = 16;
+    let (mut brain, dim) = letter_brain(h);
+    let pattern: Vec<char> = "zxyxyxy".chars().collect();
+    let show = |brain: &mut Brain, c: char| {
+        brain.process_frame(
+            &[Input { neuron_dimension: dim, bucket: letter_bucket(c), pos: Position::zero() }],
+            Vec::new(),
+        );
+    };
+
+    // Teach both the inner alternation cycle (`x -> y -> x`) and the outer cycle (`z -> inner -> z`).
+    for _ in 0..8 {
+        for &c in &pattern {
+            show(&mut brain, c);
+        }
+    }
+    let dictionary = brain.get_dictionary_entries();
+    assert_eq!(dictionary.len(), 2);
+    let inner = dictionary.iter().find(|e| e.def.bead_neuron(0) < 26).unwrap().inter;
+    let outer = dictionary.iter().find(|e| e.inter != inner).unwrap().inter;
+
+    // Enter a lap (`z, x, y, x`) so `outer` covers `inner`.
+    for &c in &pattern[..4] {
+        show(&mut brain, c);
+    }
+    let (outer_call, inner_call) = {
+        let board = brain.get_board();
+        let oc = board.activations.values().find(|a| a.neuron_id == outer).unwrap();
+        let ic = board
+            .activations
+            .values()
+            .find(|a| a.neuron_id == inner && a.covered_by.map(|s| s.activation_id) == Some(oc.id))
+            .expect("inner Call covered by outer Call");
+        (oc.id, ic.id)
+    };
+
+    // Keep extending `inner` under `outer` well past `H` activations of `x` and `y` so every pre-cover
+    // observation is evicted; `inner` must keep its raw strength and stay alive as a cycle.
+    for _ in 0..(h + 4) {
+        show(&mut brain, 'y');
+        show(&mut brain, 'x');
+    }
+
+    let inner_def = brain.def_of(inner).expect("inner cycle must survive past H steps under cover");
+    assert!(inner_def.is_cycle, "inner function must remain a cycle");
+    assert_eq!(inner_def.rels.len(), 2);
+    let board = brain.get_board();
+    let ic = &board.activations[&inner_call];
+    let oc = &board.activations[&outer_call];
+    assert_eq!(ic.covered_by.map(|s| s.activation_id), Some(outer_call));
+    assert!(oc.covered_by.is_none());
+    assert_eq!(ic.pos[0], brain.frame_no as i32);
+}
+
 // ───────────────────────────── Voting under a cover (R46, R48) ─────────────────────────────
 
 /// Helper: a letter brain with one action, taught laps of `zxyxyxy`.
@@ -1430,7 +1487,7 @@ fn test_position_index_handles_full_half_partial_and_time_only_neighbors() {
     let d1 = brain.channels[ch_1d as usize].event.unwrap();
     let d0 = brain.channels[ch_0d as usize].event.unwrap();
 
-    // Frame 1: pixels at (0,0) and (3,3), plus a time-only event (None, None).
+    // Frame 1: pixels at (0,0) and (3,3), plus a time-only event (None).
     brain.process_frame(
         &[
             Input { neuron_dimension: d2, bucket: 0, pos: Position::from_slice(&[0, 0, 0]) },
@@ -1441,7 +1498,7 @@ fn test_position_index_handles_full_half_partial_and_time_only_neighbors() {
     );
 
     // Frame 2: a half-partial strip at (x=1, y=None) — shares x with (0,0) (|1-0|<=1), NOT with (3,3) (|1-3|=2),
-    // and shares only t with (None, None).
+    // and shares only t with (None).
     brain.process_frame(
         &[Input { neuron_dimension: d1, bucket: 0, pos: Position::from_slice(&[0, 1]) }],
         Vec::new(),
@@ -1463,7 +1520,7 @@ fn test_position_index_handles_full_half_partial_and_time_only_neighbors() {
         })
         .unwrap_or_default();
 
-    assert_eq!(strip_neighbors.len(), 2, "expected edges to (1,0,0) and (1,None,None), got {:?}", strip_neighbors);
+    assert_eq!(strip_neighbors.len(), 2, "expected edges to (1,0,0) and (1,None), got {:?}", strip_neighbors);
     assert!(strip_neighbors.contains(&Position::make(3, |d| [Some(1), Some(0), Some(0)][d])));
     assert!(strip_neighbors.contains(&Position::make(3, |d| [Some(1), None, None][d])));
 }
@@ -1512,13 +1569,13 @@ fn test_offset_shared_dimensions_and_coordinate_invariant_orientation() {
     );
 
     // Frame 2: shift board origin negative (-3, -3) so window coord (1, 2) lands at board coord (-2, -1).
-    brain.process_frame_with_shift(
+    brain.shift(&Offset::from_slice(&[0, -3, -3]));
+    brain.process_frame(
         &[
             Input { neuron_dimension: d_img, bucket: 0, pos: Position::from_slice(&[0, 1, 2]) },
             Input { neuron_dimension: d_cue, bucket: 0, pos: Position::zero() },
         ],
         Vec::new(),
-        &Offset::from_slice(&[1, -3, -3]),
     );
 
     let board = brain.get_board();

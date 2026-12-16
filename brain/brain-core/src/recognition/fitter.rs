@@ -8,11 +8,11 @@ use crate::dictionary::{match_oriented, FuncDef};
 use crate::storage::Thalamus;
 use crate::types::*;
 
-/// Check if all activations in `slots` come from the same single channel (for optional R50 toggle).
-fn check_same_channel(thalamus: &Thalamus, slots: &[(ActivationId, PhaseId, u32)]) -> bool {
+/// Check if all activations in `slots` come from the same single channel.
+fn check_same_channel(thalamus: &Thalamus, board: &Board, slots: &[(ActivationId, PhaseId, u32)]) -> bool {
     let mut ch: Option<Option<ChannelId>> = None;
     for &(aid, _, _) in slots {
-        let Some(act) = thalamus.board.act(aid) else {
+        let Some(act) = board.act(aid) else {
             return false;
         };
         let n_ch = thalamus.registry.get(act.neuron_id).and_then(|f| f.channel);
@@ -87,6 +87,7 @@ fn find_best_matching_edge(
 /// Fit an open thread (`!def.is_cycle`) anchored on `rels[anchor_rel_idx]` matching `anchor_edge`.
 fn fit_open_thread(
     thalamus: &Thalamus,
+    board: &Board,
     inter: NeuronId,
     def: &FuncDef,
     anchor_rel_idx: usize,
@@ -95,7 +96,6 @@ fn fit_open_thread(
     anchor_b: ActivationId,
     anchor_err: f32,
 ) -> Option<CandidateFit> {
-    let board = &thalamus.board;
     let k = def.rels.len();
     let mut placed: Vec<Option<ActivationId>> = vec![None; k + 1];
     let mut used: FxHashSet<ActivationId> = FxHashSet::default();
@@ -160,7 +160,7 @@ fn fit_open_thread(
     let fit = CandidateFit {
         inter,
         extend_call: None,
-        same_channel: check_same_channel(thalamus, &slots),
+        same_channel: check_same_channel(thalamus, board, &slots),
         slots,
         matched_edges,
         missed_rels,
@@ -173,6 +173,7 @@ fn fit_open_thread(
 /// Fit a closed spatial shape (`def.is_closed_shape()`, `lap == 0`) anchored on `rels[anchor_rel_idx]`.
 fn fit_closed_shape(
     thalamus: &Thalamus,
+    board: &Board,
     inter: NeuronId,
     def: &FuncDef,
     anchor_rel_idx: usize,
@@ -181,7 +182,6 @@ fn fit_closed_shape(
     anchor_b: ActivationId,
     anchor_err: f32,
 ) -> Option<CandidateFit> {
-    let board = &thalamus.board;
     let k = def.rels.len();
     let mut placed: Vec<Option<ActivationId>> = vec![None; k];
     let mut used: FxHashSet<ActivationId> = FxHashSet::default();
@@ -310,7 +310,7 @@ fn fit_closed_shape(
     let fit = CandidateFit {
         inter,
         extend_call: None,
-        same_channel: check_same_channel(thalamus, &slots),
+        same_channel: check_same_channel(thalamus, board, &slots),
         slots,
         matched_edges,
         missed_rels,
@@ -326,12 +326,12 @@ fn fit_closed_shape(
 /// 3. Enforce strict `D54` (`matches > misses`, NO half-lap cycle exception!).
 fn fit_advancing_cycle(
     thalamus: &Thalamus,
+    board: &Board,
     inter: NeuronId,
     def: &FuncDef,
     anchor_rel_idx: usize,
     anchor_a: ActivationId,
 ) -> Option<CandidateFit> {
-    let board = &thalamus.board;
     let k = def.rels.len();
     // 1. Rewind backward to the start of the streak
     let mut start_act = anchor_a;
@@ -392,7 +392,7 @@ fn fit_advancing_cycle(
     let fit = CandidateFit {
         inter,
         extend_call: None,
-        same_channel: check_same_channel(thalamus, &slots),
+        same_channel: check_same_channel(thalamus, board, &slots),
         slots,
         matched_edges,
         missed_rels,
@@ -405,8 +405,7 @@ fn fit_advancing_cycle(
 /// Self-Stripping Rule (D34, Pass 1): attempt to extend an existing live Call `call_id` in place
 /// along active edges touching its current tip (`call.phase_id`, `call.step`).
 /// An advancing cycle also extends under the Calls covering it.
-pub(super) fn fit_extend_live_call(thalamus: &Thalamus, call_id: ActivationId) -> Option<CandidateFit> {
-    let board = &thalamus.board;
+pub(super) fn fit_extend_live_call(thalamus: &Thalamus, board: &Board, call_id: ActivationId) -> Option<CandidateFit> {
     let call = board.act(call_id)?;
     if call.kind != NeuronKind::Inter {
         return None;
@@ -425,7 +424,7 @@ pub(super) fn fit_extend_live_call(thalamus: &Thalamus, call_id: ActivationId) -
         if call.covered_by.is_some() {
             return None;
         }
-        return fit_extend_non_advancing_call(thalamus, call_id, inter, def);
+        return fit_extend_non_advancing_call(thalamus, board, call_id, inter, def);
     }
 
     let cur_bead = def.find_phase_idx(call.phase_id)?;
@@ -525,7 +524,7 @@ pub(super) fn fit_extend_live_call(thalamus: &Thalamus, call_id: ActivationId) -
     let fit = CandidateFit {
         inter,
         extend_call: Some(call_id),
-        same_channel: check_same_channel(thalamus, &new_slots),
+        same_channel: check_same_channel(thalamus, board, &new_slots),
         slots: new_slots,
         matched_edges,
         missed_rels: Vec::new(),
@@ -540,11 +539,11 @@ pub(super) fn fit_extend_live_call(thalamus: &Thalamus, call_id: ActivationId) -
 /// arrived on a later wave or later frame, plus any closing edge back onto `call_id`.
 fn fit_extend_non_advancing_call(
     thalamus: &Thalamus,
+    board: &Board,
     call_id: ActivationId,
     inter: NeuronId,
     def: &FuncDef,
 ) -> Option<CandidateFit> {
-    let board = &thalamus.board;
     let call = board.act(call_id)?;
     let k = def.rels.len();
     let eids = board.edges_by_activation.get(&call_id)?;
@@ -711,7 +710,7 @@ fn fit_extend_non_advancing_call(
     let fit = CandidateFit {
         inter,
         extend_call: Some(call_id),
-        same_channel: check_same_channel(thalamus, &new_slots),
+        same_channel: check_same_channel(thalamus, board, &new_slots),
         slots: new_slots,
         matched_edges,
         missed_rels: Vec::new(),
@@ -783,10 +782,10 @@ fn find_closing_edge_to_call(
 /// find all eligible deduplicated `CandidateFit`s on the board.
 pub fn find_and_fit(
     thalamus: &Thalamus,
+    board: &Board,
     edge_ids: &[EdgeId],
     only_inter: Option<NeuronId>,
 ) -> Vec<CandidateFit> {
-    let board = &thalamus.board;
     // Deduplication key: `(inter, extend_call, sorted_act_ids)`
     let mut best_by_key: FxHashMap<(NeuronId, Option<ActivationId>, Vec<ActivationId>), CandidateFit> = FxHashMap::default();
     let mut record = |fit: CandidateFit| {
@@ -829,7 +828,7 @@ pub fn find_and_fit(
             if !checked_live_calls.insert(frame.activation_id) {
                 continue;
             }
-            if let Some(fit) = fit_extend_live_call(thalamus, frame.activation_id) {
+            if let Some(fit) = fit_extend_live_call(thalamus, board, frame.activation_id) {
                 record(fit);
             }
         }
@@ -877,11 +876,11 @@ pub fn find_and_fit(
                 }
                 for (a_act, b_act, err) in attempts {
                     let fit_opt = if !def.is_cycle {
-                        fit_open_thread(thalamus, inter, def, r_idx, eid, a_act, b_act, err)
+                        fit_open_thread(thalamus, board, inter, def, r_idx, eid, a_act, b_act, err)
                     } else if def.is_closed_shape() {
-                        fit_closed_shape(thalamus, inter, def, r_idx, eid, a_act, b_act, err)
+                        fit_closed_shape(thalamus, board, inter, def, r_idx, eid, a_act, b_act, err)
                     } else {
-                        fit_advancing_cycle(thalamus, inter, def, r_idx, a_act)
+                        fit_advancing_cycle(thalamus, board, inter, def, r_idx, a_act)
                     };
                     if let Some(fit) = fit_opt {
                         record(fit);

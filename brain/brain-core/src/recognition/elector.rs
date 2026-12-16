@@ -21,10 +21,10 @@ fn fit_dedup_key(fit: &CandidateFit) -> FitKey {
     (fit.inter, fit.extend_call, acts)
 }
 
-/// Whether live Call `call_id` may still extend in place: uncovered, or an advancing cycle under its cover (D34).
-fn can_extend_call(thalamus: &Thalamus, call_id: ActivationId) -> bool {
+/// Whether live Call `call_id` may still extend in place: uncovered, or an advancing cycle under its cover.
+fn can_extend_call(thalamus: &Thalamus, board: &Board, call_id: ActivationId) -> bool {
 
-    let Some(call) = thalamus.board.act(call_id) else {
+    let Some(call) = board.act(call_id) else {
         return false;
     };
     call.covered_by.is_none() || thalamus.def_of(call.neuron_id).map_or(false, |def| def.is_advancing_cycle())
@@ -32,8 +32,7 @@ fn can_extend_call(thalamus: &Thalamus, call_id: ActivationId) -> bool {
 
 /// True iff every matched edge and target slot of `fit` is still active and uncovered,
 /// and the Call it extends may still extend.
-fn fit_is_still_valid(thalamus: &Thalamus, fit: &CandidateFit) -> bool {
-    let board: &Board = &thalamus.board;
+fn fit_is_still_valid(thalamus: &Thalamus, board: &Board, fit: &CandidateFit) -> bool {
     let edges_ok = fit
         .matched_edges
         .iter()
@@ -42,13 +41,14 @@ fn fit_is_still_valid(thalamus: &Thalamus, fit: &CandidateFit) -> bool {
         .slots
         .iter()
         .all(|&(aid, _, _)| board.act(aid).map_or(false, |a| a.covered_by.is_none()));
-    let ext_ok = fit.extend_call.map_or(true, |cid| can_extend_call(thalamus, cid));
+    let ext_ok = fit.extend_call.map_or(true, |cid| can_extend_call(thalamus, board, cid));
     edges_ok && slots_ok && ext_ok
 }
 
 /// Lazy-trim an invalidated candidate onto its surviving uncovered edges and re-queue any eligible result.
 fn requeue_trimmed_fit(
     thalamus: &Thalamus,
+    board: &Board,
     fit: &CandidateFit,
     same_channel_tiebreak: bool,
     seen_keys: &mut FxHashSet<FitKey>,
@@ -56,8 +56,8 @@ fn requeue_trimmed_fit(
 ) {
     // For a live-Call extension, re-fit from the Call itself if it may still extend.
     if let Some(cid) = fit.extend_call {
-        if can_extend_call(thalamus, cid) {
-            if let Some(trimmed) = fit_extend_live_call(thalamus, cid) {
+        if can_extend_call(thalamus, board, cid) {
+            if let Some(trimmed) = fit_extend_live_call(thalamus, board, cid) {
                 if seen_keys.insert(fit_dedup_key(&trimmed)) {
                     heap.push(RankedFit::new(trimmed, same_channel_tiebreak));
                 }
@@ -72,16 +72,16 @@ fn requeue_trimmed_fit(
         .iter()
         .map(|&(eid, _, _)| eid)
         .filter(|eid| {
-            thalamus.board.edges.get(eid).map_or(false, |e| {
-                thalamus.board.act(e.top_a().activation_id).map_or(false, |a| a.covered_by.is_none())
-                    && thalamus.board.act(e.top_b().activation_id).map_or(false, |b| b.covered_by.is_none())
+            board.edges.get(eid).map_or(false, |e| {
+                board.act(e.top_a().activation_id).map_or(false, |a| a.covered_by.is_none())
+                    && board.act(e.top_b().activation_id).map_or(false, |b| b.covered_by.is_none())
             })
         })
         .collect();
 
     // Re-fit only this function on its surviving edges and push any new eligible trimmed fits.
     if !surviving.is_empty() {
-        for trimmed in find_and_fit(thalamus, &surviving, Some(fit.inter)) {
+        for trimmed in find_and_fit(thalamus, board, &surviving, Some(fit.inter)) {
             if trimmed.extend_call.is_none()
                 && trimmed.is_eligible()
                 && seen_keys.insert(fit_dedup_key(&trimmed))
@@ -93,13 +93,13 @@ fn requeue_trimmed_fit(
 }
 
 /// Apply one winning fit onto the board (creating or extending a Call) and return its `ElectedCall`.
-fn commit_elected_fit(thalamus: &mut Thalamus, fit: CandidateFit, frame_no: FrameNumber) -> ElectedCall {
+fn commit_elected_fit(board: &mut Board, fit: CandidateFit, frame_no: FrameNumber) -> ElectedCall {
     // Collect child `(neuron, row_seq)` pairs before covering so `covered_by` updates on their live observations.
     let covered_children: Vec<(NeuronId, RowSeq)> = fit
         .slots
         .iter()
         .filter_map(|&(aid, _, _)| {
-            let a = thalamus.board.act(aid)?;
+            let a = board.act(aid)?;
             Some((a.neuron_id, a.row_seq?))
         })
         .collect();
@@ -109,7 +109,7 @@ fn commit_elected_fit(thalamus: &mut Thalamus, fit: CandidateFit, frame_no: Fram
 
     // Extend an existing live Call in place, recording all consumed (matched + absorbed) edges.
     if let Some(call_id) = fit.extend_call {
-        let extension = thalamus.board.extend_live_call(call_id, frame_no, &fit.slots, &edge_ids);
+        let extension = board.extend_live_call(call_id, frame_no, &fit.slots, &edge_ids);
         let mut consumed_edges = edge_ids;
         consumed_edges.extend(extension.absorbed.iter().map(|s| s.edge_id));
         consumed_edges.extend(extension.ancestor_absorbed.iter().map(|(_, s)| s.edge_id));
@@ -129,7 +129,7 @@ fn commit_elected_fit(thalamus: &mut Thalamus, fit: CandidateFit, frame_no: Fram
     }
 
     // Otherwise cover a brand-new Call on the board.
-    let (call_id, absorbed, lifted_peers) = thalamus.board.cover_new_call(
+    let (call_id, absorbed, lifted_peers) = board.cover_new_call(
         fit.inter,
         frame_no,
         &fit.slots,
@@ -150,13 +150,14 @@ fn commit_elected_fit(thalamus: &mut Thalamus, fit: CandidateFit, frame_no: Fram
     }
 }
 
-/// Greedy Cover Election (D28, R24) over `fits` with **lazy trimming**:
+/// Greedy Cover Election over `fits` with **lazy trimming**:
 /// When an earlier winner covers part of a queued candidate's activations (e.g., `VBar` taking
 /// the corners of a hollow square), the invalidated candidate trims itself onto its remaining
 /// uncovered edges (`HBar` of 3 middle pixels) and re-enters the priority queue at its smaller
 /// score — achieving exact sequential greedy cover without re-running Finding over the board.
 pub fn elect_fits(
-    thalamus: &mut Thalamus,
+    thalamus: &Thalamus,
+    board: &mut Board,
     fits: Vec<CandidateFit>,
     frame_no: FrameNumber,
     same_channel_tiebreak: bool,
@@ -174,11 +175,11 @@ pub fn elect_fits(
     // Greedily pop the highest-ranked fit: commit if still valid, otherwise lazy-trim and re-queue.
     let mut elected = Vec::new();
     while let Some(RankedFit { fit, .. }) = heap.pop() {
-        if !fit_is_still_valid(thalamus, &fit) {
-            requeue_trimmed_fit(thalamus, &fit, same_channel_tiebreak, &mut seen_keys, &mut heap);
+        if !fit_is_still_valid(thalamus, board, &fit) {
+            requeue_trimmed_fit(thalamus, board, &fit, same_channel_tiebreak, &mut seen_keys, &mut heap);
             continue;
         }
-        elected.push(commit_elected_fit(thalamus, fit, frame_no));
+        elected.push(commit_elected_fit(board, fit, frame_no));
     }
 
     elected

@@ -1,210 +1,224 @@
 mnist: 14x14, black and white pixels, the black ones silent, the rest joined into one piece, 100 training images x 10 episodes (all taught), test 0, H=2048
-EPISODE 1 | dictionary changed | functions 43 | right 13/100 | calls on the apex per image 4.6
-  episode  1: added 43 retired 0 | right 13/100 (spoke 99) | max levels 5 | neurons 55 functions 43 |  | digit:said 5:- 0:5 4:0 1:4 9:5 2:0 1:1 3:5 1:1 4:1 3:1 5:4 3:5 6:4 1:1 7:3 2:5 8:7 6:1 9:8 4:7 0:9 9:9 1:9 1:3 2:0 4:4 3:3 2:3 7:2 3:3 8:1 6:1 9:3 0:1 5:6 6:3 0:3 7:2 6:3 1:4 8:6 7:1 9:8 3:9 9:9 8:6 5:4 9:4 3:2 3:2 0:3 7:3 4:3 9:9 8:1 0:3 9:9 4:0 1:9 4:3 4:9 6:7 0:8 4:9 5:3 6:9 1:0 0:6 0:0 1:0 7:9 1:4 6:0 3:0 0:4 2:0 1:4 1:0 7:9 9:0 0:0 2:3 6:0 7:0 8:9 3:0 9:6 0:0 4:9 6:9 7:0 4:0 6:0 8:9 0:6 7:4 8:6 3:0 1:9
-EPISODE 2 | dictionary changed | functions 93 | right 33/100 | calls on the apex per image 3.9
-  episode  2: added 50 retired 0 | right 33/100 (spoke 100) | max levels 5 | neurons 105 functions 93 |  | digit:said 5:3 0:0 4:0 1:0 9:0 2:0 1:0 3:6 1:0 4:4 3:0 5:3 3:3 6:5 1:0 7:4 2:2 8:0 6:0 9:4 4:1 0:0 9:9 1:0 1:5 2:0 4:4 3:3 2:2 7:2 3:3 8:7 6:8 9:8 0:3 5:3 6:0 0:3 7:3 6:0 1:7 8:4 7:1 9:6 3:5 9:6 8:3 5:4 9:9 3:3 3:3 0:0 7:0 4:4 9:9 8:6 0:0 9:9 4:3 1:9 4:4 4:4 6:2 0:2 4:4 5:8 6:0 1:0 0:6 0:0 1:0 7:9 1:4 6:0 3:3 0:9 2:2 1:6 1:0 7:3 9:9 0:6 2:7 6:4 7:6 8:9 3:3 9:9 0:0 4:0 6:9 7:7 4:2 6:6 8:8 0:0 7:4 8:6 3:3 1:9
-EPISODE 3 | dictionary changed | functions 167 | right 68/100 | calls on the apex per image 3.1
-  episode  3: added 74 retired 0 | right 68/100 (spoke 100) | max levels 5 | neurons 179 functions 167 |  | digit:said 5:0 0:0 4:0 1:0 9:9 2:2 1:0 3:3 1:0 4:4 3:1 5:9 3:3 6:6 1:0 7:4 2:2 8:0 6:6 9:9 4:4 0:0 9:9 1:1 1:1 2:0 4:4 3:3 2:2 7:2 3:3 8:8 6:9 9:8 0:0 5:5 6:7 0:0 7:3 6:6 1:7 8:8 7:1 9:9 3:5 9:9 8:8 5:4 9:9 3:0 3:3 0:0 7:7 4:9 9:9 8:6 0:0 9:9 4:3 1:1 4:4 4:4 6:2 0:0 4:0 5:0 6:6 1:0 0:0 0:0 1:0 7:7 1:1 6:6 3:3 0:0 2:2 1:1 1:4 7:6 9:9 0:0 2:2 6:6 7:6 8:8 3:3 9:9 0:0 4:4 6:6 7:7 4:4 6:6 8:8 0:0 7:7 8:8 3:3 1:1
-EPISODE 4 | dictionary changed | functions 228 | right 90/100 | calls on the apex per image 2.4
-  episode  4: added 63 retired 4 | right 90/100 (spoke 100) | max levels 6 | neurons 240 functions 228 |  | digit:said 5:5 0:0 4:0 1:1 9:6 2:2 1:1 3:3 1:0 4:4 3:3 5:9 3:3 6:6 1:8 7:7 2:2 8:8 6:6 9:9 4:4 0:0 9:9 1:1 1:1 2:2 4:4 3:3 2:2 7:2 3:3 8:8 6:6 9:9 0:0 5:5 6:7 0:0 7:7 6:6 1:1 8:8 7:7 9:9 3:3 9:9 8:8 5:5 9:9 3:3 3:3 0:0 7:7 4:4 9:9 8:8 0:0 9:9 4:4 1:1 4:4 4:4 6:0 0:0 4:4 5:5 6:6 1:0 0:0 0:0 1:1 7:7 1:1 6:6 3:3 0:0 2:2 1:1 1:1 7:7 9:9 0:0 2:2 6:6 7:7 8:8 3:3 9:9 0:0 4:4 6:6 7:7 4:4 6:6 8:8 0:0 7:7 8:8 3:3 1:6
-EPISODE 5 | dictionary changed | functions 246 | right 96/100 | calls on the apex per image 1.9
-  episode  5: added 20 retired 7 | right 96/100 (spoke 100) | max levels 7 | neurons 258 functions 246 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:0 4:4 3:3 5:5 3:3 6:6 1:8 7:7 2:2 8:8 6:6 9:9 4:4 0:0 9:9 1:1 1:1 2:2 4:4 3:3 2:2 7:7 3:3 8:8 6:6 9:9 0:0 5:5 6:6 0:0 7:7 6:6 1:1 8:8 7:7 9:9 3:3 9:9 8:8 5:5 9:9 3:3 3:3 0:0 7:7 4:4 9:9 8:8 0:0 9:9 4:4 1:1 4:4 4:4 6:6 0:0 4:4 5:5 6:6 1:0 0:0 0:0 1:1 7:7 1:1 6:6 3:3 0:0 2:2 1:1 1:1 7:6 9:9 0:0 2:2 6:6 7:7 8:8 3:3 9:9 0:0 4:4 6:6 7:7 4:4 6:6 8:8 0:0 7:7 8:8 3:3 1:1
+EPISODE 1 | dictionary changed | functions 44 | right 11/100 | calls on the apex per image 4.6
+  episode  1: added 44 retired 0 | right 11/100 (spoke 99) | max levels 5 | neurons 56 functions 44 |  | digit:said 5:- 0:5 4:0 1:4 9:5 2:0 1:1 3:5 1:1 4:1 3:1 5:4 3:5 6:3 1:1 7:3 2:5 8:7 6:1 9:8 4:7 0:9 9:9 1:9 1:4 2:0 4:4 3:3 2:3 7:9 3:3 8:3 6:1 9:3 0:3 5:9 6:3 0:3 7:2 6:4 1:4 8:6 7:2 9:4 3:9 9:8 8:0 5:4 9:4 3:2 3:2 0:3 7:3 4:3 9:9 8:9 0:3 9:9 4:0 1:9 4:3 4:1 6:7 0:8 4:6 5:3 6:9 1:0 0:6 0:0 1:0 7:9 1:4 6:0 3:0 0:4 2:0 1:6 1:0 7:0 9:0 0:6 2:3 6:0 7:0 8:9 3:0 9:6 0:0 4:9 6:9 7:0 4:0 6:0 8:9 0:6 7:0 8:9 3:0 1:9
+EPISODE 2 | dictionary changed | functions 96 | right 34/100 | calls on the apex per image 3.9
+  episode  2: added 52 retired 0 | right 34/100 (spoke 100) | max levels 5 | neurons 108 functions 96 |  | digit:said 5:3 0:0 4:0 1:0 9:9 2:0 1:0 3:6 1:0 4:0 3:0 5:5 3:3 6:5 1:0 7:1 2:5 8:0 6:6 9:4 4:1 0:0 9:9 1:1 1:5 2:0 4:4 3:3 2:8 7:9 3:3 8:7 6:9 9:9 0:4 5:3 6:0 0:3 7:3 6:7 1:7 8:4 7:7 9:9 3:5 9:6 8:3 5:4 9:9 3:3 3:3 0:0 7:0 4:4 9:9 8:6 0:0 9:9 4:3 1:0 4:0 4:4 6:1 0:0 4:6 5:8 6:0 1:0 0:6 0:0 1:0 7:9 1:4 6:0 3:3 0:9 2:0 1:4 1:0 7:8 9:9 0:6 2:7 6:0 7:6 8:9 3:3 9:9 0:0 4:0 6:1 7:3 4:2 6:6 8:0 0:0 7:6 8:8 3:3 1:4
+EPISODE 3 | dictionary changed | functions 168 | right 59/100 | calls on the apex per image 3.1
+  episode  3: added 73 retired 1 | right 59/100 (spoke 100) | max levels 5 | neurons 180 functions 168 |  | digit:said 5:0 0:0 4:0 1:1 9:9 2:3 1:0 3:3 1:0 4:9 3:1 5:9 3:3 6:6 1:0 7:9 2:5 8:0 6:6 9:9 4:4 0:0 9:9 1:1 1:1 2:0 4:4 3:3 2:9 7:6 3:3 8:8 6:9 9:8 0:0 5:5 6:0 0:0 7:3 6:6 1:7 8:8 7:7 9:9 3:3 9:9 8:8 5:4 9:9 3:0 3:3 0:0 7:1 4:9 9:9 8:6 0:0 9:9 4:3 1:4 4:4 4:4 6:0 0:0 4:0 5:8 6:6 1:0 0:0 0:0 1:7 7:0 1:4 6:6 3:3 0:0 2:2 1:6 1:1 7:3 9:9 0:4 2:2 6:6 7:6 8:8 3:3 9:9 0:0 4:0 6:6 7:3 4:4 6:6 8:8 0:0 7:6 8:8 3:3 1:1
+EPISODE 4 | dictionary changed | functions 228 | right 90/100 | calls on the apex per image 2.5
+  episode  4: added 60 retired 3 | right 90/100 (spoke 100) | max levels 6 | neurons 240 functions 228 |  | digit:said 5:0 0:0 4:0 1:1 9:9 2:2 1:1 3:3 1:0 4:4 3:3 5:9 3:3 6:6 1:8 7:7 2:2 8:8 6:6 9:9 4:4 0:0 9:9 1:1 1:1 2:2 4:4 3:3 2:2 7:6 3:3 8:8 6:6 9:8 0:0 5:5 6:6 0:0 7:7 6:6 1:1 8:8 7:7 9:9 3:3 9:9 8:8 5:5 9:9 3:3 3:3 0:0 7:1 4:4 9:9 8:8 0:0 9:9 4:4 1:1 4:4 4:4 6:6 0:0 4:4 5:5 6:6 1:0 0:0 0:0 1:1 7:7 1:1 6:6 3:3 0:0 2:2 1:1 1:1 7:5 9:9 0:0 2:2 6:6 7:7 8:8 3:3 9:9 0:0 4:4 6:6 7:7 4:4 6:6 8:8 0:0 7:7 8:8 3:3 1:1
+EPISODE 5 | dictionary changed | functions 252 | right 95/100 | calls on the apex per image 1.9
+  episode  5: added 25 retired 5 | right 95/100 (spoke 100) | max levels 6 | neurons 264 functions 252 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:0 4:9 3:3 5:5 3:3 6:6 1:8 7:7 2:2 8:8 6:6 9:9 4:4 0:0 9:9 1:1 1:1 2:2 4:4 3:3 2:2 7:6 3:3 8:8 6:6 9:9 0:0 5:5 6:6 0:0 7:7 6:6 1:1 8:8 7:7 9:9 3:3 9:9 8:8 5:5 9:9 3:3 3:3 0:0 7:7 4:4 9:9 8:8 0:0 9:9 4:4 1:1 4:4 4:4 6:6 0:0 4:4 5:5 6:6 1:0 0:0 0:0 1:1 7:7 1:1 6:6 3:3 0:0 2:2 1:1 1:1 7:7 9:9 0:0 2:2 6:6 7:7 8:8 3:3 9:9 0:0 4:4 6:6 7:7 4:4 6:6 8:8 0:0 7:7 8:8 3:3 1:1
 CHANGE episode 6 image 0 | started 0 | left 0 | changed 1
-    ~ f244 #244(thread): #1@p2(l0)→#81@p0(l0)[+0,+1,-1] ; #81@p0(l0)→#86@p1(l0)[+0,+0,+1]
-CHANGE episode 6 image 4 | started 0 | left 0 | changed 1
-    ~ f182 #182(cycle): #183@p2(l0)→#12@p0(l3)[+0,-1,-1] ; #12@p0(l0)→#21@p1(l0)[+0,+1,-1] ; #21@p1(l1)→#183@p2(l0)[+0,+1,-1]
+    ~ f244 #244(thread): #1@p0(l0)→#82@p1(l0)[+0,+1,-1] ; #82@p1(l0)→#88@p2(l0)[+0,+0,+1]
+CHANGE episode 6 image 1 | started 0 | left 0 | changed 1
+    ~ f183 #183(cycle): #26@p0(l0)→#13@p1(l0)[+0,+1,+1] ; #13@p1(l4)→#182@p2(l0)[+0,-1,+0] ; #182@p2(l0)→#26@p0(l0)[+0,+0,+1]
+CHANGE episode 6 image 2 | started 0 | left 0 | changed 1
+    ~ f183 #183(thread): #26@p0(l0)→#13@p1(l0)[+0,+1,+1] ; #13@p1(l4)→#182@p2(l0)[+0,-1,+0]
 CHANGE episode 6 image 5 | started 0 | left 0 | changed 1
-    ~ f245 #245(thread): #56@p0(l0)→#107@p1(l0)[+0,+1,+0] ; #107@p1(l0)→#184@p2(l0)[+0,-1,+1]
-CHANGE episode 6 image 7 | started 1 | left 0 | changed 1
-    + f269 #269(thread): #57@p0(l0)→#186@p1(l0)[+0,-1,-1]
-    ~ f185 #185(thread): #19@p0(l0)→#53@p1(l0)[+0,+1,-1]
-CHANGE episode 6 image 8 | started 0 | left 1 | changed 0
-    - f269 #269(thread): #57@p0(l0)→#186@p1(l0)[+0,-1,-1]
+    ~ f246 #246(thread): #188@p2(l0)→#109@p0(l0)[+0,+0,-1] ; #109@p0(l0)→#43@p1(l0)[+0,+1,+1]
+CHANGE episode 6 image 9 | started 1 | left 0 | changed 1
+    + f273 #273(thread): #31@p0(l0)→#75@p1(l0)[+0,-1,+0]
+    ~ f112 #112(thread): #23@p2(l0)→#40@p0(l0)[+0,+0,+1] ; #40@p0(l0)→#23@p1(l1)[+0,+0,+1]
 CHANGE episode 6 image 11 | started 0 | left 0 | changed 1
-    ~ f247 #247(thread): #50@p0(l0)→#51@p1(l0)[+0,+1,-1] ; #51@p1(l0)→#12@p2(l0)[+0,+1,-1]
-CHANGE episode 6 image 16 | started 1 | left 0 | changed 1
-    + f270 #270(thread): #194@p0(l0)→#1@p1(l0)[+0,+1,+0]
-    ~ f195 #195(thread): #194@p3(l0)→#22@p2(l0)[+0,-1,+0] ; #22@p2(l0)→#56@p0(l0)[+0,-1,+1] ; #56@p0(l0)→#14@p1(l1)[+0,+1,+1]
+    ~ f248 #248(thread): #85@p2(l0)→#52@p0(l0)[+0,+1,+0] ; #52@p0(l0)→#12@p1(l0)[+0,+1,-1]
+CHANGE episode 6 image 13 | started 0 | left 0 | changed 1
+    ~ f193 #193(cycle): #14@p0(l0)→#23@p1(l2)[+0,+1,+1] ; #23@p1(l0)→#58@p2(l0)[+0,-1,+0] ; #58@p2(l0)→#14@p0(l0)[+0,+1,-1]
+CHANGE episode 6 image 16 | started 1 | left 0 | changed 2
+    + f274 #274(thread): #196@p0(l0)→#1@p1(l0)[+0,+1,+0]
+    ~ f196 #196(thread): #1@p0(l0)→#43@p1(l1)[+0,+0,+1] ; #43@p1(l0)→#28@p3(l0)[+0,-1,+0]
+    ~ f249 #249(thread): #196@p2(l0)→#24@p0(l0)[+0,-1,+1] ; #24@p0(l0)→#114@p1(l0)[+0,+0,+1]
 CHANGE episode 6 image 17 | started 0 | left 0 | changed 1
-    ~ f195 #195(thread): #22@p2(l0)→#56@p0(l0)[+0,-1,+1] ; #56@p0(l0)→#14@p1(l1)[+0,+1,+1]
+    ~ f249 #249(thread): #24@p0(l0)→#114@p1(l0)[+0,+0,+1]
 CHANGE episode 6 image 18 | started 1 | left 0 | changed 0
-    + f271 #271(thread): #197@p0(l0)→#18@p1(l0)[+0,+0,+1]
+    + f275 #275(thread): #198@p0(l0)→#23@p1(l0)[+0,+1,-1]
 CHANGE episode 6 image 20 | started 1 | left 0 | changed 1
-    + f272 #272(thread): #112@p0(l1)→#132@p1(l0)[+0,+1,+0]
-    ~ f198 #198(thread): #49@p0(l0)→#13@p1(l0)[+0,+1,+1]
-CHANGE episode 6 image 21 | started 0 | left 1 | changed 0
-    - f272 #272(thread): #112@p0(l1)→#132@p1(l0)[+0,+1,+0]
+    + f276 #276(thread): #12@p0(l1)→#134@p1(l0)[+0,-1,-1]
+    ~ f199 #199(thread): #51@p0(l0)→#13@p1(l0)[+0,+1,+1]
+CHANGE episode 6 image 21 | started 0 | left 1 | changed 1
+    - f276 #276(thread): #12@p0(l1)→#134@p1(l0)[+0,-1,-1]
+    ~ f251 #251(thread): #27@p2(l0)→#26@p0(l0)[+0,-1,+0] ; #26@p0(l0)→#63@p1(l0)[+0,+1,+1] ; #63@p1(l0)→#200@p3(l0)[+0,-1,+1]
 CHANGE episode 6 image 22 | started 1 | left 0 | changed 0
-    + f273 #273(thread): #29@p0(l0)→#201@p1(l0)[+0,+0,+1]
+    + f277 #277(thread): #201@p0(l0)→#44@p1(l0)[+0,+1,+1]
 CHANGE episode 6 image 26 | started 1 | left 0 | changed 0
-    + f274 #274(thread): #65@p0(l0)→#31@p1(l0)[+0,+1,-1]
+    + f278 #278(thread): #13@p0(l0)→#34@p1(l0)[+0,+1,-1]
 CHANGE episode 6 image 27 | started 1 | left 0 | changed 1
-    + f275 #275(thread): #115@p0(l0)→#204@p1(l0)[+0,+1,+0]
-    ~ f115 #115(thread): #204@p3(l0)→#29@p0(l0)[+0,-1,-1] ; #29@p0(l0)→#12@p1(l0)[+0,+1,+1]
+    + f279 #279(thread): #79@p0(l0)→#204@p1(l0)[+0,+1,-1]
+    ~ f119 #119(thread): #12@p0(l0)→#31@p1(l0)[+0,+1,-1] ; #31@p1(l0)→#204@p3(l0)[+0,+1,+1]
+CHANGE episode 6 image 28 | started 0 | left 0 | changed 1
+    ~ f119 #119(thread): #12@p0(l0)→#31@p1(l0)[+0,+1,-1]
 CHANGE episode 6 image 32 | started 0 | left 0 | changed 1
-    ~ f252 #252(thread): #21@p0(l0)→#97@p1(l0)[+0,+0,+1] ; #97@p1(l0)→#70@p2(l0)[+0,+1,-1]
-CHANGE episode 6 image 34 | started 0 | left 0 | changed 1
-    ~ f120 #120(cycle): #1@p0(l0)→#16@p1(l2)[+0,+1,-1] ; #16@p1(l0)→#119@p2(l0)[+0,-1,-1] ; #119@p2(l0)→#1@p0(l0)[+0,+1,-1]
+    ~ f256 #256(thread): #23@p0(l0)→#102@p1(l0)[+0,+0,+1] ; #102@p1(l0)→#71@p2(l0)[+0,+1,-1]
+CHANGE episode 6 image 34 | started 1 | left 0 | changed 1
+    + f280 #280(thread): #48@p0(l0)→#122@p1(l0)[+0,+1,-1]
+    ~ f48 #48(thread): #13@p0(l0)→#17@p1(l0)[+0,+1,-1] ; #17@p1(l0)→#59@p2(l0)[+0,+1,+1] ; #59@p2(l0)→#122@p3(l0)[+0,+1,-1]
+CHANGE episode 6 image 35 | started 2 | left 0 | changed 1
+    + f281 #281(thread): #59@p0(l0)→#122@p1(l0)[+0,+1,-1]
+    + f282 #282(thread): #207@p0(l0)→#28@p1(l0)[+0,+1,+0]
+    ~ f48 #48(thread): #13@p0(l0)→#17@p1(l0)[+0,+1,-1]
+CHANGE episode 6 image 36 | started 0 | left 1 | changed 0
+    - f281 #281(thread): #59@p0(l0)→#122@p1(l0)[+0,+1,-1]
 CHANGE episode 6 image 37 | started 0 | left 0 | changed 1
-    ~ f122 #122(cycle): #82@p3(l0)→#16@p0(l1)[+0,-1,+1] ; #16@p0(l1)→#20@p1(l0)[+0,+1,+1] ; #20@p1(l0)→#121@p2(l0)[+0,+1,-1] ; #121@p2(l0)→#82@p3(l0)[+0,-1,+1]
-CHANGE episode 6 image 45 | started 1 | left 0 | changed 1
-    + f276 #276(thread): #74@p0(l0)→#213@p1(l0)[+0,+1,-1]
-    ~ f213 #213(cycle): #1@p0(l0)→#53@p1(l0)[+0,+1,+0] ; #53@p1(l0)→#129@p2(l0)[+0,-1,+1] ; #129@p2(l0)→#1@p0(l0)[+0,+1,+0]
+    ~ f125 #125(cycle): #83@p2(l0)→#16@p0(l1)[+0,-1,+0] ; #16@p0(l1)→#21@p1(l0)[+0,+1,+1] ; #21@p1(l0)→#124@p3(l0)[+0,+1,-1] ; #124@p3(l0)→#83@p2(l0)[+0,+0,+1]
+CHANGE episode 6 image 41 | started 1 | left 0 | changed 0
+    + f283 #283(thread): #73@p0(l0)→#22@p1(l0)[+0,+1,+1]
 CHANGE episode 6 image 51 | started 0 | left 0 | changed 1
-    ~ f258 #258(thread): #132@p0(l0)→#16@p1(l1)[+0,+1,-1] ; #16@p1(l0)→#217@p2(l0)[+0,+0,-1]
+    ~ f261 #261(thread): #134@p0(l0)→#16@p1(l1)[+0,+1,-1] ; #16@p1(l0)→#215@p2(l0)[+0,+1,-1]
+CHANGE episode 6 image 52 | started 0 | left 0 | changed 1
+    ~ f262 #262(thread): #17@p0(l1)→#89@p1(l0)[+0,+1,-1] ; #89@p1(l0)→#82@p2(l0)[+0,-1,-1]
 CHANGE episode 6 image 54 | started 1 | left 0 | changed 0
-    + f277 #277(thread): #219@p0(l0)→#31@p1(l0)[+0,+0,+1]
+    + f284 #284(thread): #216@p0(l0)→#34@p1(l0)[+0,+0,+1]
+CHANGE episode 6 image 55 | started 1 | left 0 | changed 2
+    + f285 #285(thread): #217@p0(l0)→#137@p1(l0)[+0,+1,+1]
+    ~ f137 #137(thread): #217@p3(l0)→#1@p0(l0)[+0,+1,+1] ; #1@p0(l0)→#15@p1(l0)[+0,+0,+1]
+    ~ f217 #217(cycle): #45@p0(l0)→#50@p1(l0)[+0,+1,+1] ; #50@p1(l0)→#71@p2(l0)[+0,-1,+0] ; #71@p2(l0)→#45@p0(l0)[+0,-1,+0]
 CHANGE episode 6 image 56 | started 0 | left 0 | changed 1
-    ~ f137 #137(cycle): #29@p0(l0)→#46@p1(l0)[+0,+1,+1] ; #46@p1(l0)→#136@p2(l0)[+0,-1,+1] ; #136@p2(l0)→#29@p0(l0)[+0,+1,+1]
+    ~ f139 #139(cycle): #31@p0(l0)→#46@p1(l0)[+0,+1,+1] ; #46@p1(l0)→#138@p2(l0)[+0,-1,+1] ; #138@p2(l0)→#31@p0(l0)[+0,+1,+1]
+CHANGE episode 6 image 57 | started 0 | left 0 | changed 1
+    ~ f218 #218(cycle): #140@p2(l0)→#38@p0(l0)[+0,-1,+0] ; #38@p0(l0)→#50@p1(l0)[+0,+0,+1] ; #50@p1(l0)→#140@p2(l0)[+0,+1,-1]
+CHANGE episode 6 image 60 | started 1 | left 0 | changed 1
+    + f286 #286(thread): #220@p0(l0)→#13@p1(l0)[+0,+1,+1]
+    ~ f220 #220(thread): #17@p2(l0)→#64@p0(l0)[+0,-1,+0] ; #64@p0(l0)→#13@p4(l0)[+0,+1,+1]
+CHANGE episode 6 image 61 | started 1 | left 0 | changed 1
+    + f287 #287(thread): #27@p0(l0)→#143@p1(l0)[+0,+1,+1]
+    ~ f143 #143(thread): #49@p0(l0)→#47@p1(l0)[+0,+0,+1] ; #47@p1(l0)→#27@p2(l0)[+0,-1,-1]
 CHANGE episode 6 image 62 | started 0 | left 0 | changed 1
-    ~ f223 #223(cycle): #12@p0(l1)→#67@p1(l0)[+0,+1,+1] ; #67@p1(l0)→#175@p2(l0)[+0,-1,-1] ; #175@p2(l0)→#12@p0(l0)[+0,+1,+0]
-CHANGE episode 6 image 63 | started 0 | left 0 | changed 1
-    ~ f225 #225(cycle): #224@p2(l0)→#19@p0(l0)[+0,+1,+1] ; #19@p0(l0)→#50@p1(l0)[+0,+1,-1] ; #50@p1(l0)→#224@p2(l0)[+0,+1,-1]
-CHANGE episode 6 image 64 | started 0 | left 0 | changed 1
-    ~ f225 #225(thread): #224@p2(l0)→#19@p0(l0)[+0,+1,+1] ; #19@p0(l0)→#50@p1(l0)[+0,+1,-1]
-CHANGE episode 6 image 66 | started 1 | left 0 | changed 0
-    + f278 #278(thread): #226@p0(l0)→#47@p1(l1)[+0,+1,-1]
-CHANGE episode 6 image 73 | started 1 | left 0 | changed 1
-    + f279 #279(thread): #173@p0(l0)→#87@p1(l0)[+0,+0,+1]
-    ~ f87 #87(thread): #21@p0(l0)→#27@p1(l0)[+0,+0,+1] ; #27@p1(l0)→#22@p2(l0)[+0,+1,-1] ; #22@p2(l0)→#173@p3(l0)[+0,+1,-1]
-CHANGE episode 6 image 74 | started 0 | left 0 | changed 1
-    ~ f87 #87(thread): #21@p0(l0)→#27@p1(l0)[+0,+0,+1]
-CHANGE episode 6 image 75 | started 0 | left 0 | changed 1
-    ~ f227 #227(cycle): #228@p2(l0)→#52@p0(l0)[+0,-1,-1] ; #52@p0(l0)→#22@p1(l0)[+0,+0,+1] ; #22@p1(l0)→#228@p2(l0)[+0,+1,+1]
-CHANGE episode 6 image 81 | started 0 | left 0 | changed 1
-    ~ f231 #231(cycle): #54@p0(l0)→#91@p1(l0)[+0,+1,-1] ; #91@p1(l0)→#163@p2(l0)[+0,-1,-1] ; #163@p2(l0)→#54@p0(l0)[+0,+0,+1]
-CHANGE episode 6 image 83 | started 1 | left 0 | changed 1
-    + f280 #280(thread): #12@p0(l2)→#93@p1(l0)[+0,+1,-1]
-    ~ f164 #164(thread): #40@p3(l0)→#31@p0(l0)[+0,+0,+1] ; #31@p0(l0)→#12@p4(l0)[+0,+0,+1]
-CHANGE episode 6 image 84 | started 0 | left 0 | changed 2
-    ~ f164 #164(thread): #40@p3(l0)→#31@p0(l0)[+0,+0,+1]
-    ~ f235 #235(cycle): #165@p2(l0)→#71@p0(l0)[+0,+0,+1] ; #71@p0(l0)→#13@p1(l3)[+0,+1,-1] ; #13@p1(l2)→#165@p2(l0)[+0,-1,+1]
-CHANGE episode 6 image 85 | started 1 | left 0 | changed 0
-    + f281 #281(thread): #94@p0(l0)→#95@p1(l0)[+0,+1,+0]
+    ~ f264 #264(thread): #94@p2(l0)→#12@p0(l0)[+0,+1,+1] ; #12@p0(l1)→#84@p1(l0)[+0,+1,+1]
+CHANGE episode 6 image 73 | started 2 | left 0 | changed 0
+    + f288 #288(thread): #1@p0(l0)→#91@p1(l0)[+0,+0,+1]
+    + f289 #289(thread): #24@p0(l0)→#90@p1(l0)[+0,+0,+1]
+CHANGE episode 6 image 79 | started 1 | left 0 | changed 1
+    + f290 #290(thread): #57@p0(l0)→#161@p1(l0)[+0,+1,+1]
+    ~ f161 #161(thread): #57@p2(l0)→#23@p0(l1)[+0,+1,+1] ; #23@p0(l0)→#50@p1(l0)[+0,+0,+1]
+CHANGE episode 6 image 85 | started 0 | left 0 | changed 1
+    ~ f271 #271(thread): #168@p2(l0)→#100@p0(l0)[+0,+0,+1] ; #100@p0(l0)→#75@p1(l0)[+0,+1,+1]
 CHANGE episode 6 image 88 | started 1 | left 0 | changed 0
-    + f282 #282(thread): #98@p0(l0)→#99@p1(l0)[+0,+1,+1]
-CHANGE episode 6 image 89 | started 1 | left 0 | changed 0
-    + f283 #283(thread): #239@p0(l0)→#44@p1(l0)[+0,+1,+1]
-CHANGE episode 6 image 90 | started 0 | left 0 | changed 1
-    ~ f264 #264(thread): #169@p0(l0)→#170@p1(l0)[+0,+0,+1] ; #170@p1(l0)→#53@p2(l0)[+0,+1,-1]
+    + f291 #291(thread): #103@p0(l0)→#104@p1(l0)[+0,+1,+1]
+CHANGE episode 6 image 89 | started 1 | left 0 | changed 1
+    + f292 #292(thread): #172@p0(l0)→#237@p1(l0)[+0,+0,+1]
+    ~ f172 #172(thread): #237@p3(l0)→#18@p0(l0)[+0,+1,-1] ; #18@p0(l0)→#16@p1(l0)[+0,+1,-1]
 CHANGE episode 6 image 95 | started 0 | left 0 | changed 1
-    ~ f241 #241(cycle): #175@p2(l0)→#28@p0(l1)[+0,+1,+1] ; #28@p0(l0)→#63@p1(l0)[+0,+1,-1] ; #63@p1(l0)→#175@p2(l0)[+0,-1,-1]
+    ~ f241 #241(cycle): #30@p0(l0)→#63@p1(l0)[+0,+1,-1] ; #63@p1(l0)→#94@p2(l0)[+0,-1,+0] ; #94@p2(l0)→#30@p0(l0)[+0,+1,+1]
+CHANGE episode 6 image 97 | started 1 | left 0 | changed 0
+    + f293 #293(thread): #69@p0(l0)→#13@p1(l0)[+0,+1,+1]
 CHANGE episode 6 image 98 | started 0 | left 0 | changed 1
-    ~ f243 #243(thread): #177@p2(l0)→#21@p0(l0)[+0,+1,-1] ; #21@p0(l1)→#12@p1(l3)[+0,+0,-1]
-EPISODE 6 | dictionary changed | functions 259 | right 98/100 | calls on the apex per image 1.4
-  episode  6: added 13 retired 2 | right 98/100 (spoke 100) | max levels 6 | neurons 271 functions 259 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:0 4:4 3:3 5:5 3:3 6:6 1:8 7:7 2:2 8:8 6:6 9:9 4:4 0:0 9:9 1:1 1:1 2:2 4:4 3:3 2:2 7:7 3:3 8:8 6:6 9:9 0:0 5:5 6:6 0:0 7:7 6:6 1:1 8:8 7:7 9:9 3:3 9:9 8:8 5:5 9:9 3:3 3:3 0:0 7:7 4:4 9:9 8:8 0:0 9:9 4:4 1:1 4:4 4:4 6:6 0:0 4:4 5:5 6:6 1:1 0:0 0:0 1:1 7:7 1:1 6:6 3:3 0:0 2:2 1:1 1:1 7:7 9:9 0:0 2:2 6:6 7:7 8:8 3:3 9:9 0:0 4:4 6:6 7:7 4:4 6:6 8:8 0:0 7:7 8:8 3:3 1:1
-CHANGE episode 7 image 1 | started 1 | left 0 | changed 0
-    + f284 #284(thread): #105@p0(l0)→#13@p1(l0)[+0,+1,+1]
+    ~ f243 #243(thread): #179@p2(l0)→#23@p0(l0)[+0,-1,-1] ; #23@p0(l1)→#12@p1(l2)[+0,-1,-1]
+EPISODE 6 | dictionary changed | functions 271 | right 97/100 | calls on the apex per image 1.4
+  episode  6: added 19 retired 2 | right 97/100 (spoke 100) | max levels 7 | neurons 283 functions 271 |  | digit:said 5:5 0:0 4:0 1:1 9:9 2:2 1:1 3:3 1:0 4:4 3:3 5:5 3:3 6:6 1:8 7:7 2:2 8:8 6:6 9:9 4:4 0:0 9:9 1:1 1:1 2:2 4:4 3:3 2:2 7:7 3:3 8:8 6:6 9:9 0:0 5:5 6:6 0:0 7:7 6:6 1:1 8:8 7:7 9:9 3:3 9:9 8:8 5:5 9:9 3:3 3:3 0:0 7:7 4:4 9:9 8:8 0:0 9:9 4:4 1:1 4:4 4:4 6:6 0:0 4:4 5:5 6:6 1:1 0:0 0:0 1:1 7:7 1:1 6:6 3:3 0:0 2:2 1:1 1:1 7:7 9:9 0:0 2:2 6:6 7:7 8:8 3:3 9:9 0:0 4:4 6:6 7:7 4:4 6:6 8:8 0:0 7:7 8:8 3:3 1:1
+CHANGE episode 7 image 0 | started 1 | left 0 | changed 1
+    + f294 #294(thread): #88@p0(l0)→#57@p1(l0)[+0,+0,+1]
+    ~ f244 #244(thread): #1@p0(l0)→#82@p1(l0)[+0,+1,-1]
+CHANGE episode 7 image 1 | started 0 | left 1 | changed 1
+    - f294 #294(thread): #88@p0(l0)→#57@p1(l0)[+0,+0,+1]
+    ~ f183 #183(cycle): #26@p0(l0)→#13@p1(l0)[+0,+1,+1] ; #13@p1(l4)→#182@p2(l0)[+0,-1,+0] ; #182@p2(l0)→#26@p0(l0)[+0,+0,+1]
+CHANGE episode 7 image 2 | started 0 | left 0 | changed 1
+    ~ f185 #185(thread): #13@p3(l1)→#43@p0(l0)[+0,+1,+0] ; #43@p0(l1)→#245@p4(l0)[+0,+1,+1]
 CHANGE episode 7 image 10 | started 1 | left 0 | changed 0
-    + f285 #285(thread): #29@p0(l0)→#108@p1(l0)[+0,+1,-1]
+    + f295 #295(thread): #31@p0(l0)→#111@p1(l0)[+0,+1,-1]
+CHANGE episode 7 image 13 | started 1 | left 0 | changed 1
+    + f296 #296(thread): #194@p0(l0)→#193@p1(l0)[+0,+1,+1]
+    ~ f194 #194(thread): #193@p2(l0)→#41@p0(l0)[+0,-1,-1] ; #41@p0(l0)→#50@p1(l1)[+0,+1,-1]
 CHANGE episode 7 image 16 | started 0 | left 0 | changed 1
-    ~ f270 #270(thread): #195@p2(l0)→#194@p0(l0)[+0,+1,+0] ; #194@p0(l0)→#1@p1(l0)[+0,+1,+0]
+    ~ f274 #274(thread): #249@p2(l0)→#196@p0(l0)[+0,+1,-1] ; #196@p0(l0)→#1@p1(l0)[+0,+1,+0]
 CHANGE episode 7 image 21 | started 0 | left 0 | changed 1
-    ~ f249 #249(thread): #199@p3(l0)→#21@p0(l0)[+0,+0,-1] ; #21@p0(l3)→#24@p1(l0)[+0,+0,+1] ; #24@p1(l0)→#1@p2(l0)[+0,+0,+1]
+    ~ f251 #251(thread): #26@p0(l0)→#63@p1(l0)[+0,+1,+1] ; #63@p1(l0)→#200@p3(l0)[+0,-1,+1]
 CHANGE episode 7 image 25 | started 1 | left 0 | changed 0
-    + f286 #286(thread): #30@p0(l0)→#113@p1(l0)[+0,+0,+1]
+    + f297 #297(thread): #32@p0(l0)→#117@p1(l0)[+0,+0,+1]
 CHANGE episode 7 image 26 | started 0 | left 0 | changed 1
-    ~ f274 #274(thread): #65@p0(l0)→#31@p1(l0)[+0,+1,-1] ; #31@p1(l0)→#13@p2(l0)[+0,-1,+1]
-CHANGE episode 7 image 31 | started 1 | left 0 | changed 1
-    + f287 #287(thread): #103@p0(l0)→#35@p1(l0)[+0,+1,-1]
-    ~ f207 #207(thread): #12@p1(l2)→#69@p3(l0)[+0,+1,+1] ; #69@p3(l0)→#35@p4(l0)[+0,-1,+0]
-CHANGE episode 7 image 32 | started 0 | left 0 | changed 1
-    ~ f207 #207(thread): #12@p1(l2)→#69@p3(l0)[+0,+1,+1]
-CHANGE episode 7 image 41 | started 1 | left 0 | changed 1
-    + f288 #288(thread): #210@p0(l0)→#73@p1(l0)[+0,+1,+1]
-    ~ f73 #73(thread): #1@p0(l0)→#21@p1(l2)[+0,+0,+1] ; #21@p1(l0)→#125@p3(l0)[+0,-1,-1] ; #125@p3(l0)→#210@p4(l0)[+0,+1,+0]
-CHANGE episode 7 image 42 | started 1 | left 0 | changed 1
-    + f289 #289(thread): #125@p0(l0)→#210@p1(l0)[+0,+1,+0]
-    ~ f73 #73(thread): #1@p0(l0)→#21@p1(l2)[+0,+0,+1]
-CHANGE episode 7 image 43 | started 0 | left 1 | changed 0
-    - f289 #289(thread): #125@p0(l0)→#210@p1(l0)[+0,+1,+0]
+    ~ f278 #278(thread): #13@p0(l0)→#34@p1(l0)[+0,+1,-1] ; #34@p1(l0)→#66@p2(l0)[+0,-1,+0]
+CHANGE episode 7 image 27 | started 0 | left 0 | changed 1
+    ~ f279 #279(thread): #79@p0(l0)→#204@p1(l0)[+0,+1,-1] ; #204@p1(l0)→#119@p2(l0)[+0,-1,+0]
+CHANGE episode 7 image 31 | started 0 | left 0 | changed 1
+    ~ f205 #205(thread): #69@p3(l0)→#37@p0(l0)[+0,+1,-1] ; #37@p0(l0)→#255@p4(l0)[+0,+1,+0]
+CHANGE episode 7 image 34 | started 0 | left 0 | changed 1
+    ~ f206 #206(thread): #48@p0(l0)→#59@p1(l0)[+0,+1,+1] ; #59@p1(l0)→#122@p2(l0)[+0,+1,-1]
+CHANGE episode 7 image 45 | started 0 | left 0 | changed 1
+    ~ f259 #259(thread): #211@p2(l0)→#54@p0(l0)[+0,+1,+1] ; #54@p0(l0)→#75@p1(l0)[+0,-1,+1]
 CHANGE episode 7 image 49 | started 1 | left 0 | changed 0
-    + f290 #290(thread): #131@p0(l0)→#121@p1(l0)[+0,+1,+1]
+    + f298 #298(thread): #79@p0(l0)→#124@p1(l0)[+0,+1,-1]
 CHANGE episode 7 image 51 | started 0 | left 0 | changed 1
-    ~ f258 #258(cycle): #132@p0(l0)→#16@p1(l1)[+0,+1,-1] ; #16@p1(l0)→#217@p2(l0)[+0,+0,-1] ; #217@p2(l0)→#132@p0(l0)[+0,+1,+0]
+    ~ f261 #261(cycle): #134@p0(l0)→#16@p1(l1)[+0,+1,-1] ; #16@p1(l0)→#215@p2(l0)[+0,+1,-1] ; #215@p2(l0)→#134@p0(l0)[+0,+1,+1]
 CHANGE episode 7 image 54 | started 0 | left 0 | changed 1
-    ~ f277 #277(thread): #134@p2(l0)→#219@p0(l0)[+0,-1,+1] ; #219@p0(l0)→#31@p1(l0)[+0,+0,+1]
-CHANGE episode 7 image 60 | started 1 | left 0 | changed 0
-    + f291 #291(thread): #140@p0(l0)→#141@p1(l0)[+0,+1,-1]
-CHANGE episode 7 image 63 | started 0 | left 0 | changed 1
-    ~ f225 #225(cycle): #224@p2(l0)→#19@p0(l0)[+0,+1,+1] ; #19@p0(l0)→#50@p1(l0)[+0,+1,-1] ; #50@p1(l0)→#224@p2(l0)[+0,+1,-1]
+    ~ f284 #284(thread): #136@p2(l0)→#216@p0(l0)[+0,-1,+1] ; #216@p0(l0)→#34@p1(l0)[+0,+0,+1]
+CHANGE episode 7 image 62 | started 0 | left 0 | changed 1
+    ~ f264 #264(cycle): #94@p2(l0)→#12@p0(l0)[+0,+1,+1] ; #12@p0(l1)→#84@p1(l0)[+0,+1,+1] ; #84@p1(l0)→#94@p2(l0)[+0,-1,+0]
 CHANGE episode 7 image 64 | started 1 | left 0 | changed 0
-    + f292 #292(thread): #144@p0(l0)→#91@p1(l0)[+0,+1,-1]
-CHANGE episode 7 image 73 | started 1 | left 0 | changed 0
-    + f293 #293(thread): #173@p0(l0)→#1@p1(l0)[+0,+1,-1]
-CHANGE episode 7 image 83 | started 0 | left 0 | changed 1
-    ~ f280 #280(thread): #164@p2(l0)→#12@p0(l1)[+0,+1,+1] ; #12@p0(l2)→#93@p1(l0)[+0,+1,-1]
-CHANGE episode 7 image 85 | started 0 | left 0 | changed 1
-    ~ f281 #281(thread): #94@p0(l0)→#95@p1(l0)[+0,+1,+0] ; #95@p1(l0)→#74@p2(l0)[+0,+1,+1]
+    + f299 #299(thread): #97@p0(l0)→#34@p1(l0)[+0,+1,-1]
+CHANGE episode 7 image 66 | started 1 | left 0 | changed 2
+    + f300 #300(thread): #223@p0(l0)→#149@p1(l0)[+0,+1,+1]
+    ~ f149 #149(cycle): #1@p0(l0)→#26@p1(l0)[+0,+0,+1] ; #26@p1(l0)→#150@p3(l0)[+0,-1,+0] ; #150@p3(l0)→#1@p0(l0)[+0,+1,-1]
+    ~ f223 #223(thread): #50@p0(l1)→#86@p1(l0)[+0,+0,+1] ; #86@p1(l0)→#149@p3(l0)[+0,+1,+0]
+CHANGE episode 7 image 68 | started 1 | left 0 | changed 1
+    + f301 #301(thread): #224@p0(l0)→#151@p1(l0)[+0,-1,+0]
+    ~ f87 #87(thread): #12@p0(l3)→#12@p1(l0)[+0,+1,-1]
+CHANGE episode 7 image 69 | started 0 | left 1 | changed 0
+    - f301 #301(thread): #224@p0(l0)→#151@p1(l0)[+0,-1,+0]
+CHANGE episode 7 image 73 | started 0 | left 0 | changed 1
+    ~ f288 #288(thread): #1@p0(l0)→#91@p1(l0)[+0,+0,+1] ; #91@p1(l0)→#289@p2(l0)[+0,+0,+1]
+CHANGE episode 7 image 81 | started 1 | left 0 | changed 1
+    + f302 #302(thread): #163@p0(l0)→#23@p1(l0)[+0,+0,+1]
+    ~ f231 #231(thread): #55@p1(l0)→#97@p3(l0)[+0,+1,-1] ; #97@p3(l0)→#23@p4(l5)[+0,-1,-1]
+CHANGE episode 7 image 82 | started 0 | left 0 | changed 1
+    ~ f231 #231(thread): #55@p1(l0)→#97@p3(l0)[+0,+1,-1]
 CHANGE episode 7 image 88 | started 0 | left 0 | changed 1
-    ~ f282 #282(thread): #168@p2(l0)→#98@p0(l0)[+0,+0,-1] ; #98@p0(l0)→#99@p1(l0)[+0,+1,+1]
+    ~ f291 #291(thread): #171@p2(l0)→#103@p0(l0)[+0,-1,+1] ; #103@p0(l0)→#104@p1(l0)[+0,+1,+1]
 CHANGE episode 7 image 97 | started 0 | left 0 | changed 1
-    ~ f242 #242(thread): #21@p3(l0)→#85@p0(l0)[+0,-1,-1] ; #85@p0(l0)→#268@p4(l0)[+0,+1,+1]
-EPISODE 7 | dictionary changed | functions 268 | right 98/100 | calls on the apex per image 1.3
-  episode  7: added 10 retired 1 | right 98/100 (spoke 100) | max levels 6 | neurons 280 functions 268 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:0 4:4 3:3 5:5 3:3 6:6 1:8 7:7 2:2 8:8 6:6 9:9 4:4 0:0 9:9 1:1 1:1 2:2 4:4 3:3 2:2 7:7 3:3 8:8 6:6 9:9 0:0 5:5 6:6 0:0 7:7 6:6 1:1 8:8 7:7 9:9 3:3 9:9 8:8 5:5 9:9 3:3 3:3 0:0 7:7 4:4 9:9 8:8 0:0 9:9 4:4 1:1 4:4 4:4 6:6 0:0 4:4 5:5 6:6 1:1 0:0 0:0 1:1 7:7 1:1 6:6 3:3 0:0 2:2 1:1 1:1 7:7 9:9 0:0 2:2 6:6 7:7 8:8 3:3 9:9 0:0 4:4 6:6 7:7 4:4 6:6 8:8 0:0 7:7 8:8 3:3 1:1
-CHANGE episode 8 image 1 | started 0 | left 0 | changed 1
-    ~ f284 #284(thread): #105@p0(l0)→#13@p1(l0)[+0,+1,+1] ; #13@p1(l4)→#179@p2(l0)[+0,-1,+0]
-CHANGE episode 8 image 7 | started 1 | left 0 | changed 0
-    + f294 #294(thread): #57@p0(l0)→#185@p1(l0)[+0,+1,+1]
+    ~ f293 #293(thread): #106@p2(l0)→#69@p0(l0)[+0,+1,+0] ; #69@p0(l0)→#13@p1(l0)[+0,+1,+1]
+EPISODE 7 | dictionary changed | functions 278 | right 98/100 | calls on the apex per image 1.2
+  episode  7: added 7 retired 2 | right 98/100 (spoke 100) | max levels 7 | neurons 290 functions 278 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:0 4:4 3:3 5:5 3:3 6:6 1:8 7:7 2:2 8:8 6:6 9:9 4:4 0:0 9:9 1:1 1:1 2:2 4:4 3:3 2:2 7:7 3:3 8:8 6:6 9:9 0:0 5:5 6:6 0:0 7:7 6:6 1:1 8:8 7:7 9:9 3:3 9:9 8:8 5:5 9:9 3:3 3:3 0:0 7:7 4:4 9:9 8:8 0:0 9:9 4:4 1:1 4:4 4:4 6:6 0:0 4:4 5:5 6:6 1:1 0:0 0:0 1:1 7:7 1:1 6:6 3:3 0:0 2:2 1:1 1:1 7:7 9:9 0:0 2:2 6:6 7:7 8:8 3:3 9:9 0:0 4:4 6:6 7:7 4:4 6:6 8:8 0:0 7:7 8:8 3:3 1:1
 CHANGE episode 8 image 10 | started 0 | left 0 | changed 1
-    ~ f285 #285(thread): #29@p0(l0)→#108@p1(l0)[+0,+1,-1] ; #108@p1(l0)→#109@p2(l0)[+0,-1,+1]
+    ~ f295 #295(thread): #31@p0(l0)→#111@p1(l0)[+0,+1,-1] ; #111@p1(l0)→#113@p2(l0)[+0,-1,+0]
 CHANGE episode 8 image 20 | started 1 | left 0 | changed 0
-    + f295 #295(thread): #112@p0(l1)→#132@p1(l0)[+0,+1,+1]
-CHANGE episode 8 image 21 | started 1 | left 0 | changed 0
-    + f296 #296(thread): #24@p0(l0)→#39@p1(l0)[+0,+1,+1]
+    + f303 #303(thread): #12@p0(l0)→#134@p1(l0)[+0,+1,-1]
+CHANGE episode 8 image 21 | started 1 | left 0 | changed 1
+    + f304 #304(thread): #200@p0(l0)→#23@p1(l0)[+0,+0,-1]
+    ~ f251 #251(thread): #26@p0(l0)→#63@p1(l0)[+0,+1,+1]
+CHANGE episode 8 image 22 | started 0 | left 1 | changed 0
+    - f304 #304(thread): #200@p0(l0)→#23@p1(l0)[+0,+0,-1]
 CHANGE episode 8 image 25 | started 0 | left 0 | changed 1
-    ~ f286 #286(thread): #114@p2(l0)→#30@p0(l1)[+0,+0,+1] ; #30@p0(l0)→#113@p1(l0)[+0,+0,+1]
-CHANGE episode 8 image 27 | started 0 | left 0 | changed 1
-    ~ f115 #115(cycle): #204@p3(l0)→#29@p0(l0)[+0,-1,-1] ; #29@p0(l0)→#12@p1(l0)[+0,+1,+1] ; #12@p1(l1)→#204@p3(l0)[+0,+1,+1]
-CHANGE episode 8 image 31 | started 0 | left 0 | changed 1
-    ~ f287 #287(thread): #103@p0(l0)→#35@p1(l0)[+0,+1,-1] ; #35@p1(l0)→#207@p2(l0)[+0,+1,+0]
-CHANGE episode 8 image 41 | started 0 | left 0 | changed 1
-    ~ f255 #255(thread): #210@p2(l0)→#125@p0(l0)[+0,-1,-1] ; #125@p0(l0)→#73@p1(l0)[+0,+1,+1]
+    ~ f297 #297(thread): #118@p2(l0)→#32@p0(l1)[+0,-1,+0] ; #32@p0(l0)→#117@p1(l0)[+0,+0,+1]
+CHANGE episode 8 image 34 | started 0 | left 0 | changed 1
+    ~ f206 #206(cycle): #48@p0(l0)→#59@p1(l0)[+0,+1,+1] ; #59@p1(l0)→#122@p2(l0)[+0,+1,-1] ; #122@p2(l0)→#48@p0(l0)[+0,-1,+0]
 CHANGE episode 8 image 49 | started 0 | left 0 | changed 1
-    ~ f290 #290(thread): #131@p0(l0)→#121@p1(l0)[+0,+1,+1] ; #121@p1(l0)→#77@p2(l0)[+0,-1,+0]
-CHANGE episode 8 image 60 | started 0 | left 0 | changed 1
-    ~ f291 #291(thread): #13@p2(l0)→#140@p0(l0)[+0,-1,-1] ; #140@p0(l0)→#141@p1(l0)[+0,+1,-1]
+    ~ f298 #298(thread): #79@p0(l0)→#124@p1(l0)[+0,+1,-1] ; #124@p1(l0)→#133@p2(l0)[+0,-1,-1]
+CHANGE episode 8 image 55 | started 0 | left 0 | changed 1
+    ~ f137 #137(cycle): #217@p3(l0)→#1@p0(l0)[+0,+1,+1] ; #1@p0(l0)→#15@p1(l0)[+0,+0,+1] ; #15@p1(l0)→#217@p3(l0)[+0,+0,-1]
+CHANGE episode 8 image 61 | started 0 | left 0 | changed 1
+    ~ f143 #143(cycle): #49@p0(l0)→#47@p1(l0)[+0,+0,+1] ; #47@p1(l0)→#27@p2(l0)[+0,-1,-1] ; #27@p2(l0)→#49@p0(l0)[+0,+1,+0]
 CHANGE episode 8 image 64 | started 0 | left 0 | changed 1
-    ~ f292 #292(thread): #144@p0(l0)→#91@p1(l0)[+0,+1,-1] ; #91@p1(l0)→#31@p2(l0)[+0,+1,+0]
-CHANGE episode 8 image 73 | started 1 | left 0 | changed 1
-    + f297 #297(thread): #22@p0(l0)→#87@p1(l0)[+0,+0,+1]
-    ~ f293 #293(thread): #87@p2(l0)→#173@p0(l0)[+0,-1,-1] ; #173@p0(l0)→#1@p1(l0)[+0,+1,-1]
-CHANGE episode 8 image 74 | started 0 | left 0 | changed 1
-    ~ f293 #293(thread): #173@p0(l0)→#1@p1(l0)[+0,+1,-1]
-CHANGE episode 8 image 79 | started 1 | left 0 | changed 1
-    + f298 #298(thread): #57@p0(l0)→#263@p1(l0)[+0,+1,+1]
-    ~ f263 #263(thread): #57@p2(l0)→#21@p0(l1)[+0,+0,+1] ; #21@p0(l0)→#47@p1(l0)[+0,+1,+0]
+    ~ f299 #299(thread): #147@p2(l0)→#97@p0(l0)[+0,+1,-1] ; #97@p0(l0)→#34@p1(l0)[+0,+1,-1]
+CHANGE episode 8 image 68 | started 0 | left 0 | changed 1
+    ~ f269 #269(thread): #224@p2(l0)→#151@p0(l0)[+0,-1,+1] ; #151@p0(l0)→#87@p1(l0)[+0,+1,+1]
+CHANGE episode 8 image 79 | started 1 | left 0 | changed 0
+    + f305 #305(thread): #23@p0(l0)→#50@p1(l0)[+0,+1,+0]
+CHANGE episode 8 image 81 | started 0 | left 0 | changed 1
+    ~ f302 #302(thread): #163@p0(l0)→#23@p1(l0)[+0,+0,+1] ; #23@p1(l5)→#231@p2(l0)[+0,+1,+0]
 CHANGE episode 8 image 88 | started 0 | left 0 | changed 1
-    ~ f282 #282(cycle): #168@p2(l0)→#98@p0(l0)[+0,+0,-1] ; #98@p0(l0)→#99@p1(l0)[+0,+1,+1] ; #99@p1(l0)→#168@p2(l0)[+0,-1,-1]
-CHANGE episode 8 image 93 | started 1 | left 0 | changed 1
-    + f299 #299(thread): #173@p0(l0)→#265@p1(l0)[+0,+0,+1]
-    ~ f265 #265(thread): #173@p2(l0)→#172@p0(l0)[+0,+1,+1] ; #172@p0(l0)→#13@p1(l1)[+0,+1,-1]
-CHANGE episode 8 image 97 | started 0 | left 0 | changed 1
-    ~ f242 #242(cycle): #21@p3(l0)→#85@p0(l0)[+0,-1,-1] ; #85@p0(l0)→#268@p4(l0)[+0,+1,+1] ; #268@p4(l0)→#21@p3(l0)[+0,+0,-1]
-EPISODE 8 | dictionary changed | functions 274 | right 98/100 | calls on the apex per image 1.1
-  episode  8: added 6 retired 0 | right 98/100 (spoke 100) | max levels 7 | neurons 286 functions 274 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:0 4:4 3:3 5:5 3:3 6:6 1:8 7:7 2:2 8:8 6:6 9:9 4:4 0:0 9:9 1:1 1:1 2:2 4:4 3:3 2:2 7:7 3:3 8:8 6:6 9:9 0:0 5:5 6:6 0:0 7:7 6:6 1:1 8:8 7:7 9:9 3:3 9:9 8:8 5:5 9:9 3:3 3:3 0:0 7:7 4:4 9:9 8:8 0:0 9:9 4:4 1:1 4:4 4:4 6:6 0:0 4:4 5:5 6:6 1:1 0:0 0:0 1:1 7:7 1:1 6:6 3:3 0:0 2:2 1:1 1:1 7:7 9:9 0:0 2:2 6:6 7:7 8:8 3:3 9:9 0:0 4:4 6:6 7:7 4:4 6:6 8:8 0:0 7:7 8:8 3:3 1:1
+    ~ f291 #291(cycle): #171@p2(l0)→#103@p0(l0)[+0,-1,+1] ; #103@p0(l0)→#104@p1(l0)[+0,+1,+1] ; #104@p1(l0)→#171@p2(l0)[+0,-1,-1]
+EPISODE 8 | dictionary changed | functions 280 | right 98/100 | calls on the apex per image 1.1
+  episode  8: added 2 retired 1 | right 98/100 (spoke 100) | max levels 7 | neurons 292 functions 280 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:0 4:4 3:3 5:5 3:3 6:6 1:1 7:7 2:2 8:8 6:6 9:9 4:4 0:0 9:9 1:1 1:1 2:2 4:4 3:3 2:2 7:7 3:3 8:8 6:6 9:9 0:0 5:5 6:6 0:0 7:7 6:6 1:1 8:8 7:7 9:9 3:3 9:9 8:8 5:5 9:9 3:3 3:3 0:0 7:7 4:4 9:9 8:8 0:0 9:9 4:4 1:1 4:4 4:4 6:6 0:0 4:4 5:5 6:6 1:1 0:0 0:0 1:1 7:7 1:1 6:6 3:3 0:0 2:2 1:1 1:1 7:5 9:9 0:0 2:2 6:6 7:7 8:8 3:3 9:9 0:0 4:4 6:6 7:7 4:4 6:6 8:8 0:0 7:7 8:8 3:3 1:1
 CHANGE episode 9 image 0 | started 1 | left 0 | changed 0
-    + f300 #300(thread): #57@p0(l0)→#244@p1(l0)[+0,+1,-1]
-CHANGE episode 9 image 1 | started 0 | left 0 | changed 1
-    ~ f284 #284(cycle): #105@p0(l0)→#13@p1(l0)[+0,+1,+1] ; #13@p1(l4)→#179@p2(l0)[+0,-1,+0] ; #179@p2(l0)→#105@p0(l0)[+0,+0,-1]
-CHANGE episode 9 image 7 | started 0 | left 0 | changed 1
-    ~ f294 #294(thread): #186@p2(l0)→#57@p0(l0)[+0,-1,+1] ; #57@p0(l0)→#185@p1(l0)[+0,+1,+1]
+    + f306 #306(thread): #88@p0(l0)→#181@p1(l0)[+0,+0,+1]
+CHANGE episode 9 image 9 | started 1 | left 0 | changed 1
+    + f307 #307(thread): #273@p0(l0)→#112@p1(l0)[+0,+1,+1]
+    ~ f273 #273(thread): #112@p2(l0)→#31@p0(l0)[+0,-1,-1] ; #31@p0(l0)→#75@p1(l0)[+0,-1,+0]
 CHANGE episode 9 image 20 | started 0 | left 0 | changed 1
-    ~ f295 #295(thread): #112@p0(l1)→#132@p1(l0)[+0,+1,+1] ; #132@p1(l0)→#198@p2(l0)[+0,+1,-1]
-CHANGE episode 9 image 21 | started 0 | left 0 | changed 1
-    ~ f296 #296(thread): #199@p2(l0)→#24@p0(l0)[+0,+0,-1] ; #24@p0(l0)→#39@p1(l0)[+0,+1,+1]
-CHANGE episode 9 image 27 | started 1 | left 0 | changed 0
-    + f301 #301(thread): #77@p0(l0)→#115@p1(l0)[+0,+1,-1]
-CHANGE episode 9 image 73 | started 0 | left 0 | changed 1
-    ~ f297 #297(thread): #293@p2(l0)→#22@p0(l0)[+0,+0,+1] ; #22@p0(l0)→#87@p1(l0)[+0,+0,+1]
-EPISODE 9 | dictionary changed | functions 276 | right 99/100 | calls on the apex per image 1.1
-  episode  9: added 2 retired 0 | right 99/100 (spoke 100) | max levels 7 | neurons 288 functions 276 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:0 4:4 3:3 5:5 3:3 6:6 1:1 7:7 2:2 8:8 6:6 9:9 4:4 0:0 9:9 1:1 1:1 2:2 4:4 3:3 2:2 7:7 3:3 8:8 6:6 9:9 0:0 5:5 6:6 0:0 7:7 6:6 1:1 8:8 7:7 9:9 3:3 9:9 8:8 5:5 9:9 3:3 3:3 0:0 7:7 4:4 9:9 8:8 0:0 9:9 4:4 1:1 4:4 4:4 6:6 0:0 4:4 5:5 6:6 1:1 0:0 0:0 1:1 7:7 1:1 6:6 3:3 0:0 2:2 1:1 1:1 7:7 9:9 0:0 2:2 6:6 7:7 8:8 3:3 9:9 0:0 4:4 6:6 7:7 4:4 6:6 8:8 0:0 7:7 8:8 3:3 1:1
-LASTEP image 0 (digit 5) | calls on the apex 2 | bare pixels on the apex 0 | levels 5
-LASTEP image 1 (digit 0) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
+    ~ f303 #303(thread): #12@p0(l0)→#134@p1(l0)[+0,+1,-1] ; #134@p1(l0)→#62@p2(l1)[+0,-1,-1]
+CHANGE episode 9 image 21 | started 1 | left 0 | changed 0
+    + f308 #308(thread): #200@p0(l0)→#251@p1(l0)[+0,+1,-1]
+CHANGE episode 9 image 60 | started 1 | left 0 | changed 1
+    + f309 #309(thread): #220@p0(l0)→#263@p1(l0)[+0,+1,-1]
+    ~ f263 #263(thread): #1@p0(l0)→#142@p1(l0)[+0,-1,+0] ; #142@p1(l0)→#220@p2(l0)[+0,+1,+1]
+EPISODE 9 | dictionary changed | functions 284 | right 99/100 | calls on the apex per image 1.1
+  episode  9: added 4 retired 0 | right 99/100 (spoke 100) | max levels 7 | neurons 296 functions 284 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:0 4:4 3:3 5:5 3:3 6:6 1:1 7:7 2:2 8:8 6:6 9:9 4:4 0:0 9:9 1:1 1:1 2:2 4:4 3:3 2:2 7:7 3:3 8:8 6:6 9:9 0:0 5:5 6:6 0:0 7:7 6:6 1:1 8:8 7:7 9:9 3:3 9:9 8:8 5:5 9:9 3:3 3:3 0:0 7:7 4:4 9:9 8:8 0:0 9:9 4:4 1:1 4:4 4:4 6:6 0:0 4:4 5:5 6:6 1:1 0:0 0:0 1:1 7:7 1:1 6:6 3:3 0:0 2:2 1:1 1:1 7:7 9:9 0:0 2:2 6:6 7:7 8:8 3:3 9:9 0:0 4:4 6:6 7:7 4:4 6:6 8:8 0:0 7:7 8:8 3:3 1:1
+LASTEP image 0 (digit 5) | calls on the apex 2 | bare pixels on the apex 0 | levels 6
+CHANGE episode 10 image 0 | started 1 | left 0 | changed 0
+    + f310 #310(thread): #57@p0(l0)→#88@p1(l0)[+0,+1,-1]
+LASTEP image 1 (digit 0) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
 LASTEP image 2 (digit 4) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 3 (digit 1) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
-LASTEP image 4 (digit 9) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
-LASTEP image 5 (digit 2) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
+LASTEP image 4 (digit 9) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
+LASTEP image 5 (digit 2) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
 LASTEP image 6 (digit 1) | calls on the apex 1 | bare pixels on the apex 0 | levels 4
 LASTEP image 7 (digit 3) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
 LASTEP image 8 (digit 1) | calls on the apex 1 | bare pixels on the apex 0 | levels 3
@@ -221,35 +235,33 @@ LASTEP image 18 (digit 6) | calls on the apex 1 | bare pixels on the apex 0 | le
 LASTEP image 19 (digit 9) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 20 (digit 4) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
 CHANGE episode 10 image 20 | started 1 | left 0 | changed 0
-    + f302 #302(thread): #295@p0(l0)→#12@p1(l0)[+0,+0,+1]
-LASTEP image 21 (digit 0) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
-CHANGE episode 10 image 21 | started 0 | left 0 | changed 1
-    ~ f296 #296(cycle): #199@p2(l0)→#24@p0(l0)[+0,+0,-1] ; #24@p0(l0)→#39@p1(l0)[+0,+1,+1] ; #39@p1(l0)→#199@p2(l0)[+0,+1,+1]
+    + f311 #311(thread): #303@p0(l0)→#199@p1(l0)[+0,+1,-1]
+LASTEP image 21 (digit 0) | calls on the apex 2 | bare pixels on the apex 1 | levels 5
 LASTEP image 22 (digit 9) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 23 (digit 1) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 24 (digit 1) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 25 (digit 2) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 26 (digit 4) | calls on the apex 1 | bare pixels on the apex 0 | levels 4
-LASTEP image 27 (digit 3) | calls on the apex 1 | bare pixels on the apex 0 | levels 7
+LASTEP image 27 (digit 3) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
 LASTEP image 28 (digit 2) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 29 (digit 7) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 30 (digit 3) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 31 (digit 8) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
 LASTEP image 32 (digit 6) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 33 (digit 9) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
-LASTEP image 34 (digit 0) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
-LASTEP image 35 (digit 5) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
-LASTEP image 36 (digit 6) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
+LASTEP image 34 (digit 0) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
+LASTEP image 35 (digit 5) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
+LASTEP image 36 (digit 6) | calls on the apex 1 | bare pixels on the apex 0 | levels 4
 LASTEP image 37 (digit 0) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
-LASTEP image 38 (digit 7) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
+LASTEP image 38 (digit 7) | calls on the apex 1 | bare pixels on the apex 0 | levels 4
 LASTEP image 39 (digit 6) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 40 (digit 1) | calls on the apex 1 | bare pixels on the apex 0 | levels 3
-LASTEP image 41 (digit 8) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
+LASTEP image 41 (digit 8) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
 LASTEP image 42 (digit 7) | calls on the apex 1 | bare pixels on the apex 0 | levels 4
 LASTEP image 43 (digit 9) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 44 (digit 3) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 45 (digit 9) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
-LASTEP image 46 (digit 8) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
+LASTEP image 46 (digit 8) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 47 (digit 5) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 48 (digit 9) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 49 (digit 3) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
@@ -262,71 +274,65 @@ LASTEP image 55 (digit 8) | calls on the apex 1 | bare pixels on the apex 0 | le
 LASTEP image 56 (digit 0) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
 LASTEP image 57 (digit 9) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 58 (digit 4) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
-LASTEP image 59 (digit 1) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
-LASTEP image 60 (digit 4) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
+LASTEP image 59 (digit 1) | calls on the apex 1 | bare pixels on the apex 0 | levels 4
+LASTEP image 60 (digit 4) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 61 (digit 4) | calls on the apex 1 | bare pixels on the apex 0 | levels 4
-LASTEP image 62 (digit 6) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
+LASTEP image 62 (digit 6) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 63 (digit 0) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
 LASTEP image 64 (digit 4) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 65 (digit 5) | calls on the apex 1 | bare pixels on the apex 0 | levels 4
-LASTEP image 66 (digit 6) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
+LASTEP image 66 (digit 6) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 67 (digit 1) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 68 (digit 0) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 69 (digit 0) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 70 (digit 1) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 71 (digit 7) | calls on the apex 1 | bare pixels on the apex 0 | levels 4
 LASTEP image 72 (digit 1) | calls on the apex 1 | bare pixels on the apex 0 | levels 4
-LASTEP image 73 (digit 6) | calls on the apex 1 | bare pixels on the apex 0 | levels 7
-CHANGE episode 10 image 73 | started 0 | left 0 | changed 1
-    ~ f297 #297(cycle): #293@p2(l0)→#22@p0(l0)[+0,+0,+1] ; #22@p0(l0)→#87@p1(l0)[+0,+0,+1] ; #87@p1(l0)→#293@p2(l0)[+0,-1,-1]
+LASTEP image 73 (digit 6) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
 LASTEP image 74 (digit 3) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 75 (digit 0) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
 LASTEP image 76 (digit 2) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
-LASTEP image 77 (digit 1) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
+LASTEP image 77 (digit 1) | calls on the apex 1 | bare pixels on the apex 0 | levels 4
 LASTEP image 78 (digit 1) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
-LASTEP image 79 (digit 7) | calls on the apex 2 | bare pixels on the apex 0 | levels 5
-CHANGE episode 10 image 79 | started 1 | left 0 | changed 0
-    + f303 #303(thread): #21@p0(l1)→#47@p1(l0)[+0,+0,+1]
+LASTEP image 79 (digit 7) | calls on the apex 2 | bare pixels on the apex 0 | levels 4
 LASTEP image 80 (digit 9) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 81 (digit 0) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
 LASTEP image 82 (digit 2) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
 LASTEP image 83 (digit 6) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
-LASTEP image 84 (digit 7) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
+LASTEP image 84 (digit 7) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
 LASTEP image 85 (digit 8) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 86 (digit 3) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 87 (digit 9) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 88 (digit 0) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 89 (digit 4) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
-LASTEP image 90 (digit 6) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
+LASTEP image 90 (digit 6) | calls on the apex 1 | bare pixels on the apex 0 | levels 7
 LASTEP image 91 (digit 7) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 92 (digit 4) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 93 (digit 6) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
-CHANGE episode 10 image 93 | started 0 | left 0 | changed 1
-    ~ f265 #265(cycle): #173@p2(l0)→#172@p0(l0)[+0,+1,+1] ; #172@p0(l0)→#13@p1(l1)[+0,+1,-1] ; #13@p1(l0)→#173@p2(l0)[+0,-1,-1]
-LASTEP image 94 (digit 8) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
-LASTEP image 95 (digit 0) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
+LASTEP image 94 (digit 8) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
+LASTEP image 95 (digit 0) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 96 (digit 7) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
-LASTEP image 97 (digit 8) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
+LASTEP image 97 (digit 8) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 LASTEP image 98 (digit 3) | calls on the apex 1 | bare pixels on the apex 0 | levels 6
 LASTEP image 99 (digit 1) | calls on the apex 1 | bare pixels on the apex 0 | levels 4
-EPISODE 10 | dictionary changed | functions 278 | right 98/100 | calls on the apex per image 1.0
-  episode 10: added 2 retired 0 | right 98/100 (spoke 100) | max levels 7 | neurons 290 functions 278 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:0 4:4 3:3 5:5 3:3 6:6 1:1 7:7 2:2 8:8 6:6 9:9 4:4 0:0 9:9 1:1 1:1 2:2 4:4 3:3 2:2 7:7 3:3 8:8 6:6 9:9 0:0 5:5 6:6 0:0 7:7 6:6 1:1 8:8 7:7 9:9 3:3 9:9 8:8 5:5 9:9 3:3 3:3 0:0 7:7 4:4 9:9 8:8 0:0 9:9 4:4 1:1 4:4 4:4 6:6 0:0 4:4 5:5 6:6 1:1 0:0 0:0 1:1 7:7 1:1 6:6 3:3 0:0 2:2 1:1 1:1 7:5 9:9 0:0 2:2 6:6 7:7 8:8 3:3 9:9 0:0 4:4 6:6 7:7 4:4 6:6 8:8 0:0 7:7 8:8 3:3 1:1
-NEVERCALLED 0 of 278
-  train: 1000 images | spoke 999 | right 791 (79.1% of all, 79.2% of spoken) | lessons 1000 | apex/image 2.3 | neurons 290 functions 278
-  dictionary by (relations, nodes, cycle, has interneuron): {(1, 1, true, true): 12, (1, 2, false, true): 145, (2, 2, true, true): 2, (2, 3, false, true): 82, (3, 3, true, true): 28, (3, 4, false, true): 8, (4, 4, true, true): 1}
-    #122(cycle): #82@p3(l0)→#16@p0(l1)[+0,-1,+1] ; #16@p0(l1)→#20@p1(l0)[+0,+1,+1] ; #20@p1(l0)→#121@p2(l0)[+0,+1,-1] ; #121@p2(l0)→#82@p3(l0)[+0,-1,+1]
-    #33(cycle): #12@p0(l2)→#1@p1(l0)[+0,+1,+1] ; #1@p1(l0)→#32@p2(l0)[+0,+0,+1] ; #32@p2(l0)→#12@p0(l3)[+0,-1,-1]
-    #61(cycle): #12@p0(l0)→#13@p1(l0)[+0,+0,+1] ; #13@p1(l1)→#44@p2(l0)[+0,+1,+1] ; #44@p2(l0)→#12@p0(l2)[+0,-1,-1]
-    #78(thread): #79@p2(l0)→#12@p0(l3)[+0,-1,-1] ; #12@p0(l1)→#18@p1(l0)[+0,+1,-1] ; #18@p1(l0)→#12@p3(l2)[+0,-1,-1]
-    #93(cycle): #21@p0(l0)→#19@p1(l0)[+0,+0,+1] ; #19@p1(l0)→#13@p2(l3)[+0,+1,-1] ; #13@p2(l0)→#21@p0(l2)[+0,-1,+0]
-    #104(thread): #1@p2(l0)→#22@p0(l0)[+0,+0,-1] ; #22@p0(l0)→#13@p1(l2)[+0,+1,-1] ; #13@p1(l0)→#41@p3(l0)[+0,+1,-1]
-    #115(cycle): #204@p3(l0)→#29@p0(l0)[+0,-1,-1] ; #29@p0(l0)→#12@p1(l0)[+0,+1,+1] ; #12@p1(l1)→#204@p3(l0)[+0,+1,+1]
-    #120(cycle): #1@p0(l0)→#16@p1(l2)[+0,+1,-1] ; #16@p1(l0)→#119@p2(l0)[+0,-1,-1] ; #119@p2(l0)→#1@p0(l0)[+0,+1,-1]
-    #124(thread): #71@p3(l0)→#28@p0(l0)[+0,+1,+0] ; #28@p0(l0)→#22@p1(l0)[+0,+1,-1] ; #22@p1(l0)→#72@p2(l0)[+0,-1,-1]
-    #134(cycle): #1@p0(l0)→#21@p1(l0)[+0,+1,+0] ; #21@p1(l2)→#44@p2(l0)[+0,+1,+0] ; #44@p2(l0)→#1@p0(l0)[+0,-1,-1]
-    #135(thread): #220@p3(l0)→#47@p2(l0)[+0,+0,+1] ; #47@p2(l1)→#15@p0(l0)[+0,+1,+1] ; #15@p0(l0)→#1@p1(l0)[+0,+1,-1]
-    #137(cycle): #29@p0(l0)→#46@p1(l0)[+0,+1,+1] ; #46@p1(l0)→#136@p2(l0)[+0,-1,+1] ; #136@p2(l0)→#29@p0(l0)[+0,+1,+1]
-  test: 0 images | spoke 0 | right 0 (0.0%) | apex/image 0.0 | neurons 290 functions 278
+EPISODE 10 | dictionary changed | functions 286 | right 99/100 | calls on the apex per image 1.0
+  episode 10: added 2 retired 0 | right 99/100 (spoke 100) | max levels 7 | neurons 298 functions 286 |  | digit:said 5:5 0:0 4:4 1:1 9:9 2:2 1:1 3:3 1:0 4:4 3:3 5:5 3:3 6:6 1:1 7:7 2:2 8:8 6:6 9:9 4:4 0:0 9:9 1:1 1:1 2:2 4:4 3:3 2:2 7:7 3:3 8:8 6:6 9:9 0:0 5:5 6:6 0:0 7:7 6:6 1:1 8:8 7:7 9:9 3:3 9:9 8:8 5:5 9:9 3:3 3:3 0:0 7:7 4:4 9:9 8:8 0:0 9:9 4:4 1:1 4:4 4:4 6:6 0:0 4:4 5:5 6:6 1:1 0:0 0:0 1:1 7:7 1:1 6:6 3:3 0:0 2:2 1:1 1:1 7:7 9:9 0:0 2:2 6:6 7:7 8:8 3:3 9:9 0:0 4:4 6:6 7:7 4:4 6:6 8:8 0:0 7:7 8:8 3:3 1:1
+NEVERCALLED 0 of 286
+  train: 1000 images | spoke 999 | right 780 (78.0% of all, 78.1% of spoken) | lessons 1000 | apex/image 2.4 | neurons 298 functions 286
+  dictionary by (relations, nodes, cycle, has interneuron): {(1, 1, true, true): 13, (1, 2, false, true): 153, (2, 2, true, true): 1, (2, 3, false, true): 92, (3, 3, true, true): 18, (3, 4, false, true): 7, (4, 4, true, true): 2}
+    #73(cycle): #74@p3(l0)→#1@p0(l0)[+0,+1,+1] ; #1@p0(l0)→#23@p1(l2)[+0,+0,+1] ; #23@p1(l0)→#22@p2(l0)[+0,-1,+0] ; #22@p2(l0)→#74@p3(l0)[+0,+1,-1]
+    #125(cycle): #83@p2(l0)→#16@p0(l1)[+0,-1,+0] ; #16@p0(l1)→#21@p1(l0)[+0,+1,+1] ; #21@p1(l0)→#124@p3(l0)[+0,+1,-1] ; #124@p3(l0)→#83@p2(l0)[+0,+0,+1]
+    #61(cycle): #12@p0(l0)→#13@p1(l0)[+0,+0,+1] ; #13@p1(l2)→#44@p2(l0)[+0,+1,+1] ; #44@p2(l0)→#12@p0(l3)[+0,+0,-1]
+    #80(thread): #25@p3(l0)→#1@p0(l0)[+0,+1,-1] ; #1@p0(l0)→#13@p1(l2)[+0,+1,-1] ; #13@p1(l0)→#81@p2(l0)[+0,-1,-1]
+    #107(thread): #1@p2(l0)→#24@p0(l0)[+0,+1,-1] ; #24@p0(l0)→#13@p1(l2)[+0,+1,-1] ; #13@p1(l0)→#41@p3(l0)[+0,+1,-1]
+    #120(thread): #30@p3(l1)→#12@p0(l0)[+0,-1,+1] ; #12@p0(l1)→#27@p1(l0)[+0,+1,+1] ; #27@p1(l0)→#76@p2(l0)[+0,-1,+0]
+    #127(thread): #72@p3(l0)→#24@p0(l0)[+0,+1,+1] ; #24@p0(l0)→#30@p1(l0)[+0,+0,+1] ; #30@p1(l1)→#53@p2(l0)[+0,-1,+0]
+    #136(cycle): #44@p2(l0)→#1@p0(l0)[+0,-1,-1] ; #1@p0(l0)→#23@p1(l0)[+0,+1,+0] ; #23@p1(l1)→#44@p2(l0)[+0,+0,+1]
+    #137(cycle): #217@p3(l0)→#1@p0(l0)[+0,+1,+1] ; #1@p0(l0)→#15@p1(l0)[+0,+0,+1] ; #15@p1(l0)→#217@p3(l0)[+0,+0,-1]
+    #139(cycle): #31@p0(l0)→#46@p1(l0)[+0,+1,+1] ; #46@p1(l0)→#138@p2(l0)[+0,-1,+1] ; #138@p2(l0)→#31@p0(l0)[+0,+1,+1]
+    #143(cycle): #49@p0(l0)→#47@p1(l0)[+0,+0,+1] ; #47@p1(l0)→#27@p2(l0)[+0,-1,-1] ; #27@p2(l0)→#49@p0(l0)[+0,+1,+0]
+    #145(thread): #222@p3(l0)→#146@p2(l0)[+0,+1,-1] ; #146@p2(l0)→#50@p0(l1)[+0,-1,+0] ; #50@p0(l0)→#1@p1(l0)[+0,+1,+1]
+  test: 0 images | spoke 0 | right 0 (0.0%) | apex/image 0.0 | neurons 298 functions 286
   confusion (row = digit, column = said):
     0 [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     1 [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]

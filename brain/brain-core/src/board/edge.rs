@@ -39,13 +39,24 @@ impl Edge {
         }
     }
 
-    /// Snapshot oriented outward from `act` (`end_a.top.act == act`).
-    /// Returns `None` if neither top end is `act`.
+    /// Snapshot oriented outward from `act`, slicing `act`'s end at `act`'s own stack level so
+    /// covered activations see the edge without covering parents above them.
+    /// Returns `None` if neither stack contains `act`.
     pub fn snapshot_from(&self, act: ActivationId) -> Option<EdgeSnapshot> {
-        if self.top_a().activation_id == act {
-            Some(self.snapshot())
-        } else if self.top_b().activation_id == act {
-            Some(self.snapshot().reversed())
+        if let Some(i) = self.a_stack.iter().position(|f| f.activation_id == act) {
+            Some(EdgeSnapshot {
+                edge_id: self.id,
+                offset: self.offset.clone(),
+                end_a: self.a_stack[..=i].iter().map(ActivationState::to_neuron_state).collect(),
+                end_b: self.b_stack.iter().map(ActivationState::to_neuron_state).collect(),
+            })
+        } else if let Some(i) = self.b_stack.iter().position(|f| f.activation_id == act) {
+            Some(EdgeSnapshot {
+                edge_id: self.id,
+                offset: self.offset.negated(),
+                end_a: self.b_stack[..=i].iter().map(ActivationState::to_neuron_state).collect(),
+                end_b: self.a_stack.iter().map(ActivationState::to_neuron_state).collect(),
+            })
         } else {
             None
         }

@@ -56,7 +56,7 @@ NEVERCALLED 0 of 32
   function f8 | level 1 | nodes A↑, B↑ | relations A↑ → B↑ at t0 | a call in the last cycle
   function f9 | level 1 | nodes A↓, B↑ | relations A↓ → B↑ at t0 | a call in the last cycle
   function f10 | level 1 | nodes A↑, B↓ | relations A↑ → B↓ at t0 | a call in the last cycle
-  function f11 | level 2 | nodes call(f8), A↓, B↓ | relations call(f8) → A↓ at t1; A↓ → B↓ at t0; B↓ → call(f8) at t-1 | a cycle | a call in the last cycle
+  function f11 | level 2 | nodes A↓, B↓, call(f8) | relations A↓ → B↓ at t0; B↓ → call(f8) at t-1; call(f8) → A↓ at t1 | a cycle | a call in the last cycle
   function f13 | level 2 | nodes call(f9), call(f10) | relations call(f9) → call(f10) at t1 | a call in the last cycle
   function f14 | level 2 | nodes call(f8), call(f9) | relations call(f8) → call(f9) at t1 | a call in the last cycle
   function f15 | level 2 | nodes call(f8), call(f10) | relations call(f8) → call(f10) at t1
@@ -70,8 +70,8 @@ NEVERCALLED 0 of 32
   function f23 | level 3 | nodes call(f11), call(f11) | relations call(f11) → call(f11) at t1 | a call in the last cycle
   function f27 | level 3 | nodes call(f17), call(f17) | relations call(f17) → call(f17) at t1 | a call in the last cycle
   function f30 | level 3 | nodes call(f13), call(f14) | relations call(f13) → call(f14) at t1
-  function f33 | level 3 | nodes call(f18), B↓ | relations call(f18) → B↓ at t0 | a call in the last cycle
-  function f35 | level 3 | nodes call(f18), call(f17), B↓ | relations call(f18) → call(f17) at t-1; call(f17) → B↓ at t1
+  function f33 | level 3 | nodes B↓, call(f18) | relations B↓ → call(f18) at t1 | a call in the last cycle
+  function f35 | level 3 | nodes call(f17), B↓, call(f18) | relations call(f17) → B↓ at t1; B↓ → call(f18) at t0
   function f38 | level 3 | nodes B↓, call(f18) | relations B↓ → call(f18) at t1
   function f41 | level 3 | nodes call(f11), call(f14) | relations call(f11) → call(f14) at t1 | a call in the last cycle
   function f42 | level 3 | nodes call(f17), B↓ | relations call(f17) → B↓ at t1 | a call in the last cycle

@@ -31,11 +31,11 @@ impl Brain {
                 let mut groups: FxHashMap<(Offset, Vec<NeuronState>, Vec<NeuronState>), Group> =
                     FxHashMap::default();
 
-                for edge in self.thalamus.board.edges.values() {
+                for edge in self.board.edges.values() {
                     let ta = edge.top_a();
                     let tb = edge.top_b();
                     let (Some(act_a), Some(act_b)) =
-                        (self.thalamus.board.act(ta.activation_id), self.thalamus.board.act(tb.activation_id))
+                        (self.board.act(ta.activation_id), self.board.act(tb.activation_id))
                     else {
                         continue;
                     };
@@ -122,9 +122,9 @@ impl Brain {
                 self.thalamus.register_interneuron_indexes(new_inter);
 
                 // Immediately Fit & Elect `new_inter` on the remaining active board!
-                let all_eids: Vec<EdgeId> = self.thalamus.board.edges.keys().copied().collect();
-                let fits = find_and_fit(&self.thalamus, &all_eids, Some(new_inter));
-                let elected = elect_fits(&mut self.thalamus, fits, fno, self.same_channel_tiebreak);
+                let all_eids: Vec<EdgeId> = self.board.edges.keys().copied().collect();
+                let fits = find_and_fit(&self.thalamus, &self.board, &all_eids, Some(new_inter));
+                let elected = elect_fits(&self.thalamus, &mut self.board, fits, fno, self.same_channel_tiebreak);
                 if elected.is_empty() {
                     // Safety net: never leave an unused interneuron!
                     let refs: Vec<NeuronId> = self
@@ -149,7 +149,7 @@ impl Brain {
                 self.apply_elected_calls(elected, pending);
             }
 
-            if !created_in_wave || self.thalamus.board.unactivated.is_empty() {
+            if !created_in_wave || self.board.unactivated.is_empty() {
                 break;
             }
             // Wave Activate: activate all newly created Calls of this wave together in batch
@@ -179,7 +179,7 @@ impl Brain {
             channel: None,
             alive: true,
         };
-        let id = self.thalamus.allot_neuron(facts, self.h);
+        let id = self.thalamus.allocate_neuron(facts, self.h);
         self.alive += 1;
         id
     }

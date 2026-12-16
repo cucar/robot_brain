@@ -163,10 +163,10 @@ The machine declares its channels once, and the set is fixed over the whole run.
 ## 2.3 Frame
 
 A frame arrives carrying what each event dimension observed, what each action dimension executed (D8), and any
-rewards for actions already run (D35). It also carries an optional per-axis **coordinate shift** `(Δt, Δx, Δy, …)`:
-`Δt = +1` always, while spatial shifts default to `0` for static sensors and report the actual sensor shift when a
-motor action moves a sensor (D9). An event dimension carries what was observed, quantized to its buckets. An action
-dimension carries the action that ran.
+rewards for actions already run (D35). Processing a frame always advances the board's time origin by `+1`. When an
+executed action moves a sensor in space, the application layer shifts the board's spatial origin explicitly before the
+next frame (D9) — the machine itself does not know the physical meaning of actions. An event dimension carries what was
+observed, quantized to its buckets. An action dimension carries the action that ran.
 
 An event is a base symbol of an event dimension (D1), and it fires when the environment reports that it was
 observed (D8). An action is a base symbol of an action dimension, and it fires when the environment reports
@@ -290,11 +290,12 @@ that fires through it (D8), and expansion ends on base symbols read back through
 > window size (D1): `T` frames for time (default `T = 10`) and `(X, Y, …)` for space. Together they form the
 > **board window** `[-(T-1)..=0] × [0..X) × [0..Y)`. **`reach_t` is removed.**
 >
-> **Per-frame coordinate shift (`Space = Time`).** When a frame arrives with shift `(Δt, Δx, Δy, …)`, every live
-> activation's coordinates shift by `(-Δt, -Δx, -Δy, …)`. In time, `Δt = +1` always. In space, `(Δx, Δy)` defaults
-> to `0` for static sensors and reports the actual shift when a motor action moves a sensor. *(Equivalently,
-> incoming activations are offset by the cumulative origin while the board window slides forward.)* All relative
-> offsets `b.pos - a.pos ∈ {-1, 0, +1}^d` stay invariant under the shift.
+> **Board origin shift (`Space = Time`).** Every frame advances the board's time origin by `+1` (`Δt = +1`), so live
+> activations age by `-1` in time. In space, the board's spatial origin stays fixed for static sensors; whenever an
+> executed motor action moves a sensor by `(Δx, Δy, …)`, the application layer shifts the board's spatial origin by
+> `(Δx, Δy, …)` before the next frame, shifting live activations relative to the window by `(-Δx, -Δy, …)`.
+> *(Equivalently, incoming activations are offset by the cumulative origin while the board window slides forward.)* All
+> relative offsets `b.pos - a.pos ∈ {-1, 0, +1}^d` stay invariant under any shift.
 >
 > **Unified Space = Time Call liveness.** A call is active across every position it covers, each at its own phase.
 > Covered positions that shift outside the board window scroll off the board. **A call stays alive as long as at
@@ -1241,7 +1242,7 @@ Time, no special priority for `offset_t == 0`).
 
 | Pass | Step | Description |
 |---|---|---|
-| **Pre-frame** | coordinate shift | Shift all live board coordinates by `(-Δt, -Δx, -Δy, …)` (`Δt = +1`; spatial shifts `0` unless sensor moved, D9). |
+| **Pre-frame** | time advance | Advance the board's time origin by `+1` (any spatial origin shift from sensor movement is applied by the application layer before the frame, D9). |
 | **Pass 1 — Recognize** *(to fixed point; zero definition changes)* | activate batch | Activate all unactivated activations together in batch (frame base activations first, then each round's newly elected Calls once peer Calls have lifted their edges, R1, R20). |
 | | find & fit | On active `Edge`s touching newly activated nodes, look up `listeners` on both ends (`+offset` and `-offset`)—plus notify `F` directly via Self-Stripping whenever a live Call of `F` stands at its tip on an edge (either at top of stack, or underneath covering parents if `F` is an advancing cycle, D34, R53)—and fit every reached function (D31, D54). |
 | | elect | Run Greedy Cover (D28, R24) over all eligible fits (`matches > misses`, per-edge `error < 0.5`). Winning Calls cover their activations (1-call-per-activation), remove matched edges, absorb internal edges into `Observation.absorbed`, and lift outside edges in place (D55). Extending a covered advancing cycle propagates its bounds `lo..=hi` and lifted exit edges upward through its covering ancestors (D34). Repeat Pass 1 while any newly elected Call remains unactivated. |

@@ -30,7 +30,7 @@ node apps/shapes/jobs/shapes.js hollow 30
 | image | said 0 | functions | the dictionary last changed | on the apex at the end |
 |---|---|---|---|---|
 | a white horizontal line of 5 pixels in the middle row of a black 7×5 image | 29 of 30 showings | 5 | showing 5 | 1 call |
-| a white vertical line of 5 pixels in the middle column of a black 5×7 image | 29 of 30 showings | 5 | showing 7 | 1 call |
+| a white vertical line of 5 pixels in the middle column of a black 5×7 image | 29 of 30 showings | 5 | showing 5 | 1 call |
 | a 5×5 image, a black border around a white 3×3 middle | 29 of 30 showings | 6 | showing 5 | 1 call |
 | a 5×5 black border whose 3×3 middle reports nothing | 29 of 30 showings | 4 | showing 5 | 1 call |
 
@@ -57,13 +57,13 @@ node apps/shapes/jobs/shapes.js teach23 30
 
 | | |
 |---|---|
-| the 2 said 2 | 29 of 30 rounds |
-| the 3 said 3 | 27 of 30 rounds |
+| the 2 said 2 | 28 of 30 rounds |
+| the 3 said 3 | 28 of 30 rounds |
 | with learning off, the 2 without its digit | says 2 |
 | with learning off, the 3 without its digit | says 3 |
-| functions at the end | 15 |
-| edges at the end | 21 |
-| the dictionary last changed | round 9 |
+| functions at the end | 13 |
+| edges at the end | 20 |
+| the dictionary last changed | round 7 |
 
 Each of these runs in under a second. They are the `hline`, `vline`, `filled-square`, `hollow-square` and
 `two-and-three` benchmarks; their full outputs are saved in [benchmarks/output](benchmarks/output) (see

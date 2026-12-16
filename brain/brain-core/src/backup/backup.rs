@@ -175,7 +175,7 @@ impl Brain {
         self.ledger = dump.ledger;
         self.last_stats = FrameStats::default();
         let board_size: Vec<i32> = self.activation_dimensions.iter().map(|d| d.size).collect();
-        self.thalamus.board = Board::new(board_size, self.policy.clone());
+        self.board = Board::new(board_size, self.policy.clone());
 
         let neurons: Vec<Neuron> = dump.neurons.into_iter().map(NeuronDump::into_neuron).collect();
         self.thalamus.import_all_neurons(dump.facts, neurons);
@@ -186,7 +186,7 @@ impl Brain {
     pub fn save_context(&self, job_dir: &Path, label: &str) -> Result<PathBuf, String> {
         let root = job_dir.join("contexts");
         let folder = make_folder(&root, label)?;
-        let b = &self.thalamus.board;
+        let b = &self.board;
         let dump = ContextDump {
             next_act_id: b.next_act_id,
             next_edge_id: b.next_edge_id,
@@ -214,7 +214,7 @@ impl Brain {
         let dump: ContextDump = serde_json::from_reader(BufReader::new(file))
             .map_err(|e| format!("Failed to parse {}: {}", path.display(), e))?;
 
-        let mut board = Board::new(self.thalamus.board.size.clone(), self.policy.clone());
+        let mut board = Board::new(self.board.size.clone(), self.policy.clone());
         board.origin = Position::make(board.size.len(), |d| Some(dump.origin[d]));
         board.next_act_id = dump.next_act_id;
         board.next_edge_id = dump.next_edge_id;
@@ -232,7 +232,7 @@ impl Brain {
         board.edges_by_activation = edges_by_act;
         // Rebuild `position_indexes` from restored base activations
         board.rebuild_position_indexes();
-        self.thalamus.board = board;
+        self.board = board;
         self.pending_weak = dump.pending_weak;
         Ok(())
     }

@@ -114,23 +114,26 @@ impl JsBrain {
     }
 
     #[napi]
+    pub fn shift(&self, deltas: Vec<i32>) {
+        let mut brain = self.inner.borrow_mut();
+        // `deltas` names each spatial activation dimension in index order; time is owned by `process_frame`.
+        let activation_dim_count = brain.activation_dimensions.len();
+        let offset = Offset::make(activation_dim_count, |d| {
+            Some(if d == 0 { 0 } else { deltas.get(d - 1).copied().unwrap_or(0) })
+        });
+        brain.shift(&offset);
+    }
+
+    #[napi]
     pub fn process_frame(
         &self,
         inputs: Vec<InputSpec>,
         rewards: Vec<RewardSpec>,
-        shift: Option<Vec<i32>>,
     ) -> Vec<OutputSpec> {
         let inputs: Vec<Input> = inputs.iter().map(make_input).collect();
         let rewards: Vec<Reward> = rewards.iter().map(make_reward).collect();
         let mut brain = self.inner.borrow_mut();
-
-        // The shift names each spatial activation dimension in index order; time always advances by one frame.
-        let moved = shift.unwrap_or_default();
-        let activation_dim_count = brain.activation_dimensions.len();
-        let shift = Offset::make(activation_dim_count, |d| {
-            Some(if d == 0 { 1 } else { moved.get(d - 1).copied().unwrap_or(0) })
-        });
-        let winners = brain.process_frame_with_shift(&inputs, rewards, &shift);
+        let winners = brain.process_frame(&inputs, rewards);
         let activation_dim_count = brain.activation_dimensions.len();
         winners.iter().map(|w| describe_output(w, activation_dim_count)).collect()
     }

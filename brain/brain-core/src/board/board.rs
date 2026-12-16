@@ -46,6 +46,9 @@ pub struct Board {
     pub unactivated: Vec<ActivationId>,
     /// Per-frame spatial trie indexing base activations by position for radius-1 neighbor lookup.
     position_indexes: FxHashMap<FrameNumber, PositionIndex>,
+    /// `(neuron_dimension, board_position)` slots already claimed on the current frame (at most one base activation per slot).
+    #[serde(skip)]
+    frame_slots: FxHashSet<(NeuronDimensionId, Position)>,
 }
 
 impl Board {
@@ -70,6 +73,7 @@ impl Board {
             edges_by_activation: FxHashMap::default(),
             unactivated: Vec::new(),
             position_indexes: FxHashMap::default(),
+            frame_slots: FxHashSet::default(),
         }
     }
 
@@ -77,19 +81,61 @@ impl Board {
     // 1. Slide the board window
     // ══════════════════════════════════════════════════════════════════════════
 
-    /// Slide the board by one frame's coordinate shift (D9).
-    /// Live activations keep their coordinates and the origin moves, so every relative offset is unchanged.
-    pub fn shift(&mut self, frame_no: FrameNumber, shift: &Offset) {
-        assert!(shift.len() <= self.size.len(), "shift has more dimensions than the board");
-        self.origin = self.origin.plus_offset(shift).with(0, frame_no as i32);
+    /// Slide the spatial board origin by `offset` (`d >= 1`). Time (`d = 0`) is owned by `start_frame`
+    /// and must be `0` or absent. Live activations keep their coordinates and the origin moves, so every
+    /// relative offset is unchanged.
+    pub fn shift(&mut self, offset: &Offset) {
+        assert!(offset.len() <= self.size.len(), "shift has more dimensions than the board");
+        assert_eq!(offset[0], 0, "time origin is advanced by start_frame, not shift");
+        self.origin = self.origin.plus_offset(offset);
+    }
+
+    /// Translate a window-relative position into board coordinates at `frame`, keeping only time
+    /// (`d = 0`) and the spatial activation dimensions in `activation_dimensions`.
+    pub fn to_board_pos(
+        &self,
+        window_pos: &Position,
+        frame: FrameNumber,
+        activation_dimensions: &ActivationDimensions,
+    ) -> Position {
+        Position::make(self.size.len(), |d| {
+            if d == 0 {
+                Some(frame as i32)
+            } else if activation_dimensions.has(d) {
+                Some(window_pos[d] + self.origin[d])
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Translate a board position into window-relative coordinates at `frame`, keeping only time
+    /// (`d = 0`) and the spatial activation dimensions in `activation_dimensions`.
+    pub fn to_window_pos(
+        &self,
+        board_pos: &Position,
+        frame: FrameNumber,
+        activation_dimensions: &ActivationDimensions,
+    ) -> Position {
+        Position::make(self.size.len(), |d| {
+            if d == 0 {
+                Some(frame as i32)
+            } else if activation_dimensions.has(d) {
+                Some(board_pos[d] - self.origin[d])
+            } else {
+                None
+            }
+        })
     }
 
     // ══════════════════════════════════════════════════════════════════════════
     // 2. Start frame & admit base activations
     // ══════════════════════════════════════════════════════════════════════════
 
-    /// Start a new frame record and its empty spatial position index on the board.
+    /// Advance the board's time origin to `no` and start a new frame record and spatial position index.
     pub fn start_frame(&mut self, no: FrameNumber, rewards: Vec<Reward>) {
+        self.origin = self.origin.with(0, no as i32);
+        self.frame_slots.clear();
         self.frames.push_back(Frame {
             no,
             events: Vec::new(),
@@ -102,29 +148,55 @@ impl Board {
         self.position_indexes.insert(no, PositionIndex::new(self.size.len()));
     }
 
-    /// Add a base activation to the current (latest) frame and wire its radius-1 edges to existing neighbors
-    /// on frames `t - 1` and `t`.
+    /// Current frame number (stored in `origin[0]`).
+    #[inline]
+    pub fn frame_no(&self) -> FrameNumber {
+        self.origin[0] as FrameNumber
+    }
+
+    /// Translate a strong world input's window-relative position into board coordinates for the current
+    /// frame and admit it onto the board.
     ///
-    /// Returns `None` if `pos` falls outside the board (D9); otherwise returns `Some(prior_notifies)` listing
-    /// every `(EdgeId, prior_top_act)` where a new edge touched an already-activated prior-frame activation (D18).
+    /// Returns `false` if the position falls outside the board window or its `(neuron_dimension, pos)`
+    /// slot was already claimed on this frame.
+    pub fn activate_input(
+        &mut self,
+        neuron: NeuronId,
+        neuron_dimension: NeuronDimensionId,
+        kind: NeuronKind,
+        activation_dimensions: ActivationDimensions,
+        window_pos: &Position,
+    ) -> bool {
+        let pos = self.to_board_pos(window_pos, self.frame_no(), &activation_dimensions);
+        self.activate_base(neuron, neuron_dimension, kind, activation_dimensions, pos, true)
+    }
+
+    /// Add a base activation at board-coordinate `pos` on the current (latest) frame and wire its
+    /// radius-1 edges to existing neighbors on frames `t - 1` and `t`.
+    ///
+    /// Returns `false` if `pos` falls outside the board or its `(neuron_dimension, pos)` slot was
+    /// already claimed on this frame; otherwise inserts the activation and returns `true`.
     pub fn activate_base(
         &mut self,
         neuron: NeuronId,
+        neuron_dimension: NeuronDimensionId,
         kind: NeuronKind,
         activation_dimensions: ActivationDimensions,
         pos: Position,
         strong: bool,
-    ) -> Option<Vec<(EdgeId, ActivationId)>> {
+    ) -> bool {
         debug_assert!(kind != NeuronKind::Inter, "activate_base expects Event or Action");
-        let frame_no = self
-            .frames
-            .back()
-            .expect("start_frame must be called before activate_base")
-            .no;
+        let frame_no = self.frame_no();
+        let pos = pos.with(0, frame_no as i32);
 
         // Reject activations that fall outside the current sliding board window.
         if !self.is_inside(&activation_dimensions, &pos, &pos) {
-            return None;
+            return false;
+        }
+
+        // Enforce at most one base activation per `(neuron_dimension, position)` on the current frame.
+        if !self.frame_slots.insert((neuron_dimension, pos.clone())) {
+            return false;
         }
 
         // Allocate a leaf activation: single point (`lo == hi == pos`), height 0, uncovered, not yet logged to history.
@@ -169,7 +241,7 @@ impl Board {
         }
 
         // Wire radius-1 edges to all adjacent activations already on frames `t - 1` and `t` before indexing `id`.
-        let prior_notifies = self.spawn_edges_for_base(id, frame_no, kind, &pos);
+        self.spawn_edges_for_base(id, frame_no, kind, &pos);
 
         // Index in `position_indexes` so later activations on frames `t` and `t + 1` find this activation.
         let dim_count = self.size.len();
@@ -177,7 +249,7 @@ impl Board {
             .get_mut(&frame_no)
             .expect("position_index missing")
             .insert(&pos, dim_count, id);
-        Some(prior_notifies)
+        true
     }
 
     /// Whether the bounds `lo..=hi` of an activation still meet the board (D9).
@@ -206,22 +278,20 @@ impl Board {
         frame_no: FrameNumber,
         kind: NeuronKind,
         pos: &Position,
-    ) -> Vec<(EdgeId, ActivationId)> {
+    ) {
 
         // Skip immediately if `policy.past` forbids edges for this kind (e.g. actions under `eventsToActions`).
         if !self.policy.allows_any_past_neighbor(kind) {
-            return Vec::new();
+            return;
         }
 
         // Find every already-present adjacent base activation on frames `t - 1` and `t`.
         let neighbors = self.find_neighbors(frame_no, kind, pos);
 
-        // Insert a canonical edge for each neighbor and collect notifications for already-activated prior ends.
-        let mut prior_notifies = Vec::new();
+        // Insert a canonical edge for each neighbor.
         for neighbor_id in neighbors {
-            self.insert_base_edge(neighbor_id, id, &mut prior_notifies);
+            self.insert_base_edge(neighbor_id, id);
         }
-        prior_notifies
     }
 
     /// Find all already-present base activations on frames `t - 1` and `t` adjacent to `pos` under `D5`.
@@ -241,20 +311,18 @@ impl Board {
     }
 
     /// Insert one canonical base edge between an already-present neighbor and a newly admitted base activation,
-    /// lifting `existing_activation_id` if it already sits under Calls from frame `t - 1` and appending any
-    /// prior-end notification to `prior_notifies`.
+    /// lifting `neighbor_id` if it already sits under Calls from frame `t - 1`.
     fn insert_base_edge(
         &mut self,
-        existing_activation_id: ActivationId,
+        neighbor_id: ActivationId,
         new_activation_id: ActivationId,
-        prior_notifies: &mut Vec<(EdgeId, ActivationId)>,
     ) {
 
-        // Only `existing_activation_id` (when from frame `t - 1`) can already be covered by Calls;
+        // Only `neighbor_id` (when from frame `t - 1`) can already be covered by Calls;
         // `new_activation_id` was just created on frame `t` before Pass 1 and is always uncovered.
-        let existing_stack = self.build_stack_for_base(existing_activation_id);
-        let existing_top = existing_stack.last().unwrap().activation_id;
-        debug_assert_ne!(existing_top, new_activation_id, "new base activation cannot share a top Call");
+        let neighbor_stack = self.build_stack_for_base(neighbor_id);
+        let neighbor_top = neighbor_stack.last().unwrap().activation_id;
+        debug_assert_ne!(neighbor_top, new_activation_id, "new base activation cannot share a top Call");
 
         // Create the new stack for the edge.
         let new_act = &self.activations[&new_activation_id];
@@ -269,10 +337,10 @@ impl Board {
 
         // Orient canonically to de-dupe, keeping each base activation paired with its stack.
         let ((a_base_activation_id, a_stack), (b_base_activation_id, b_stack)) =
-            if self.is_canonical_order(existing_activation_id, new_activation_id) {
-                ((existing_activation_id, existing_stack), (new_activation_id, new_stack))
+            if self.is_canonical_order(neighbor_id, new_activation_id) {
+                ((neighbor_id, neighbor_stack), (new_activation_id, new_stack))
             } else {
-                ((new_activation_id, new_stack), (existing_activation_id, existing_stack))
+                ((new_activation_id, new_stack), (neighbor_id, neighbor_stack))
             };
 
         // Compute the direction-only offset `b - a` on shared activation dimensions.
@@ -280,18 +348,13 @@ impl Board {
             .pos
             .minus(&self.activations[&a_base_activation_id].pos);
 
-        // Allocate the edge and register it in primary state and both lookup indexes.
+        // Allocate the edge and register it in primary state and the per-activation lookup index.
         let eid = self.next_edge_id;
         self.next_edge_id += 1;
         let edge = Edge { id: eid, a_base_activation_id, b_base_activation_id, offset, a_stack, b_stack };
         self.edges.insert(eid, edge);
-        self.edges_by_activation.entry(existing_top).or_default().push(eid);
+        self.edges_by_activation.entry(neighbor_top).or_default().push(eid);
         self.edges_by_activation.entry(new_activation_id).or_default().push(eid);
-
-        // Only `existing_top` (from frame `t - 1`) can already be activated and need a live `Observation` update.
-        if self.activations[&existing_top].activated {
-            prior_notifies.push((eid, existing_top));
-        }
     }
 
     /// Whether `x_id` precedes `y_id` in canonical edge orientation: earlier time, then
@@ -493,19 +556,23 @@ impl Board {
                     self.edges.remove(&eid);
                 }
                 (Some(sa), None) => {
-                    let other_act = edge.top_b().activation_id;
                     edge.a_stack.push(sa);
                     self.edges_by_activation.entry(call_id).or_default().push(eid);
-                    if self.activations.get(&other_act).map_or(false, |a| a.activated) {
-                        lifted_peers.push((eid, other_act));
+                    // Update every already-activated level on the opposite stack at its own height.
+                    for frame in &edge.b_stack {
+                        if self.activations.get(&frame.activation_id).map_or(false, |a| a.activated) {
+                            lifted_peers.push((eid, frame.activation_id));
+                        }
                     }
                 }
                 (None, Some(sb)) => {
-                    let other_act = edge.top_a().activation_id;
                     edge.b_stack.push(sb);
                     self.edges_by_activation.entry(call_id).or_default().push(eid);
-                    if self.activations.get(&other_act).map_or(false, |a| a.activated) {
-                        lifted_peers.push((eid, other_act));
+                    // Update every already-activated level on the opposite stack at its own height.
+                    for frame in &edge.a_stack {
+                        if self.activations.get(&frame.activation_id).map_or(false, |a| a.activated) {
+                            lifted_peers.push((eid, frame.activation_id));
+                        }
                     }
                 }
                 (None, None) => {}
@@ -648,7 +715,6 @@ impl Board {
             }
         }
         let mut extension = LiveExtension { apex, covering: chain[1..].to_vec(), ..Default::default() };
-        let apex_activated = self.activations.get(&apex).map_or(false, |a| a.activated);
         for eid in touching {
             let Some(edge) = self.edges.get_mut(&eid) else {
                 continue;
@@ -690,14 +756,19 @@ impl Board {
                 continue;
             }
 
-            // An outside edge now stands on the apex Call of the chain.
-            let other_act = if a_new.is_some() { top_b } else { top_a };
+            // An outside edge now stands on the apex Call of the chain; update every already-activated
+            // level on the opposite stack and along the extended chain at its own height.
             self.edges_by_activation.entry(apex).or_default().push(eid);
-            if self.activations.get(&other_act).map_or(false, |a| a.activated) {
-                extension.lifted_peers.push((eid, other_act));
+            let other_stack = if a_new.is_some() { &edge.b_stack } else { &edge.a_stack };
+            for frame in other_stack {
+                if self.activations.get(&frame.activation_id).map_or(false, |a| a.activated) {
+                    extension.lifted_peers.push((eid, frame.activation_id));
+                }
             }
-            if apex_activated {
-                extension.lifted_peers.push((eid, apex));
+            for &cid in &chain {
+                if self.activations.get(&cid).map_or(false, |a| a.activated) {
+                    extension.lifted_peers.push((eid, cid));
+                }
             }
         }
         extension
@@ -1054,6 +1125,7 @@ impl Board {
         self.edges_by_activation.clear();
         self.unactivated.clear();
         self.position_indexes.clear();
+        self.frame_slots.clear();
     }
 
     /// Rebuild `position_indexes` from restored `frames` and `activations` (used by `backup::load_context`).

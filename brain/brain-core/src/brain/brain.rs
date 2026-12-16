@@ -1,16 +1,17 @@
-/// `Brain`: top-level UCAR machine orchestrator (§2, §3, §6, §7, §8).
+/// `Brain`: top-level UCAR machine orchestrator.
 ///
 /// Zero shadow maps, zero artificial level buckets, zero Space-before-Time splits.
 /// Per-frame pipeline:
-/// 1. Open frame on `Board`, admit strong world inputs + weak pending predictions (`R40`).
-/// 2. `recognize_frame()`: Pass 1 (recognize to fixed point) -> Pass 2 (`Update`: Leave / Cut-Split /
-///    Inline-Merge / Join; `Create` waves).
-/// 3. `record_outcomes()` (§7.1): apex outcomes and reward shares onto live `Observation.rewards`.
-/// 4. `reap()` (`R38` decommissioning & lower-stack scrubbing).
-/// 5. `select()` (§8 live voting from `Observation.rewards`, 1-to-1 electorate inhibition, resolution).
-/// 6. `board.prune_outside()` (`D9`): whatever left the board `(T, X, Y, …)` goes.
+/// 1. `start_frame()`: advance time origin on `Board` and admit strong world inputs + weak pending predictions.
+/// 2. `recognize_frame()`: Pass 1 — recognize known functions on the board to a fixed point.
+/// 3. Learning only:
+///    - `learn_frame()`: Pass 2 — update existing functions (`Leave` / `Cut-Split` / `Inline-Merge` / `Join`) and create new ones.
+///    - `process_rewards()`: record apex outcomes and reward shares onto live observations.
+///    - `decommission_neurons()`: retire empty interneurons once no activations remain on the board.
+/// 4. `infer()`: live voting, ancestor inhibition, resolution, and stashing weak predictions for the next frame.
+/// 5. `finish_frame()`: snapshot frame stats and prune activations/edges that fell outside the board window.
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 use crate::board::Board;
 use crate::brain::{DictionaryEntry, FrameStats, Output};
@@ -31,6 +32,7 @@ pub struct Brain {
     pub activation_dimensions: Vec<ActivationDimension>,
     pub neuron_dimensions: Vec<NeuronDimension>,
     pub channels: Vec<Channel>,
+    pub(crate) board: Board,
     pub(crate) thalamus: Thalamus,
     pub alive: usize,
     pub max_neurons: usize,
@@ -41,44 +43,40 @@ pub struct Brain {
     /// Interneurons whose function changed in this frame's Pass 2a; the next frame's Pass 1 probes their live Calls.
     pub(crate) mutated_defs: Vec<NeuronId>,
     pub last_stats: FrameStats,
-    pub last_winners: Vec<Output>,
+    pub last_inference: Vec<Output>,
 }
 
 impl Brain {
-    /// Create a fresh UCAR `Brain` (`h` = history depth, `R4` sole free parameter).
-    ///
-    /// `activation_dimensions` declares the board's coordinate dimensions in index order starting with time (`0`).
-    /// Passing an empty `Vec` defaults to time-only with `DEFAULT_T`.
+
+    /// Create a fresh UCAR Brain (h = history depth, the sole free parameter).
     pub fn new(
         h: usize,
         policy: Policy,
         regions: usize,
         columns: usize,
         learning: bool,
-        mut activation_dimensions: Vec<ActivationDimension>,
+        mut activation_dimensions: Vec<ActivationDimension>, // board coordinates in order starting with time
     ) -> Self {
+
+        // time dimension is always present - even if no activation dimensions are given
         if activation_dimensions.is_empty() {
             activation_dimensions.push(ActivationDimension {
                 name: "time".into(),
                 radius: 1,
                 size: DEFAULT_T,
             });
-        } else {
-            for d in &mut activation_dimensions {
-                assert!(d.size >= 1, "activation dimension '{}' size must be >= 1", d.name);
-            }
         }
-        let board_size: Vec<i32> = activation_dimensions.iter().map(|d| d.size).collect();
-        let thalamus = Thalamus::new(regions, columns, board_size, policy.clone());
+
         Brain {
             h: h.max(1),
-            policy,
             same_channel_tiebreak: true,
+            board: Board::new(activation_dimensions.iter().map(|d| d.size).collect(), policy.clone()),
+            thalamus: Thalamus::new(regions, columns),
+            policy,
             learning,
             activation_dimensions,
             neuron_dimensions: Vec::new(),
             channels: Vec::new(),
-            thalamus,
             alive: 0,
             max_neurons: usize::MAX,
             base_count: 0,
@@ -87,7 +85,7 @@ impl Brain {
             ledger: Vec::new(),
             mutated_defs: Vec::new(),
             last_stats: FrameStats::default(),
-            last_winners: Vec::new(),
+            last_inference: Vec::new(),
         }
     }
 
@@ -97,7 +95,8 @@ impl Brain {
         self.activation_dimensions[0].size
     }
 
-    /// Declare a channel with optional event and action neuron dimensions (`D3`).
+    /// Declare a channel with optional event and action neuron dimensions and the board activation
+    /// dimensions it spans. Must be called before the first frame.
     pub fn declare_channel(
         &mut self,
         name: &str,
@@ -105,12 +104,16 @@ impl Brain {
         action: Option<(&str, u32)>,
         activation_dimensions: &[usize],
     ) -> ChannelId {
-        assert!(self.frame_no == 0, "channels are declared before the first frame");
+        assert_eq!(self.frame_no, 0, "channels are declared before the first frame");
         let id = self.channels.len() as ChannelId;
+
+        // Validate that every referenced activation dimension exists on the board, then pack into a bitmask.
         for &a in activation_dimensions {
             assert!(a < self.activation_dimensions.len(), "undeclared activation dimension {}", a);
         }
         let mask = ActivationDimensions::from_indices(activation_dimensions);
+
+        // Allocate base neurons for the optional event and action dimensions of this channel.
         let mut ev = None;
         let mut ac = None;
         if let Some((n, res)) = event {
@@ -119,6 +122,8 @@ impl Brain {
         if let Some((n, res)) = action {
             ac = Some(self.declare_neuron_dimension(n, id, NeuronKind::Action, res));
         }
+
+        // Register the channel metadata and return its index.
         self.channels.push(Channel {
             id,
             name: name.into(),
@@ -129,6 +134,8 @@ impl Brain {
         id
     }
 
+    /// Declare one base neuron dimension (event or action) under `channel`, allocating one contiguous
+    /// block of `resolution` base neurons (`bucket` `0..resolution`) in `Thalamus`.
     fn declare_neuron_dimension(
         &mut self,
         name: &str,
@@ -137,7 +144,10 @@ impl Brain {
         resolution: u32,
     ) -> NeuronDimensionId {
         let id = self.neuron_dimensions.len() as NeuronDimensionId;
+        // Record the starting NeuronId so `find_base_neuron(dim, bucket)` can compute `first + bucket` in O(1).
         let first = self.thalamus.registry.len() as NeuronId;
+
+        // Allocate one base neuron per bucket (`0..resolution`) in the registry and its owning region/column.
         for b in 0..resolution {
             let facts = NeuronFacts {
                 kind,
@@ -146,8 +156,10 @@ impl Brain {
                 channel: Some(channel),
                 alive: true,
             };
-            self.thalamus.allot_neuron(facts, self.h);
+            self.thalamus.allocate_neuron(facts, self.h);
         }
+
+        // Track totals and store the dimension descriptor.
         self.alive += resolution as usize;
         self.base_count += resolution;
         self.neuron_dimensions
@@ -174,71 +186,89 @@ impl Brain {
     /// Clear all ephemeral board activations, edges, and pending weak predictions; keep learned
     /// functions and histories.
     pub fn reset_context(&mut self) {
-        self.thalamus.board.clear();
+        self.board.clear();
         self.pending_weak.clear();
         self.mutated_defs.clear();
     }
 
     // ───────────────────────────── Process Frame ─────────────────────────────
 
-    /// Process one frame from a static sensor: `Δt = +1` and no spatial shift (D9).
-    pub fn process_frame(&mut self, inputs: &[Input], rewards: Vec<Reward>) -> Vec<Output> {
-        let shift = Offset::make(self.activation_dimensions.len(), |d| Some(if d == 0 { 1 } else { 0 }));
-        self.process_frame_with_shift(inputs, rewards, &shift)
+    /// Shift the spatial origin of the board window (e.g., after the application moves a sensor).
+    /// Time (`d = 0`) is advanced automatically by `process_frame` and must be `0` or absent.
+    pub fn shift(&mut self, offset: &Offset) {
+        self.board.shift(offset);
     }
 
-    /// Process one frame of world inputs and rewards arriving with the per-activation-dimension shift
-    /// `(Δt, Δx, Δy, …)` (`Δt = +1` always); returns resolved winners for `frame_no + 1`.
-    pub fn process_frame_with_shift(&mut self, inputs: &[Input], rewards: Vec<Reward>, shift: &Offset) -> Vec<Output> {
+    /// Process one frame of world inputs and rewards; returns inferred outputs for `frame_no + 1`.
+    pub fn process_frame(&mut self, inputs: &[Input], rewards: Vec<Reward>) -> Vec<Output> {
         let start = std::time::Instant::now();
         self.frame_no += 1;
-        let fno = self.frame_no;
-        self.last_stats = FrameStats { frame: fno, ..Default::default() };
+        self.last_stats = FrameStats { frame: self.frame_no, ..Default::default() };
 
-        // 0. Slide the board: live coordinates shift by `(-Δt, -Δx, -Δy)` against the new origin (D9)
-        self.thalamus.board.shift(fno, shift);
-        let origin = self.thalamus.board.origin.clone();
+        // Advance the board's time origin and admit reported inputs plus unconfirmed weak predictions.
+        self.start_frame(inputs, rewards);
 
-        // 1. Start frame and admit strong inputs + weak predictions (D40, R40), wiring edges as each lands
-        self.thalamus.board.start_frame(fno, rewards);
-        let mut reported: FxHashSet<(NeuronDimensionId, Position)> = FxHashSet::default();
-        let mut base_count = 0usize;
-        let mut prior_notifies = Vec::new();
+        // Pass 1: recognize known functions on the board to a fixed point (no definition changes).
+        let activity = self.recognize_frame();
+
+        if self.learning {
+            // Pass 2: update active functions and create new functions from remaining standing edges.
+            self.learn_frame(&activity);
+
+            // Record apex outcomes and distribute current and multi-frame rewards onto live observations.
+            self.process_rewards();
+
+            // Decommission retired interneurons once no activations remain on the board.
+            self.decommission_neurons();
+        }
+
+        // Infer events and actions for the next frame and stash them as weak predictions.
+        let inference = self.infer();
+
+        // Snapshot frame stats, prune activations and edges outside the board window, and record elapsed time.
+        self.finish_frame(&inference, start);
+        inference
+    }
+
+    /// Open the current frame on the board and admit strong world inputs plus any pending weak predictions.
+    fn start_frame(&mut self, inputs: &[Input], rewards: Vec<Reward>) {
+        self.board.start_frame(self.frame_no, rewards);
+        let strong_count = self.admit_inputs(inputs);
+        let weak_count = self.admit_pending_weak();
+        self.last_stats.base_acts = strong_count + weak_count;
+    }
+
+    /// Admit strong world inputs for the current frame onto the board.
+    fn admit_inputs(&mut self, inputs: &[Input]) -> usize {
+        let mut count = 0usize;
+
         for inp in inputs {
+            // Skip out-of-range buckets that do not correspond to any declared base neuron.
             let neuron_dim = &self.neuron_dimensions[inp.neuron_dimension as usize];
             if inp.bucket >= neuron_dim.resolution {
                 continue;
             }
+
+            // Look up the base neuron, its kind (event or action), and the spatial axes its channel spans.
             let nid = neuron_dim.first + inp.bucket;
-            let facts = self.thalamus.registry[nid].clone();
+            let kind = self.thalamus.registry[nid].kind;
             let activation_dimensions = self.channels[neuron_dim.channel as usize].activation_dimensions.clone();
 
-            // The input is laid out in window coordinates; the board keeps it offset by the cumulative origin.
-            // The position has a value in the activation dimensions of its channel and in no other.
-            let dim_count = self.activation_dimensions.len();
-            let pos = Position::make(dim_count, |d| {
-                if d == 0 {
-                    Some(fno as i32)
-                } else if activation_dimensions.has(d) {
-                    Some(inp.pos[d] + origin[d])
-                } else {
-                    None
-                }
-            });
-            if !reported.insert((inp.neuron_dimension, pos.clone())) {
-                continue;
-            }
-            if let Some(notifies) = self
-                .thalamus
-                .board
-                .activate_base(nid, facts.kind, activation_dimensions, pos, true)
-            {
-                base_count += 1;
-                prior_notifies.extend(notifies);
+            // Translate window coordinates and admit the strong activation onto the board (dropping out-of-window or duplicate slots).
+            if self.board.activate_input(nid, inp.neuron_dimension, kind, activation_dimensions, &inp.pos) {
+                count += 1;
             }
         }
+        count
+    }
+
+    /// Admit last frame's inferred predictions as weak base activations wherever no strong input claimed the slot.
+    fn admit_pending_weak(&mut self) -> usize {
         let weak = std::mem::take(&mut self.pending_weak);
-        for (nid, p) in weak {
+        let mut count = 0usize;
+
+        for (nid, pos) in weak {
+            // Resolve the predicted base neuron's dimension and spatial axes; skip if no longer valid.
             let Some(facts) = self.thalamus.registry.get(nid).cloned() else {
                 continue;
             };
@@ -246,69 +276,36 @@ impl Brain {
                 continue;
             };
             let activation_dimensions = self.neuron_dimension_activation_dimensions(dim_id).clone();
-            let pos = p.with(0, fno as i32);
-            if reported.contains(&(dim_id, pos.clone())) {
-                continue;
-            }
 
-            // A guess the sensor has since moved away from is rejected by `activate_base` (D9).
-            if let Some(notifies) = self
-                .thalamus
-                .board
-                .activate_base(nid, facts.kind, activation_dimensions, pos, false)
-            {
-                base_count += 1;
-                prior_notifies.extend(notifies);
+            // Admit as weak only if still inside the board window and not already claimed by a strong input.
+            if self.board.activate_base(nid, dim_id, facts.kind, activation_dimensions, pos, false) {
+                count += 1;
             }
         }
-        self.last_stats.base_acts = base_count;
+        count
+    }
 
-        // 2. Unified Pass 1 (Recognize) + Pass 2 (Update & Create)
-        self.recognize_frame(prior_notifies);
-
-        // 3. Record apex outcomes and reward shares onto live observations (§7.1)
-        self.record_outcomes();
-
-        // 4. Decommission due interneurons (R38)
-        if self.learning {
-            self.reap();
-        }
-
-        // 5. Selection (§8): winners are output in window coordinates and held on the board's own
-        let winners = self.select();
-        let dim_count = self.activation_dimensions.len();
-        self.pending_weak = winners
-            .iter()
-            .map(|w| {
-                let nid = self.find_base_neuron(w.neuron_dimension, w.bucket);
-                let held = Position::make(dim_count, |d| w.pos.get(d).map(|v| if d == 0 { v } else { v + origin[d] }));
-                (nid, held)
-            })
-            .collect();
-
-        // 6. Stats & board pruning (D9)
+    /// Snapshot end-of-frame statistics, prune activations and edges outside the board window, and store the inference.
+    fn finish_frame(&mut self, inference: &[Output], start: std::time::Instant) {
         self.last_stats.apex_acts = self
-            .thalamus
             .board
             .activations
             .values()
-            .filter(|a| a.on_apex() && (a.pos[0] as FrameNumber) == fno)
+            .filter(|a| a.on_apex() && (a.pos[0] as FrameNumber) == self.frame_no)
             .count();
         self.last_stats.neurons = self.alive;
         self.last_stats.patterns = self.thalamus.count_functions();
         self.last_stats.connections = self.thalamus.count_outcomes();
-        self.thalamus.board.prune_outside();
-
+        self.board.prune_outside();
         self.last_stats.elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
-        self.last_winners = winners.clone();
-        winners
+        self.last_inference = inference.to_vec();
     }
 
     // ───────────────────────────── Inspection ─────────────────────────────
 
     /// Read-only access to the active board.
     pub fn get_board(&self) -> &Board {
-        &self.thalamus.board
+        &self.board
     }
 
     /// Read-only access to the neuron registry.
@@ -364,7 +361,7 @@ impl Brain {
     /// Count living neurons by maximum activation height observed on the current board.
     pub fn count_heights(&self) -> Vec<usize> {
         let mut heights: FxHashMap<NeuronId, u32> = FxHashMap::default();
-        for a in self.thalamus.board.activations.values() {
+        for a in self.board.activations.values() {
             let e = heights.entry(a.neuron_id).or_default();
             if a.height > *e {
                 *e = a.height;

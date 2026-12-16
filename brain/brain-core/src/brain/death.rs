@@ -137,12 +137,52 @@ impl Brain {
 
     /// Whether any activation of `neuron` currently stands on the board.
     fn board_has_neuron(&self, neuron: NeuronId) -> bool {
-        self.thalamus.board.activations.values().any(|a| a.neuron_id == neuron)
+        self.board.activations.values().any(|a| a.neuron_id == neuron)
+    }
+
+    /// Scrub dead neuron `dead` from `parent_id`'s definition (both top-level and lower-stack frames)
+    /// and sync its listener/`used_by` indexes. Returns `true` if `parent_id`'s definition became empty.
+    fn scrub_dead_neuron_from_parent(&mut self, parent_id: NeuronId, dead: NeuronId) -> bool {
+        if !self.thalamus.registry.is_alive(parent_id) {
+            return false;
+        }
+        let old_refs: Vec<NeuronId> = self
+            .thalamus
+            .neuron(parent_id)
+            .map(|n| {
+                n.def
+                    .iter()
+                    .flat_map(|d| d.referenced_neurons().into_iter().map(|(id, _)| id))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let became_empty = {
+            let Some(p) = self.thalamus.neuron_mut(parent_id) else {
+                return false;
+            };
+            p.def = p.def.take().and_then(|def| {
+                let mut segs = scrub_top_neuron_from_def(&def, dead);
+                if segs.is_empty() {
+                    return None;
+                }
+                // If a top-level cut split `def` into multiple segments, retain the longest
+                // surviving segment on `parent_id` (preserving its `phase_id`s & `RelId`s).
+                segs.sort_by(|a, b| b.rels.len().cmp(&a.rels.len()));
+                let mut best = segs.remove(0);
+                strip_lower_stack_neuron(&mut best, dead);
+                (!best.is_empty()).then_some(best)
+            });
+            p.def.is_none()
+        };
+
+        self.thalamus.sync_interneuron_indexes(parent_id, &old_refs);
+        became_empty
     }
 
     /// Decommission every interneuron on `self.ledger` that has no remaining `FuncDef` and no
-    /// standing activation on the board (`R38`), cascading parent scrubbing & lower-stack cleanup.
-    pub(crate) fn reap(&mut self) {
+    /// standing activation on the board, cascading parent scrubbing and lower-stack cleanup.
+    pub(crate) fn decommission_neurons(&mut self) {
         if self.ledger.is_empty() {
             return;
         }
@@ -152,12 +192,10 @@ impl Brain {
         let mut seen_pending: FxHashSet<NeuronId> = pending.iter().copied().collect();
 
         while let Some(c) = pending.pop() {
-            if !self.thalamus.registry.is_alive(c) {
+            if !self.thalamus.registry.is_alive(c) || self.thalamus.def_of(c).is_some() {
                 continue;
             }
-            if self.thalamus.def_of(c).is_some() {
-                continue;
-            }
+            // Wait until every standing activation of `c` leaves the board before decommissioning it.
             if self.board_has_neuron(c) {
                 if !keep.contains(&c) {
                     keep.push(c);
@@ -165,7 +203,7 @@ impl Brain {
                 continue;
             }
 
-            // Collect `used_by` parents before clearing `c`
+            // Collect `used_by` parents before clearing `c`.
             let parents: Vec<NeuronId> = self
                 .thalamus
                 .neuron(c)
@@ -179,43 +217,9 @@ impl Brain {
             }
             newly_dead.push(c);
 
-            // Scrub `c` from every parent in `used_by` (both top-level and lower-stack)
+            // Scrub `c` from every parent in `used_by` and cascade if any parent becomes empty.
             for parent_id in parents {
-                if !self.thalamus.registry.is_alive(parent_id) {
-                    continue;
-                }
-                let old_refs: Vec<NeuronId> = self
-                    .thalamus
-                    .neuron(parent_id)
-                    .map(|n| {
-                        n.def
-                            .iter()
-                            .flat_map(|d| d.referenced_neurons().into_iter().map(|(id, _)| id))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-
-                let became_empty = {
-                    let Some(p) = self.thalamus.neuron_mut(parent_id) else {
-                        continue;
-                    };
-                    p.def = p.def.take().and_then(|def| {
-                        let mut segs = scrub_top_neuron_from_def(&def, c);
-                        if segs.is_empty() {
-                            return None;
-                        }
-                        // If a top-level cut split `def` into multiple segments, retain the longest
-                        // surviving segment on `parent_id` (preserving its `phase_id`s & `RelId`s).
-                        segs.sort_by(|a, b| b.rels.len().cmp(&a.rels.len()));
-                        let mut best = segs.remove(0);
-                        strip_lower_stack_neuron(&mut best, c);
-                        (!best.is_empty()).then_some(best)
-                    });
-                    p.def.is_none()
-                };
-
-                self.thalamus.sync_interneuron_indexes(parent_id, &old_refs);
-                if became_empty {
+                if self.scrub_dead_neuron_from_parent(parent_id, c) {
                     self.last_stats.retired += 1;
                     if seen_pending.insert(parent_id) {
                         pending.push(parent_id);
@@ -224,6 +228,7 @@ impl Brain {
             }
         }
 
+        // Remove references to newly decommissioned neurons from all living neurons' histories.
         if !newly_dead.is_empty() {
             self.thalamus.dispatch_living(|n| {
                 for &d in &newly_dead {

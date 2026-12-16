@@ -8,6 +8,7 @@
 use rustc_hash::FxHashMap;
 
 use super::types::ApexEntry;
+use crate::board::Activation;
 use crate::brain::Brain;
 use crate::core::{ActivationDimensions, Offset, Position};
 use crate::storage::{OutcomeTarget, OutcomeWrite, RewardOutcome};
@@ -54,25 +55,12 @@ impl Brain {
         })
     }
 
-    /// §7.1: every strong alive activation (and each recent stance of an in-place extended live Call)
-    /// at age `1..=T` records the strong apex activations of this frame with their reward shares,
-    /// and takes the shares this frame's rewards pay to earlier frames (R31, R33).
-    /// Under `ActionPolicy::Nothing` it also records each action dimension in which nothing ran.
-    pub(crate) fn record_outcomes(&mut self) {
-
-        if !self.learning {
-            return;
-        }
-        let fno = self.frame_no;
-        let window = self.time_size() as i64;
-
-        // What stands strong on the apex of this frame.
-        let apex: Vec<ApexEntry> = self
-            .thalamus
-            .board
+    /// Collect all strong activations standing on the apex of the current frame.
+    fn collect_frame_apex(&self) -> Vec<ApexEntry> {
+        self.board
             .activations
             .values()
-            .filter(|b| b.strong && b.on_apex() && (b.pos[0] as FrameNumber) == fno)
+            .filter(|b| b.strong && b.on_apex() && (b.pos[0] as FrameNumber) == self.frame_no)
             .map(|b| ApexEntry {
                 neuron: b.neuron_id,
                 phase: b.phase_id,
@@ -80,43 +68,41 @@ impl Brain {
                 activation_dimensions: b.activation_dimensions.clone(),
                 pos: b.pos.clone(),
             })
-            .collect();
-        let rewards: Vec<Reward> = self
-            .thalamus
+            .collect()
+    }
+
+    /// Under `ActionPolicy::Nothing`, return the action dimensions in which no strong action ran this frame.
+    fn collect_silent_action_dims(&self) -> Vec<NeuronDimensionId> {
+        if self.policy.action != ActionPolicy::Nothing {
+            return Vec::new();
+        }
+        let mut ran: Vec<NeuronDimensionId> = self
             .board
-            .frames
-            .back()
-            .filter(|f| f.no == fno)
-            .map(|f| f.rewards.clone())
-            .unwrap_or_default();
+            .activations
+            .values()
+            .filter(|b| b.strong && b.kind == NeuronKind::Action && (b.pos[0] as FrameNumber) == self.frame_no)
+            .filter_map(|b| self.thalamus.registry[b.neuron_id].neuron_dimension)
+            .collect();
+        ran.sort_unstable();
+        let mut silent: Vec<NeuronDimensionId> = self
+            .neuron_dimensions
+            .iter()
+            .filter(|d| d.kind == NeuronKind::Action)
+            .map(|d| d.id)
+            .collect();
+        silent.retain(|dim| ran.binary_search(dim).is_err());
+        silent
+    }
 
-        // Under `ActionPolicy::Nothing`, the action neuron dimensions in which no action ran this frame.
-        let mut silent_dims: Vec<NeuronDimensionId> = Vec::new();
-        if self.policy.action == ActionPolicy::Nothing {
-            let mut ran: Vec<NeuronDimensionId> = self
-                .thalamus
-                .board
-                .activations
-                .values()
-                .filter(|b| b.strong && b.kind == NeuronKind::Action && (b.pos[0] as FrameNumber) == fno)
-                .filter_map(|b| self.thalamus.registry[b.neuron_id].neuron_dimension)
-                .collect();
-            ran.sort_unstable();
-            silent_dims = self.neuron_dimensions.iter().filter(|d| d.kind == NeuronKind::Action).map(|d| d.id).collect();
-            silent_dims.retain(|dim| ran.binary_search(dim).is_err());
-        }
-        if apex.is_empty() && rewards.is_empty() && silent_dims.is_empty() {
-            return;
-        }
-
-        // The strong base actions a scoped reward pays on each earlier frame it spans.
+    /// Index strong base actions by frame number so multi-frame scoped rewards can attribute shares to earlier frames.
+    fn collect_actions_by_frame(&self) -> FxHashMap<FrameNumber, Vec<(ChannelId, NeuronId)>> {
         let mut ran_at: FxHashMap<FrameNumber, Vec<(ChannelId, NeuronId)>> = FxHashMap::default();
-        for fr in &self.thalamus.board.frames {
+        for fr in &self.board.frames {
             let ran: Vec<(ChannelId, NeuronId)> = fr
                 .actions
                 .iter()
                 .filter_map(|&aid| {
-                    let a = self.thalamus.board.act(aid)?;
+                    let a = self.board.act(aid)?;
                     let ch = self.thalamus.registry[a.neuron_id].channel?;
                     Some((ch, a.neuron_id))
                 })
@@ -125,109 +111,144 @@ impl Brain {
                 ran_at.insert(fr.no, ran);
             }
         }
+        ran_at
+    }
 
-        let mut by_holder: FxHashMap<NeuronId, Vec<OutcomeWrite>> = FxHashMap::default();
-        let mut order: Vec<NeuronId> = Vec::new();
-        for a in self.thalamus.board.activations.values() {
+    /// Build all outcome and reward-share writes for one eligible activation across its current and past stances.
+    fn collect_outcome_writes(
+        &self,
+        a: &Activation,
+        seq: RowSeq,
+        window: i64,
+        apex: &[ApexEntry],
+        rewards: &[Reward],
+        silent_dims: &[NeuronDimensionId],
+        ran_at: &FxHashMap<FrameNumber, Vec<(ChannelId, NeuronId)>>,
+    ) -> Vec<OutcomeWrite> {
+        // Stances: where the activation stands now, plus where an in-place extended Call stood before.
+        let mut stances: Vec<(FrameNumber, PhaseId, &Position)> = Vec::with_capacity(1 + a.past_tips.len());
+        stances.push((a.pos[0] as FrameNumber, a.phase_id, &a.pos));
+        for (tip_frame, tip_phase, tip_pos) in &a.past_tips {
+            stances.push((*tip_frame, *tip_phase, tip_pos));
+        }
 
-            // Weak activations record nothing, and an activation covered on an earlier frame writes no more.
-            let Some(seq) = a.row_seq else {
-                continue;
-            };
-            if !a.strong || a.covered_frame.map_or(false, |covered| covered < fno) {
+        let mut writes: Vec<OutcomeWrite> = Vec::new();
+        for (stance_frame, stance_phase, stance_pos) in stances {
+            let age = self.frame_no - stance_frame;
+            if age < 1 || age > window {
                 continue;
             }
+            let age = age as u32;
 
-            // Its stances: where it stands now, and where an in-place extended Call stood before.
-            let mut stances: Vec<(FrameNumber, PhaseId, &Position)> = Vec::new();
-            stances.push((a.pos[0] as FrameNumber, a.phase_id, &a.pos));
-            for (tip_frame, tip_phase, tip_pos) in &a.past_tips {
-                stances.push((*tip_frame, *tip_phase, tip_pos));
-            }
-
-            let mut writes: Vec<OutcomeWrite> = Vec::new();
-            for (stance_frame, stance_phase, stance_pos) in stances {
-                let age = fno - stance_frame;
-                if age < 1 || age > window {
+            // Record every strong apex activation admitted by the future policy, with this frame's reward share.
+            for b in apex {
+                if !self.policy.future[a.kind as usize][b.kind as usize] {
                     continue;
                 }
-                let age = age as u32;
+                writes.push(OutcomeWrite::Record {
+                    seq,
+                    outcome: RewardOutcome {
+                        holder_phase: stance_phase,
+                        target: OutcomeTarget::Neuron(b.neuron, b.phase),
+                        offset: Self::make_outcome_offset(
+                            &a.activation_dimensions,
+                            stance_pos,
+                            &b.activation_dimensions,
+                            &b.pos,
+                            age,
+                        ),
+                        frame: self.frame_no,
+                        reward: self.share_reward(rewards, b.neuron),
+                    },
+                });
+            }
 
-                // Every apex activation the policy admits is one new occurrence, with this frame's share.
-                for b in &apex {
-                    if !self.policy.future[a.kind as usize][b.kind as usize] {
-                        continue;
-                    }
+            // Record silence for each action dimension where nothing ran, if the holder relates to actions.
+            if self.policy.future[a.kind as usize][NeuronKind::Action as usize] {
+                for &dim in silent_dims {
                     writes.push(OutcomeWrite::Record {
                         seq,
                         outcome: RewardOutcome {
                             holder_phase: stance_phase,
-                            target: OutcomeTarget::Neuron(b.neuron, b.phase),
-                            offset: Self::make_outcome_offset(
-                                &a.activation_dimensions,
-                                stance_pos,
-                                &b.activation_dimensions,
-                                &b.pos,
-                                age,
-                            ),
-                            frame: fno,
-                            reward: self.share_reward(&rewards, b.neuron),
+                            target: OutcomeTarget::Silent(dim),
+                            offset: Offset::make(1, |_| Some(age as i32)),
+                            frame: self.frame_no,
+                            reward: 0.0,
                         },
                     });
                 }
+            }
 
-                // Each silent action dimension is one occurrence of silence, where the holder may relate to actions.
-                if self.policy.future[a.kind as usize][NeuronKind::Action as usize] {
-                    for &dim in &silent_dims {
-                        writes.push(OutcomeWrite::Record {
+            // Distribute multi-frame rewards across earlier frames within their span.
+            for rw in rewards {
+                let span = if rw.frames == 0 { window as u32 } else { rw.frames };
+                for d in 1..span.min(age) {
+                    let reward = rw.reward * (span - d) as f64 / span as f64;
+                    let frame = self.frame_no - d as FrameNumber;
+                    let offset_t = (age - d) as i32;
+                    if rw.channels.is_empty() {
+                        writes.push(OutcomeWrite::Share {
                             seq,
-                            outcome: RewardOutcome {
-                                holder_phase: stance_phase,
-                                target: OutcomeTarget::Silent(dim),
-                                offset: Offset::make(1, |_| Some(age as i32)),
-                                frame: fno,
-                                reward: 0.0,
-                            },
+                            holder_phase: stance_phase,
+                            offset_t,
+                            frame,
+                            target: None,
+                            reward,
                         });
+                        continue;
                     }
-                }
-
-                // A reward spanning `S` frames pays distance `d` its share into what the stance recorded `d` frames ago.
-                for rw in &rewards {
-                    let span = if rw.frames == 0 { window as u32 } else { rw.frames };
-                    for d in 1..span.min(age) {
-                        let reward = rw.reward * (span - d) as f64 / span as f64;
-                        let frame = fno - d as FrameNumber;
-                        let offset_t = (age - d) as i32;
-                        if rw.channels.is_empty() {
+                    let Some(ran) = ran_at.get(&frame) else {
+                        continue;
+                    };
+                    for &(channel, action) in ran {
+                        if rw.channels.contains(&channel) {
                             writes.push(OutcomeWrite::Share {
                                 seq,
                                 holder_phase: stance_phase,
                                 offset_t,
                                 frame,
-                                target: None,
+                                target: Some(action),
                                 reward,
                             });
-                            continue;
-                        }
-                        let Some(ran) = ran_at.get(&frame) else {
-                            continue;
-                        };
-                        for &(channel, action) in ran {
-                            if rw.channels.contains(&channel) {
-                                writes.push(OutcomeWrite::Share {
-                                    seq,
-                                    holder_phase: stance_phase,
-                                    offset_t,
-                                    frame,
-                                    target: Some(action),
-                                    reward,
-                                });
-                            }
                         }
                     }
                 }
             }
+        }
+        writes
+    }
+
+    /// Record this frame's strong apex outcomes, silent action dimensions, and current + multi-frame reward
+    /// shares onto every eligible live activation's observation.
+    pub(crate) fn process_rewards(&mut self) {
+        let window = self.time_size() as i64;
+        let apex = self.collect_frame_apex();
+        let rewards: Vec<Reward> = self
+            .board
+            .frames
+            .back()
+            .filter(|f| f.no == self.frame_no)
+            .map(|f| f.rewards.clone())
+            .unwrap_or_default();
+        let silent_dims = self.collect_silent_action_dims();
+
+        if apex.is_empty() && rewards.is_empty() && silent_dims.is_empty() {
+            return;
+        }
+
+        let ran_at = self.collect_actions_by_frame();
+
+        // Gather writes per holder neuron across all strong activations not covered before this frame.
+        let mut by_holder: FxHashMap<NeuronId, Vec<OutcomeWrite>> = FxHashMap::default();
+        let mut order: Vec<NeuronId> = Vec::new();
+        for a in self.board.activations.values() {
+            let Some(seq) = a.row_seq else {
+                continue;
+            };
+            if !a.strong || a.covered_frame.map_or(false, |covered| covered < self.frame_no) {
+                continue;
+            }
+            let writes = self.collect_outcome_writes(a, seq, window, &apex, &rewards, &silent_dims, &ran_at);
             if writes.is_empty() {
                 continue;
             }
@@ -237,7 +258,7 @@ impl Brain {
             by_holder.entry(a.neuron_id).or_default().extend(writes);
         }
 
-        // Each neuron takes the writes of its own observations.
+        // Dispatch batched outcome writes to each holder neuron in deterministic order.
         order.sort_unstable();
         let tasks: Vec<(NeuronId, Vec<OutcomeWrite>)> =
             order.into_iter().map(|nid| (nid, by_holder.remove(&nid).unwrap_or_default())).collect();

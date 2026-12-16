@@ -3,14 +3,12 @@
 /// Owns:
 /// - `Region[R]` tree (all `Neuron`s, each interneuron owning its `FuncDef`s, `listeners`, `used_by`,
 ///   `history` of observations (neighborhoods and rewards), `hist_index`, and `inner_index`)
-/// - `Registry`: fixed `NeuronFacts` (`kind`, `neuron_dimension`, `bucket`, `channel`, `alive`)
-/// - `Board`: ephemeral active activations and first-class `Edge`s inside the board window.
+/// - `Registry`: fixed `NeuronFacts` (`kind`, `neuron_dimension`, `bucket`, `channel`, `alive`).
 
 use rayon::prelude::*;
 
 use super::region::Region;
-use crate::board::Board;
-use crate::core::{Offset, Policy};
+use crate::core::Offset;
 use crate::dictionary::FuncDef;
 use crate::storage::{ActivateItem, Neuron, NeuronFacts, OutcomeTally, OutcomeWrite, Registry};
 use crate::types::*;
@@ -18,15 +16,13 @@ use crate::types::*;
 pub struct Thalamus {
     regions: Vec<Region>,
     pub registry: Registry,
-    pub board: Board,
 }
 
 impl Thalamus {
-    pub fn new(regions: usize, columns: usize, board_size: Vec<i32>, policy: Policy) -> Self {
+    pub fn new(regions: usize, columns: usize) -> Self {
         Thalamus {
             regions: (0..regions.max(1)).map(|_| Region::new(columns)).collect(),
             registry: Registry::default(),
-            board: Board::new(board_size, policy),
         }
     }
 
@@ -36,7 +32,7 @@ impl Thalamus {
     }
 
     /// Allocate a brand-new neuron immediately in its owning column and register its facts.
-    pub fn allot_neuron(&mut self, facts: NeuronFacts, h: usize) -> NeuronId {
+    pub fn allocate_neuron(&mut self, facts: NeuronFacts, h: usize) -> NeuronId {
         let id = self.registry.facts.len() as NeuronId;
         self.registry.facts.push(facts);
         let r = self.route_neuron(id);

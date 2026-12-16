@@ -768,7 +768,7 @@ impl Brain {
 
         // Live Calls and active edge stacks take the same rename at once, so the parent keeps matching
         // and extending on the very next frame.
-        self.thalamus.board.inline_child_calls(
+        self.board.inline_child_calls(
             child,
             parent_id,
             parent_child_phase,
@@ -1212,7 +1212,7 @@ impl Brain {
             };
             if let Some(err) = err_opt {
                 let mut board_target: Option<ActivationId> = None;
-                if let Some(board_edge) = self.thalamus.board.edge(snap.edge_id) {
+                if let Some(board_edge) = self.board.edge(snap.edge_id) {
                     let other_act = if board_edge.top_a().activation_id == row.act {
                         Some(board_edge.top_b().activation_id)
                     } else if board_edge.top_b().activation_id == row.act {

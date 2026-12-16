@@ -31,8 +31,8 @@ dictionary and every living neuron with its connections.
 **Expected output** (the end of the test table):
 ```
 right 37/37
-longest reach in time seen: 2 (silence 8)
-guessed activations that stood: []
+longest reach in time seen: 10 (silence 8)
+guessed activations that stood: [(6, "done")]
 dictionary: 2 functions
 ```
 
