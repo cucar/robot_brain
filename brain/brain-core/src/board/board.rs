@@ -349,12 +349,12 @@ impl Board {
             .minus(&self.activations[&a_base_activation_id].pos);
 
         // Allocate the edge and register it in primary state and the per-activation lookup index.
-        let eid = self.next_edge_id;
+        let edge_id = self.next_edge_id;
         self.next_edge_id += 1;
-        let edge = Edge { id: eid, a_base_activation_id, b_base_activation_id, offset, a_stack, b_stack };
-        self.edges.insert(eid, edge);
-        self.edges_by_activation.entry(neighbor_top).or_default().push(eid);
-        self.edges_by_activation.entry(new_activation_id).or_default().push(eid);
+        let edge = Edge { id: edge_id, a_base_activation_id, b_base_activation_id, offset, a_stack, b_stack };
+        self.edges.insert(edge_id, edge);
+        self.edges_by_activation.entry(neighbor_top).or_default().push(edge_id);
+        self.edges_by_activation.entry(new_activation_id).or_default().push(edge_id);
     }
 
     /// Whether `x_id` precedes `y_id` in canonical edge orientation: earlier time, then

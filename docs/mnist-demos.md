@@ -55,14 +55,14 @@ The options:
 
 **Expected output of the 14×14 run (`--silent-black`, 5,000 train / 10,000 test):**
 ```
-EPISODE 1 | dictionary changed | functions 957 | right 1520/5000 | calls on the apex per image 3.4
-TEST after episode 1 | 10000 unseen images, learning off | spoke 10000 | right 3024 (30.2%) | calls on the apex per image 3.4 | 7s
+EPISODE 1 | dictionary changed | functions 968 | right 1462/5000 | calls on the apex per image 3.4
+TEST after episode 1 | 10000 unseen images, learning off | spoke 10000 | right 2961 (29.6%) | calls on the apex per image 3.5 | 9s
 ```
 
-**30.2% on the held-out test set from 5,000 training images**, one pass (`957` functions, training takes about 2 minutes
-and frozen evaluation on 10,000 test images takes about 7 seconds). *(Regression from 56.9% on the previous build —
+**29.6% on the held-out test set from 5,000 training images**, one pass (`968` functions, training takes about 111 seconds
+and frozen evaluation on 10,000 test images takes about 9 seconds). *(Regression from 56.9% on the previous build —
 largely driven by Bug #3 `is_self_cycle` in [bugs.md](bugs.md) sealing bars of different lengths into dead-end 1-bead
-cycles so 893 of 957 functions stay at 1 relation.)*
+cycles so 948 of 968 functions stay at 1 relation.)*
 
 ---
 
@@ -72,8 +72,8 @@ Each row is one training pass with `--silent-black`, then a frozen evaluation on
 
 | image | training images | test images | held-out test | train pass | evaluation | functions |
 | --- | --- | --- | --- | --- | --- | --- |
-| 14×14 | 5,000 (500 per digit) | 10,000 | **30.2%** | about 115 s | about 7 s (about 0.7 ms an image) | 957 |
-| 28×28 | 1,000 (100 per digit) | 2,000 | **18.3%** | about 36 s | about 5 s (about 2.5 ms an image) | 424 |
+| 14×14 | 5,000 (500 per digit) | 10,000 | **29.6%** | about 111 s | about 9 s (about 0.9 ms an image) | 968 |
+| 28×28 | 1,000 (100 per digit) | 2,000 | **18.9%** | about 47 s | about 6 s (about 3.0 ms an image) | 428 |
 
 ```bash
 node apps/mnist/jobs/test.js --image-size 28 --silent-black --per-class 100 --max-test-images 2000
@@ -114,17 +114,17 @@ node apps/mnist/jobs/test.js --image-size 14 --silent-black --per-class 1000 --m
 
 | training on the same 10,000 images (`--silent-black`) | right, of the same 2,000 test images | functions |
 |---|---|---|
-| regular, the digits mixed | 615 (30.8%) | 1,631 |
-| split, two digits at a time | 526 (26.3%) | 1,720 |
-| **forgetting** | 89 (**4.5 points**) | |
+| regular, the digits mixed | 556 (27.8%) | 1,652 |
+| split, two digits at a time | 414 (20.7%) | 1,588 |
+| **forgetting** | 142 (**7.1 points**) | |
 
-Learning the digits two at a time builds a dictionary of similar size to learning them mixed, and loses 89 of the
-615 answers (**4.5 points** forgetting, vs. 7.5 points on the previous build — though headline accuracy is regressed
+Learning the digits two at a time builds a dictionary of similar size to learning them mixed, and loses 142 of the
+556 answers (**7.1 points** forgetting, vs. 7.5 points on the previous build — though headline accuracy is regressed
 from 52.9% / 45.4% due to the open Wavefront bugs in [bugs.md](bugs.md)).
 
 The split run prints its figure on the line `TEST after task 4`, and the regular run on `TEST after episode 1`.
 
-The split run takes about 5½ minutes (`2s` test). The regular run takes about 6½ minutes (`2s` test).
+The split run takes about 6½ minutes (`3s` test). The regular run takes about 7¾ minutes (`2s` test).
 
 **Literature baselines:** naive backprop ~20%, EWC / regularization methods ~20–25%, replay-based methods 70–90% (but
 they store and replay old examples), joint-training upper bound ~98%. Citations: van de Ven & Tolias 2019; Hsu et al.
@@ -158,7 +158,7 @@ The collapse: 94.5% (joint) -> 19.4% (sequential), a 75pp drop to the ~20% chanc
 Each task hits ~98–99% the moment it is trained, then drops to **0%** as the next task overwrites those weights.
 
 By the measure above, the MLP forgets 75 points: 94.5% trained on all ten digits at once, 19.6% trained in turn. The
-brain forgets 4.5 points: 30.8% with the digits mixed, 26.3% in turn.
+brain forgets 7.1 points: 27.8% with the digits mixed, 20.7% in turn.
 
 ---
 

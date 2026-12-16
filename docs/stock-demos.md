@@ -33,11 +33,11 @@ node apps/stocks/jobs/synthetic-extended-test.js
 
 **Expected output:**
 ```
-CYCLE 20 | neurons 15 | functions 11 | highest call level in the cycle 4 | the dictionary last changed at frame 231 | right KGC 91.67%
-inference KGC: right 197 of 238 | every bar right from cycle never
+CYCLE 20 | neurons 6 | functions 2 | highest call level in the cycle 2 | the dictionary last changed at frame 57 | right KGC 100.00%
+inference KGC: right 225 of 238 | every bar right from cycle 7
 ```
 
-197 of 238 bars right (82.8%), settling at 11/12 (91.7%) per lap from cycle 15 on.
+225 of 238 bars right (94.5%), settling at 12/12 (100.0%) per lap from cycle 7 on.
 
 ## The six-bar lap
 
@@ -67,13 +67,13 @@ node apps/stocks/jobs/multi-channel-test.js
 
 **Expected output:**
 ```
-CYCLE 20 | neurons 34 | functions 22 | highest call level in the cycle 5 | the dictionary last changed at frame 238 | right KGC 83.33%, GLD 83.33%, SPY 83.33%
-inference KGC: right 204 of 239 | every bar right from cycle never
-inference GLD: right 200 of 239 | every bar right from cycle never
-inference SPY: right 196 of 239 | every bar right from cycle never
+CYCLE 20 | neurons 25 | functions 13 | highest call level in the cycle 5 | the dictionary last changed at frame 150 | right KGC 100.00%, GLD 100.00%, SPY 100.00%
+inference KGC: right 223 of 239 | every bar right from cycle 13
+inference GLD: right 225 of 239 | every bar right from cycle 14
+inference SPY: right 217 of 239 | every bar right from cycle 19
 ```
 
-600 of 717 bars right (83.7%) over the run.
+665 of 717 bars right (92.7%) over the run.
 
 ### More laps
 
@@ -142,8 +142,8 @@ Over seeds 1 to 10, against the brain's single pass over the same ten stocks wit
 
 | settings | random: profit, seeds 1–10 | random: Sharpe | the brain, first pass | beats |
 |---|---|---|---|---|
-| one stock at a time, no cost, without volume | $7,819 to $2,625,508 (middle about $68,000) | −0.08 to 0.58 | $590,561, Sharpe 0.22 | 9 of 10 seeds |
-| three stocks, 0.02% cost, with volume | −$6,883 to $915,496 (middle about $15,000) | −0.22 to 0.44 | $181,521, Sharpe 0.19 | 9 of 10 seeds |
+| one stock at a time, no cost, without volume | $7,819 to $2,625,508 (middle about $68,000) | −0.08 to 0.58 | $126,408, Sharpe 0.11 | 7 of 10 seeds |
+| three stocks, 0.02% cost, with volume | −$6,883 to $915,496 (middle about $15,000) | −0.22 to 0.44 | $72,441, Sharpe 0.09 | 8 of 10 seeds |
 
 The coin owns at most one stock in either row; the settings are the brain's, and the cost is the coin's too. On its
 first pass the brain earns more than most coins but not more than a lucky one: with daily moves right half the
@@ -160,18 +160,18 @@ node apps/stocks/jobs/test.js --symbols SO,VALE,STLD,GOOGL,MU,PLTR,UUUU,PFE,CRM,
 
 | lap | right, average of the ten | Sharpe | per-frame return | trades |
 |---|---|---|---|---|
-| 1 | 50.49% | 0.22 | +0.069% | 9,064 |
-| 2 | 53.46% | 2.00 | +0.453% | 9,185 |
-| 3 | 58.49% | 3.78 | +0.836% | 9,176 |
-| 4 | 67.05% | 6.18 | +1.551% | 9,192 |
-| 5 | 77.62% | 8.88 | +2.292% | 9,157 |
+| 1 | 50.61% | 0.11 | +0.042% | 8,670 |
+| 2 | 54.35% | 1.50 | +0.357% | 8,595 |
+| 3 | 61.36% | 3.98 | +0.963% | 8,178 |
+| 4 | 68.91% | 5.79 | +1.461% | 8,107 |
+| 5 | 76.21% | 7.29 | +1.966% | 8,016 |
 
-All ten stocks climb together: in lap 5 every one is right on 76–80% of its bars. The trader's return per bar and its
-Sharpe ratio climb with them, and ahead of the share right: at 53.46% right in lap 2 the Sharpe ratio is already 2.00.
-The first lap's
-profit is $590,561 (ROI +3,937%); from there the profit compounds within each lap past any real figure, so the
-per-frame return and the Sharpe ratio are the numbers to read. This is memorization of the history the brain trades
-on, not a forward return. The run takes about 6 minutes.
+All ten stocks climb together: in lap 5 nine of them are right on 74–77% of their bars, and PLTR (since its listing in
+2020) on 85.6%. The trader's return per bar and its Sharpe ratio climb with them, and ahead of the share right: at
+54.35% right in lap 2 the Sharpe ratio is already 1.50. The first lap's profit is $126,408 (ROI +843%); from there the
+profit compounds within each lap past any real figure, so the per-frame return and the Sharpe ratio are the numbers to
+read. This is memorization of the history the brain trades on, not a forward return. The run takes about 4¾ hours
+(`4,330` functions at the end; pending the Pass 2 performance work in [performance.md](performance.md)).
 
 ## Stock Sequence Memorization
 
@@ -197,7 +197,7 @@ to the open temporal/Pass 2 issues tracked in [algorithm-updates.md](algorithm-u
 [performance.md](performance.md). GOLD is graded only on its real bars, 15,233 over the five laps, against 26,864 for
 KGC and SPY.
 
-Without `--volume` the fifth lap ends at 67.36%, 80.14% and 68.36%, with 2,266 functions, in about 2½ minutes. The
+Without `--volume` the fifth lap ends at 62.44%, 62.85% and 61.25%, with 1,210 functions, in about 9¼ minutes. The
 volume gives the brain more to tell one day from another, and it memorizes the history faster.
 
 ---
