@@ -3,9 +3,9 @@
 /// Zero shadow maps, zero artificial level buckets, zero Space-before-Time splits.
 /// Per-frame pipeline:
 /// 1. `start_frame()`: advance time origin on `Board` and admit strong world inputs + weak pending predictions.
-/// 2. `recognize_frame()`: Pass 1 — recognize known functions on the board to a fixed point.
+/// 2. `recognize_frame()`: recognition — recognize known functions on the board to a fixed point.
 /// 3. Learning only:
-///    - `learn_frame()`: Pass 2 — update existing functions (`Leave` / `Cut-Split` / `Inline-Merge` / `Join`) and create new ones.
+///    - `learn_frame()`: learning — update existing functions (`Leave` / `Cut-Split` / `Inline-Merge` / `Join`) and create new ones.
 ///    - `process_rewards()`: record apex outcomes and reward shares onto live observations.
 ///    - `decommission_neurons()`: retire empty interneurons once no activations remain on the board.
 /// 4. `infer()`: live voting, ancestor inhibition, resolution, and stashing weak predictions for the next frame.
@@ -40,7 +40,7 @@ pub struct Brain {
     pub frame_no: FrameNumber,
     pub(crate) pending_weak: Vec<(NeuronId, Position)>,
     pub(crate) ledger: Vec<NeuronId>,
-    /// Interneurons whose function changed in this frame's Pass 2a; the next frame's Pass 1 probes their live Calls.
+    /// Interneurons whose function changed during this frame's learning; the next frame's recognition probes their live Calls.
     pub(crate) mutated_defs: Vec<NeuronId>,
     pub last_stats: FrameStats,
     pub last_inference: Vec<Output>,
@@ -208,11 +208,11 @@ impl Brain {
         // Advance the board's time origin and admit reported inputs plus unconfirmed weak predictions.
         self.start_frame(inputs, rewards);
 
-        // Pass 1: recognize known functions on the board to a fixed point (no definition changes).
+        // Recognition: recognize known functions on the board to a fixed point (no definition changes).
         let activity = self.recognize_frame();
 
         if self.learning {
-            // Pass 2: update active functions and create new functions from remaining standing edges.
+            // Learning: update active functions and create new functions from remaining standing edges.
             self.learn_frame(&activity);
 
             // Record apex outcomes and distribute current and multi-frame rewards onto live observations.

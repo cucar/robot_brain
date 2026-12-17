@@ -1,23 +1,22 @@
-/// Pass 2 Step 2b (`Create` waves) and interneuron slot allocation.
+/// Learning `Create` waves and interneuron slot allocation.
 
 use rustc_hash::FxHashMap;
 
-use super::elector::elect_fits;
-use super::fitter::find_and_fit;
-use super::types::{Group, PendingCallData};
+use super::types::Group;
 use crate::brain::Brain;
 use crate::core::Offset;
 use crate::dictionary::{FuncDef, FuncRelation};
+use crate::recognition::{elect_fits, find_and_fit, PendingCallData};
 use crate::storage::NeuronFacts;
 use crate::types::*;
 
 impl Brain {
-    // ────────────────────────── Pass 2 Step 2b: Create Waves ─────────────────
+    // ────────────────────────── Learning: Create Waves ───────────────────────
 
     /// Create new interneurons ONE AT A TIME and immediately Fit & Elect each one,
     /// activating each wave's newly created Calls together in batch, and repeating only for
     /// new higher functions whose standing edges now reach strength `>= 3`.
-    pub(super) fn create_pass_2b(&mut self, pending: &mut FxHashMap<ActivationId, PendingCallData>) -> usize {
+    pub(super) fn create_functions(&mut self, pending: &mut FxHashMap<ActivationId, PendingCallData>) -> usize {
         let fno = self.frame_no;
         let mut waves_run = 0usize;
 
@@ -53,7 +52,7 @@ impl Brain {
                     }
 
                     // A lifted edge between two Calls of one advancing cycle that holds its stripped form
-                    // is that cycle's own continuation (D34): Pass 1 covers it, nothing wraps it.
+                    // is that cycle's own continuation (D34): recognition covers it, nothing wraps it.
                     if self.holds_stripped_self_relation(&rel) {
                         continue;
                     }

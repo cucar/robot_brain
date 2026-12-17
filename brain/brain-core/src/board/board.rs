@@ -226,7 +226,7 @@ impl Board {
             activated: false,
         };
 
-        // Store in primary board state and queue for Pass 1 wave batch activation.
+        // Store in primary board state and queue for recognition wave batch activation.
         self.activations.insert(id, act);
         self.unactivated.push(id);
 
@@ -319,7 +319,7 @@ impl Board {
     ) {
 
         // Only `neighbor_id` (when from frame `t - 1`) can already be covered by Calls;
-        // `new_activation_id` was just created on frame `t` before Pass 1 and is always uncovered.
+        // `new_activation_id` was just created on frame `t` before recognition and is always uncovered.
         let neighbor_stack = self.build_stack_for_base(neighbor_id);
         let neighbor_top = neighbor_stack.last().unwrap().activation_id;
         debug_assert_ne!(neighbor_top, new_activation_id, "new base activation cannot share a top Call");
@@ -413,7 +413,7 @@ impl Board {
     }
 
     // ══════════════════════════════════════════════════════════════════════════
-    // 4. Grow & rewrite Call trees (Pass 1 & Pass 2)
+    // 4. Grow & rewrite Call trees (recognition & learning)
     // ══════════════════════════════════════════════════════════════════════════
 
     /// Create a brand-new Call covering `covered_slots` and `matched_edges`, absorbing all remaining

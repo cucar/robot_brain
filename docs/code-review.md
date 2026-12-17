@@ -60,20 +60,20 @@ This scope drove the `ten-stocks` jump and the `tap` / `kgc` fixes; audit carefu
 
 ## 3. Recognition Updates & Bug Fixes
 
-- [ ] **Seamless Inline-Merge (`recognition/update.rs`, `storage/neuron.rs`, `board/board.rs`):**
+- [ ] **Seamless Inline-Merge (`learning/update.rs`, `storage/neuron.rs`, `board/board.rs`):**
   - Bare and stacked stacks, live Call rewrite, live edge stack rewrite, and `Observation.rewards` phase remap.
   - `hist_changed` set when `covered_by` changes.
-- [ ] **Extension under cover — Option C (`recognition/fitter.rs`, `recognition/elector.rs`, `recognition/pass1.rs`):**
+- [ ] **Extension under cover — Option C (`recognition/fitter.rs`, `recognition/elector.rs`, `recognition/recognize.rs`):**
   - Covered advancing cycle continues extending under its cover; ancestor bounds grow and exit edges lift onto ancestors.
-- [ ] **Bug 1 fix (`recognition/pass1.rs`):**
-  - `mutated_defs` re-probes edges at live Calls whose definition changed in the previous frame's Pass 2a.
-  - Note: currently triggers on *every* Pass 2a mutation (Leave, Cut-Split, Inline-Merge, Join), not only Join — verify whether that scope is intended.
-- [ ] **Bug 3 fix (`recognition/create.rs`) — FLAGGED AS PROBLEMATIC:**
+- [ ] **Bug 1 fix (`recognition/recognize.rs`):**
+  - `mutated_defs` re-probes edges at live Calls whose definition changed in the previous frame's learning (`Update`).
+  - Note: currently triggers on *every* learning `Update` mutation (Leave, Cut-Split, Inline-Merge, Join), not only Join — verify whether that scope is intended.
+- [ ] **Bug 3 fix (`learning/create.rs`) — FLAGGED AS PROBLEMATIC:**
   - Full stack equality condition (`end_a == end_b`) + `holds_stripped_self_relation` guard against building `F → F` when `F` already holds the stripped relation.
   - **Check carefully:** this caused MNIST to converge later because a relation between two Calls of the same function at different laps is born a thread instead of a cycle and takes longer to close. Verify whether the fix is right or needs refinement.
 - [ ] **Tie-breaking & same-frame Join/Create notes:**
   - `create.rs` now breaks ties by `D2` older neurons (`older_relation`), **but `fitter.rs` (`L78`, `L218`) still breaks equal-error edge ties by `EdgeId` (`eid < beid`)**, making `three-stocks`, `four-stocks`, and `two-six-bar-laps` sensitive to edge creation order.
-  - Pass 2a Join + Pass 2b Create in the same frame: when a relation between two threads joins one of them, Pass 2b can also spawn a temporary function for the lifted relation on the same frame (which leaves/merges a few laps later).
+  - Learning `Join` + `Create` in the same frame: when a relation between two threads joins one of them, `Create` can also spawn a temporary function for the lifted relation on the same frame (which leaves/merges a few laps later).
 
 ---
 
@@ -124,10 +124,10 @@ Verify all 19 quick benchmarks are byte-identical before committing this pass.
 | `Registry` / `NeuronFacts` | Read-only neuron metadata table (`kind`, `neuron_dimension`, `bucket`, `channel`, `alive`) | `NeuronRegistry` / `NeuronMetadata` |
 | `ActivateItem` | Batch payload carrying `(act, phase, edges, absorbed, inner)` to record an observation | `ObservationInput` |
 | `CandidateFit` / `RankedFit` | Scored fit on the board + thin `Ord` heap wrapper for Greedy Election | Merge `Ord` onto `CandidateFit` (or keep `RankedFit` private inside `Elector`) |
-| `FrameActivity` | Tracks neurons/interneurons touched this frame so Pass 2 only inspects them | Keep `FrameActivity` |
+| `FrameActivity` | Tracks neurons/interneurons touched during recognition so learning only inspects them | Keep `FrameActivity` |
 | `PendingCallData` | Temporary `{ inner, absorbed }` held between Election and batch activation | `PendingObservation` |
-| `JoinCand` | One candidate edge priced during Pass 2a Join | `JoinCandidate` |
-| `Group` | Local helper in Pass 2b grouping identical standing edges to pick best Create candidate | `CreateCandidate` |
+| `JoinCand` | One candidate edge priced during learning `Join` | `JoinCandidate` |
+| `Group` | Local helper in learning `Create` grouping identical standing edges to pick best Create candidate | `CreateCandidate` |
 | `FrameStats` | Per-frame telemetry counters | Keep `FrameStats` |
 | `DictionaryEntry` | Read-only export of one living function | Keep `DictionaryEntry` |
 | `ApexEntry` | Internal snapshot of one strong apex activation during reward attribution | `ApexSnapshot` |
@@ -135,7 +135,7 @@ Verify all 19 quick benchmarks are byte-identical before committing this pass.
 | `BrainDump` / `ContextDump` / `NeuronDump` | JSON serialization snapshots (`NeuronDump` is already in `backup/neuron_dump.rs`) | Decide: `BrainBackup` / `ContextBackup` / `NeuronBackup` or keep `*Dump` |
 | `brain-napi` `*Spec` / `*Out` / `ApexCounts` / `ChannelIds` (18 structs) | Plain JS boundary DTOs required by `napi-rs` | Keep in `brain-napi/src/types.rs` (preserves JS API compatibility) |
 
-*(Already deleted: `Inference`, `ConnectionWrite`. Keep `listeners` vs. `used_by` distinct: `listeners` = Pass 1 trigger map `(neighbor, offset) -> interneurons`; `used_by` = reverse parent list `(parent, stack_depth)` for Pass 2 & `R38` decommissioning.)*
+*(Already deleted: `Inference`, `ConnectionWrite`. Keep `listeners` vs. `used_by` distinct: `listeners` = recognition trigger map `(neighbor, offset) -> interneurons`; `used_by` = reverse parent list `(parent, stack_depth)` for learning & `R38` decommissioning.)*
 
 ### Move free functions onto classes
 - [ ] **`dictionary/`:** Move `score_end_stack`, `match_oriented`, `match_snap_either` onto `Relation` (`dictionary/relation.rs`) — zero free functions.
@@ -151,13 +151,13 @@ Verify all 19 quick benchmarks are byte-identical before committing this pass.
 - [ ] Break `fitter.rs` (~906 lines) and `elector.rs` into real classes:
   - `Fitter` (`recognition/fitter.rs`, split into `thread_fitter.rs` / `cycle_fitter.rs` / `extension_fitter.rs` if needed)
   - `Elector` (`recognition/elector.rs`)
-- [ ] Break `update.rs` (~1,270 lines), `pass1.rs`, and `create.rs` out of `impl Brain` into focused classes (~150–300 lines each):
-  - `Recognizer` (`recognition/recognizer.rs`) — Pass 1 fixed-point loop
-  - `Pruner` (`recognition/pruner.rs`) — `R18` Leave
-  - `Splitter` (`recognition/splitter.rs`) — `R54` Cut-Split
-  - `Merger` (`recognition/merger.rs`) — `R54` Inline-Merge
-  - `Joiner` (`recognition/joiner.rs`) — `R50` Join
-  - `Creator` (`recognition/creator.rs`) — `R50` Pass 2b Create waves
+- [ ] Break `recognition/recognize.rs` and `learning/` (`learn.rs`, `update.rs` ~1,270 lines, `create.rs`) out of `impl Brain` into focused classes (~150–300 lines each):
+  - `Recognizer` (`recognition/recognizer.rs`) — recognition fixed-point loop
+  - `Pruner` (`learning/pruner.rs`) — `R18` Leave
+  - `Splitter` (`learning/splitter.rs`) — `R54` Cut-Split
+  - `Merger` (`learning/merger.rs`) — `R54` Inline-Merge
+  - `Joiner` (`learning/joiner.rs`) — `R50` Join
+  - `Creator` (`learning/creator.rs`) — `R50` learning Create waves
 - [ ] Extract remaining `impl Brain` files into dedicated classes:
   - `Connector` (`brain/connector.rs`), `Selector` (`brain/selector.rs`), `Reaper` (`brain/reaper.rs`), `BackupManager` (`backup/backup_manager.rs`), and `Expander` (`brain/expander.rs`, if kept).
 - [ ] Slim `Brain` (`brain/brain.rs`) to one single `impl Brain` block (~350 lines) that wires and delegates.

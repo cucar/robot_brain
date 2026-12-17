@@ -1,4 +1,4 @@
-/// Pass 2 Step 2a (`Update`): `Leave`, `Cut-Split`, `Inline-Merge` and `Join` on what Pass 1 left.
+/// Learning `Update`: `Leave`, `Cut-Split`, `Inline-Merge` and `Join` on what recognition left.
 
 use std::collections::VecDeque;
 
@@ -56,16 +56,16 @@ impl Brain {
         false
     }
 
-    // ────────────────────────── Pass 2 Step 2a: Update ───────────────────────
+    // ────────────────────────── Learning: Update ─────────────────────────────
 
-    pub(super) fn update_pass_2a(
+    pub(super) fn update_functions(
         &mut self,
         frame_activated_neurons: &FxHashSet<NeuronId>,
-        pass1_activated_inters: &FxHashSet<NeuronId>,
+        recognized_inters: &FxHashSet<NeuronId>,
     ) {
-        // Candidate set for Leave & Cut-Split: Pass 1 activated interneurons UNION `used_by` of all
+        // Candidate set for Leave & Cut-Split: recognition's activated interneurons UNION `used_by` of all
         // neurons that activated this frame (catches non-firing zombie functions!).
-        let mut check_set: FxHashSet<NeuronId> = pass1_activated_inters.clone();
+        let mut check_set: FxHashSet<NeuronId> = recognized_inters.clone();
         for &nid in frame_activated_neurons {
             if let Some(n) = self.thalamus.neuron(nid) {
                 for &(parent, _) in &n.used_by {
@@ -91,10 +91,10 @@ impl Brain {
             self.try_inline_merge_child(inter);
         }
 
-        // 4. Thread Join (R50 — only Pass 1 activated interneurons with open threads; no cover_by_join!)
+        // 4. Thread Join (R50 — only recognition-activated interneurons with open threads; no cover_by_join!)
         // Track current-board activations claimed by an earlier Join in this frame so two open threads
         // don't simultaneously grab the same sole activation and collide 1-to-1 on the next frame.
-        let mut join_cands: Vec<NeuronId> = pass1_activated_inters.iter().copied().collect();
+        let mut join_cands: Vec<NeuronId> = recognized_inters.iter().copied().collect();
         join_cands.sort_unstable();
         let mut claimed_by_join: FxHashSet<ActivationId> = FxHashSet::default();
         for inter in join_cands {
@@ -825,9 +825,9 @@ impl Brain {
         self.queue_decommission(child);
     }
 
-    /// **R50 — Thread `Join`** on open threads of Pass 1's activated interneuron `inter`.
+    /// **R50 — Thread `Join`** on open threads of recognition's activated interneuron `inter`.
     /// - Inspects `C.edges` touching `phases.front()` or `phases.back()` (Self-Stripping `C`) AND
-    ///   `C.absorbed` connecting `phases.back() <-> phases.front()` passing BOTH Pass-2 Cycle-Closing Guards
+    ///   `C.absorbed` connecting `phases.back() <-> phases.front()` passing BOTH Cycle-Closing Guards
     ///   (`offset != 0` AND `K >= 3`).
     /// - No retroactive `cover_by_join`!
     fn try_join_interneuron(&mut self, inter: NeuronId, claimed_by_join: &mut FxHashSet<ActivationId>) {
@@ -1015,7 +1015,7 @@ impl Brain {
                 }
             }
 
-            // 2. Absorbed internal edges connecting `p_back` <-> `p_front` (BOTH Pass-2 Cycle-Closing Guards!)
+            // 2. Absorbed internal edges connecting `p_back` <-> `p_front` (BOTH Cycle-Closing Guards!)
             if def.bead_count() >= 3 {
                 for snap in &row.absorbed {
                     if snap.offset.is_zero() {
@@ -1266,8 +1266,8 @@ impl Brain {
         self.mark_def_mutated(inter);
     }
 
-    /// Remember that `inter`'s function changed in this frame's Pass 2a,
-    /// so the next frame's Pass 1 tests it again on the edges standing at its live Calls (R50).
+    /// Remember that `inter`'s function changed during this frame's learning (`Update`),
+    /// so the next frame's recognition tests it again on the edges standing at its live Calls (R50).
     pub(crate) fn mark_def_mutated(&mut self, inter: NeuronId) {
         if !self.mutated_defs.contains(&inter) {
             self.mutated_defs.push(inter);

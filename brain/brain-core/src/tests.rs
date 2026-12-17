@@ -216,7 +216,7 @@ fn test_4x4_white_square_frame1_hierarchy() {
     // Wave 1 creates 1-bead horizontal/vertical bar loop; Wave 2 creates 1-bead block loop over the 4 bars!
     assert!(
         dict.len() >= 2,
-        "Frame 1 on 4x4 white square should create row loop + block loop in Step 2b waves; got {:?}",
+        "Frame 1 on 4x4 white square should create row loop + block loop in learning Create waves; got {:?}",
         dict.iter().map(|e| &e.description).collect::<Vec<_>>()
     );
     assert_eq!(

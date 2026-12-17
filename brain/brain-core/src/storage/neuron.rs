@@ -2,8 +2,8 @@
 ///
 /// An interneuron owns one `FuncDef` (`def`) along with monotonic per-neuron `next_phase_id` and
 /// `next_rel_id` counters (so a Call needs only `neuron` and `phase_id`, with zero `FuncId`).
-/// Participating neurons hold outgoing `listeners` (single reverse index for Pass 1 Finding R53 and
-/// D36 uniqueness — no separate `exact_rels` map) and `used_by` back-references (for Pass 2 non-firing
+/// Participating neurons hold outgoing `listeners` (single reverse index for recognition Finding R53 and
+/// D36 uniqueness — no separate `exact_rels` map) and `used_by` back-references (for learning non-firing
 /// Leave/Cut-Split checks, Inline-Merge stack updates, and R38 scrubbing).
 
 use std::collections::VecDeque;

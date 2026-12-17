@@ -1,4 +1,4 @@
-/// Pass 1: recognize the frame to a fixed point (activate -> Find & Fit -> Elect -> apply Calls), then hand over to Pass 2.
+/// Recognition: recognize the frame to a fixed point (activate -> Find & Fit -> Elect -> apply Calls), then hand over to learning.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -11,8 +11,8 @@ use crate::storage::ActivateItem;
 use crate::types::*;
 
 impl Brain {
-    /// Pass 1: recognize known functions on the board to a fixed point without mutating definitions.
-    /// Returns the set of neurons touched during Pass 1 to scope Pass 2a's updates.
+    /// Recognition: recognize known functions on the board to a fixed point without mutating definitions.
+    /// Returns the set of neurons touched during recognition to scope learning's updates.
     pub(crate) fn recognize_frame(&mut self) -> FrameActivity {
         let mut pending: FxHashMap<ActivationId, PendingCallData> = FxHashMap::default();
         let mut activity = FrameActivity::default();
@@ -24,8 +24,8 @@ impl Brain {
         let mutated = std::mem::take(&mut self.mutated_defs);
         let extra_probe_edges = self.list_edges_at_live_calls(&mutated);
 
-        // Run the Pass 1 wave loop until no new activations, extensions, or elected Calls remain.
-        let waves = self.run_pass1_waves(&extra_probe_edges, &mut pending, &mut activity);
+        // Run the recognition wave loop until no new activations, extensions, or elected Calls remain.
+        let waves = self.run_recognition_waves(&extra_probe_edges, &mut pending, &mut activity);
 
         // Flush any remaining unactivated Calls if the wave loop stopped at the wave limit.
         if !self.board.unactivated.is_empty() {
@@ -34,22 +34,6 @@ impl Brain {
 
         self.last_stats.levels = waves;
         activity
-    }
-
-    /// Pass 2: update functions touched during Pass 1 and create new functions from remaining standing edges.
-    pub(crate) fn learn_frame(&mut self, activity: &FrameActivity) {
-        let mut pending: FxHashMap<ActivationId, PendingCallData> = FxHashMap::default();
-
-        // Step 2a: update touched functions (Leave, Cut-Split, Inline-Merge, Join).
-        self.update_pass_2a(&activity.all_neurons, &activity.pass1_inters);
-
-        // Step 2b: create new functions in waves from remaining strong standing edges.
-        self.last_stats.levels += self.create_pass_2b(&mut pending);
-
-        // Flush any remaining unactivated Calls created on the final wave.
-        if !self.board.unactivated.is_empty() {
-            self.activate_unactivated_batch(&mut pending);
-        }
     }
 
     /// Active edges incident on the live Calls of `inters`, wherever those Calls sit in an edge's stack.
@@ -121,8 +105,8 @@ impl Brain {
         }
     }
 
-    /// Pass 1 fixed-point wave loop: activate -> Find & Fit -> Elect -> apply Calls.
-    fn run_pass1_waves(
+    /// Recognition fixed-point wave loop: activate -> Find & Fit -> Elect -> apply Calls.
+    fn run_recognition_waves(
         &mut self,
         extra_probe_edges: &[EdgeId],
         pending: &mut FxHashMap<ActivationId, PendingCallData>,
@@ -140,7 +124,7 @@ impl Brain {
             }
             waves = wave + 1;
 
-            // Batch-activate all queued activations for this wave and record them for Pass 2a.
+            // Batch-activate all queued activations for this wave and record them for learning.
             let newly_act = self.activate_unactivated_batch(pending);
             for &aid in &newly_act {
                 if let Some(a) = self.board.act(aid) {
@@ -207,7 +191,7 @@ impl Brain {
     }
 
     /// Batch-activate all activations currently queued in `board.unactivated` (R1, R20).
-    pub(super) fn activate_unactivated_batch(
+    pub(crate) fn activate_unactivated_batch(
         &mut self,
         pending: &mut FxHashMap<ActivationId, PendingCallData>,
     ) -> Vec<ActivationId> {
@@ -268,7 +252,7 @@ impl Brain {
     /// lifted edges on already-activated peers' live observations, record live extensions in place, and
     /// stash `(inner, absorbed)` for brand-new Calls awaiting batch activation.
     /// Returns any peer interneurons whose live rows received lifted-edge updates.
-    pub(super) fn apply_elected_calls(
+    pub(crate) fn apply_elected_calls(
         &mut self,
         elected: Vec<ElectedCall>,
         pending: &mut FxHashMap<ActivationId, PendingCallData>,
@@ -299,7 +283,7 @@ impl Brain {
                     if let Some(n) = self.thalamus.neuron_mut(pn) {
                         n.append_live_edge(pseq, snap);
                     }
-                    // Only uncovered peer interneurons enter Pass 2a activity; covered lower levels
+                    // Only uncovered peer interneurons enter learning activity; covered lower levels
                     // just keep their live `Observation` up to date.
                     if pkind == NeuronKind::Inter && !covered {
                         touched_peer_inters.push(pn);

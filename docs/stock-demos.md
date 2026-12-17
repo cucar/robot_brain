@@ -92,7 +92,7 @@ inference SPY: right 217 of 239 | every bar right from cycle 19
 ## Stock Trading
 
 Ten stocks over the first 1,000 trading days (`--max-frames 1000`, ~4 years starting January 2005; capped from the full
-5,373-bar history pending the Pass 2 performance fixes in [performance.md](performance.md)), a price channel and a
+5,373-bar history pending the learning performance fixes in [performance.md](performance.md)), a price channel and a
 volume channel each, with a trader. At each bar the trader brings its holdings in line with what the brain last said:
 each stock is owned or out, at most three owned at once, the value split evenly among them, a cost of 0.02% on every
 trade. It starts with $15,000.
@@ -171,7 +171,7 @@ All ten stocks climb together: in lap 5 nine of them are right on 74–77% of th
 54.35% right in lap 2 the Sharpe ratio is already 1.50. The first lap's profit is $126,408 (ROI +843%); from there the
 profit compounds within each lap past any real figure, so the per-frame return and the Sharpe ratio are the numbers to
 read. This is memorization of the history the brain trades on, not a forward return. The run takes about 4¾ hours
-(`4,330` functions at the end; pending the Pass 2 performance work in [performance.md](performance.md)).
+(`4,330` functions at the end; pending the learning performance work in [performance.md](performance.md)).
 
 ## Stock Sequence Memorization
 
@@ -193,7 +193,7 @@ node apps/stocks/jobs/test.js --symbols KGC,GOLD,SPY --episodes 5 --volume
 **Note (known regression on current Wavefront core):** This benchmark is still below the previous build
 (`83.51% / 86.08% / 81.87%`, Sharpe `8.77`, `4,576` functions in ~6 min). Here the dictionary grows steadily
 (`799 → 2,824` functions) and accuracy climbs to `72–78%` by lap 5 (Sharpe `6.51`), with runtime around 50 minutes due
-to the open temporal/Pass 2 issues tracked in [algorithm-updates.md](algorithm-updates.md), [bugs.md](bugs.md), and
+to the open temporal/learning issues tracked in [algorithm-updates.md](algorithm-updates.md), [bugs.md](bugs.md), and
 [performance.md](performance.md). GOLD is graded only on its real bars, 15,233 over the five laps, against 26,864 for
 KGC and SPY.
 

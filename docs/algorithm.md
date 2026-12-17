@@ -468,13 +468,13 @@ what was done together.
 >    `Digit2`, `Square@p0` never confuses with `Square@p2`, and `┌` at `H@(p0, lap=0)` never swallows `┐` at
 >    `H@(p0, lap=3)`).
 > 3. **Self-Stripping Rule (for `F`'s own Call `C1` only — including under cover):**
->    - *Pass 1 (Finding + Extending `C1`):* When an active `Edge` has a live Call `C1` of `F` at `C1`'s tip—either
+>    - *Recognition (Finding + Extending `C1`):* When an active `Edge` has a live Call `C1` of `F` at `C1`'s tip—either
 >      at the top of the stack, or underneath covering parent(s) if `C1` is an advancing cycle—notify `F` directly as
 >      a self-extension candidate. When testing its next relation from `C1`'s tip `phase_id`, **`F` strips `C1` and
 >      any covering ancestors above `C1` off that end** (e.g., `[y1, C1(F1), P]` → `[y1]`). Extending `C1` under
 >      cover updates `C1` in place, expands each covering ancestor's bounds `lo..=hi` (keeping each ancestor's anchor
 >      `pos` unchanged for reward offsets), and lifts new outside edges upward onto those ancestors.
->    - *Pass 2 (`Join` & cycle closing on `F`):* When `F` inspects its own Call `C1`'s outside `Observation.edges`
+>    - *Learning (`Join` & cycle closing on `F`):* When `F` inspects its own Call `C1`'s outside `Observation.edges`
 >      touching `phases.front()` or `phases.back()`, `F` strips `C1` off `C1`'s end (and off *both* ends for
 >      `Observation.absorbed`) to expose the underlying edge as the candidate `FuncRelation`.
 >    - **No other function may ever strip `C1`**, keeping unrelated functions strictly isolated.
@@ -541,7 +541,7 @@ what was done together.
 > from the active board (never lifted onto `C` as a self-edge) and recorded in `C`'s `Observation.absorbed` (with
 > both ends' stacks and the `phase_id`s of `C` that covered them). Redundant clique chords (like `{A, C}` inside an
 > `offset == 0` association `A — B — C`) leave the board cleanly, while genuine cycle-closing edges (like the 4th
-> corner of a Hollow Square) remain visible in `C`'s history for Pass 2 `Join` (R50).
+> corner of a Hollow Square) remain visible in `C`'s history for learning `Join` (R50).
 >
 > **Deadlocks are structurally impossible.** Because each activation is covered by at most one Call in both space
 > and time, no two Calls ever share an activation, so multi-call deadlock chains cannot exist and no refusal or
@@ -708,9 +708,9 @@ machine's `N` neurons is free, no new function is created (R16, R50).
 > cost nothing):
 > - `listeners: HashMap<(NeuronId, Offset), Vec<NeuronId>>` — outgoing axons on each neuron pointing to the
 >   interneurons whose `FuncDef.rels` name `(self, neighbor, offset)`. Serves as the **single** lookup index for
->   both Pass 1 Finding (R53) and `D36` uniqueness checks (no separate `exact_rels` map).
+>   both recognition Finding (R53) and `D36` uniqueness checks (no separate `exact_rels` map).
 > - `used_by: Vec<(NeuronId, stack_level)>` — back-references to every interneuron whose `FuncDef.rels` mention
->   this neuron (at top level or lower in a stack), driving Pass 2 `Leave`/Cut-Split checks on non-firing functions,
+>   this neuron (at top level or lower in a stack), driving learning `Leave`/Cut-Split checks on non-firing functions,
 >   Inline-Merge stack updates, and `R38` decommissioning cascades.
 >
 > So a function of `m` relations costs `m + 1`, whatever its beads, and variables/indexes cost nothing.
@@ -748,7 +748,7 @@ through the neuron interface (§4.1); no Call activation stores a `FuncId` or co
 > It is the machine's whole state on the board, and it has four names for the four things it is. It is the
 > **frontier**, looking back: everything underneath it is recovered by expanding `covers`, so it is what the cost
 > is read over (D12). It is the **situation**: what records rewards and what votes (D24). It is the
-> **wavefront** of recognition: where Pass 1 and Pass 2 stopped (R26), and from where live voting reads each
+> **wavefront** of recognition: where recognition and learning stopped (R26), and from where live voting reads each
 > neuron's `Observation`s ahead. And it is the apex, the top of the hierarchy as it stands.
 > Because covering one relation immediately covers an activation in both space and time (D24), an activation that
 > is covered leaves every role at once (D10, D24)—except that a covered advancing cycle Call may still extend in
@@ -758,8 +758,8 @@ through the neuron interface (§4.1); no Call activation stores a `FuncId` or co
 > or extends an existing live call in time (D53, D54), it immediately covers its matched activations so the apex
 > holds only the covering call (and anything still uncovered).
 >
-> **Partway through the frame it is the active board.** While Pass 1 and Pass 2 run, the active board holds every
-> uncovered activation and every active `Edge` (D55). The apex of the frame is what remains uncovered once Pass 2
+> **Partway through the frame it is the active board.** While recognition and learning run, the active board holds every
+> uncovered activation and every active `Edge` (D55). The apex of the frame is what remains uncovered once learning
 > finishes.
 
 > **D10 — Inhibition.** A call that covers an activation as a fixed bead does three things to it immediately, in
@@ -946,7 +946,7 @@ bindings (`misses`). An activation the fit does not cover cancels from both side
 | Read by | Over | Against | Settles |
 |---|---|---|---|
 | Election (R22, R24) | candidate fits | the active board | which calls are elected and cover edges |
-| Pass 2 Lifecycle (R50, R54, R18) | relations & threads | interneuron + member `H` histories | `Leave`, `Cut-Split`, `Inline-Merge`, `Join`, `Create` |
+| Learning Lifecycle (R50, R54, R18) | relations & threads | interneuron + member `H` histories | `Leave`, `Cut-Split`, `Inline-Merge`, `Join`, `Create` |
 | Match (R49, *under construction*) | an inferred call | frames it reaches back into | whether a multi-frame inference is proposed |
 
 > **D28 — Greedy cover (Unified Space + Time, 1-call-per-activation).** Covers the active board with candidate
@@ -1060,11 +1060,11 @@ A neuron is a symbol, and a type (D2). **The machine reaches a neuron through it
 | activate | Activate a batch of newly fired base activations or Calls together (once peer Calls have lifted each other's edges): write their `Observation`s (`edges`, `absorbed`, `inner`), refresh `hist_index` / `inner_index`, and return edge strengths. | §5, R20 |
 | update observation | While an activation/Call is still live on the board, append new causal observations to its existing `Observation` (`inner` on temporal extension, new outside `edges` on later frames, `covered_by` when covered). | D18 |
 | forget / rewrite | Bounded `H`-observation and `FuncDef` schema maintenance on `R38` decommissioning (stripping dead neurons from stacks and `history`) and `Cut-Split` / `Inline-Merge` stack & reward-phase relabeling. | R38, R54 |
-| record rewards | After Pass 2 finishes, for every strong alive activation at age `1..=T`: record strong apex outcomes (admitted by `future` policy) with their reward shares onto its `Observation.rewards` (D18, D25). | §7.1, R31, R33 |
+| record rewards | After learning finishes, for every strong alive activation at age `1..=T`: record strong apex outcomes (admitted by `future` policy) with their reward shares onto its `Observation.rewards` (D18, D25). | §7.1, R31, R33 |
 | read outcomes | During selection (§8), read a voter neuron's `H` `Observation`s for recorded outcomes at `(phase_id, offset)` (expanding interneuron targets under R28). | §7.2, §8.4, R46, R47 |
 
-> **R1 — Batch activation.** Base activations of a frame activate together at the start of Pass 1; each round's
-> newly elected Calls activate together in batch (in both Pass 1 and Pass 2 `Create` waves) *after* all Calls of
+> **R1 — Batch activation.** Base activations of a frame activate together at the start of recognition; each round's
+> newly elected Calls activate together in batch (in both recognition and learning `Create` waves) *after* all Calls of
 > that round have lifted their edges, so peer Calls observe symmetric lifted edges on both ends when writing their
 > `Observation`s.
 
@@ -1080,7 +1080,7 @@ A neuron is a symbol, and a type (D2). **The machine reaches a neuron through it
 > | `phase` | `PhaseId` of this neuron that fired (`0` for base) |
 > | `covered_by` | `Option<NeuronId>` — parent interneuron that covered this activation (`None` if standalone) |
 > | `edges` | `Vec<EdgeSnapshot>` — outside active `Edge`s touching this activation (neighborhood gated by `past` policy; full stacks storing `neuron_id` so history outlives the board; never storing `stretch`) |
-> | `absorbed` | `Vec<EdgeSnapshot>` (Calls only) — active `Edge`s whose both ends were covered by this Call (removed from the active board, preserved for Pass 2 cycle closing, D55) |
+> | `absorbed` | `Vec<EdgeSnapshot>` (Calls only) — active `Edge`s whose both ends were covered by this Call (removed from the active board, preserved for learning cycle closing, D55) |
 > | `inner` | `Vec<(RelId, f32)>` (Calls only) — inside relations of this interneuron keyed by monotonic `RelId` → observed hit score (`1 - error` on hit, `0.0` on miss; multi-lap calls accumulate hits per lap) |
 > | `rewards` | `Vec<RewardOutcome>` — apex outcomes observed within the board window (`(holder_phase, target_neuron, target_phase, offset, reward)`, `1 <= offset_t <= T`, gated by `future` policy, D25, R31) |
 >
@@ -1154,8 +1154,8 @@ Nine cases are worked by hand on these definitions, listed in Part VI.
 
 # 5. Activate call
 
-> **R20 — Call, in batch.** Whenever a wave of newly fired activations (frame base activations at the start of Pass
-> 1, or a round's newly elected Calls in Pass 1 or Pass 2 `Create`) activates together, the machine hands each
+> **R20 — Call, in batch.** Whenever a wave of newly fired activations (frame base activations at the start of
+> recognition, or a round's newly elected Calls in recognition or learning `Create`) activates together, the machine hands each
 > neuron every activation of it from that batch at once, each with its current active board edges (and, for Calls,
 > its `absorbed` edges and `inner` scores, D18).
 >
@@ -1204,7 +1204,7 @@ Calls).
 > on the board, that earlier activation's live `Observation.edges` and `hist_index` also record the new edge (D18).
 
 A relation held in one row cannot recur yet, so **nothing is ever built on a single occurrence** (D57, R50); it is
-still visible to Pass 1 Finding because an existing function may already hold it (R53).
+still visible to recognition Finding because an existing function may already hold it (R53).
 
 ## 5.4 Cost of the call
 
@@ -1238,16 +1238,16 @@ and **no separate Space-before-Time passes (`inside: bool` halves removed)**: Sp
 together on one unified active board, and pure compression efficiency decides what compresses first (strict Space =
 Time, no special priority for `offset_t == 0`).
 
-**The machine processes a frame in one sliding-window shift followed by two unified passes:**
+**The machine processes a frame in one sliding-window shift followed by two unified stages — recognition and learning:**
 
-| Pass | Step | Description |
+| Stage | Step | Description |
 |---|---|---|
 | **Pre-frame** | time advance | Advance the board's time origin by `+1` (any spatial origin shift from sensor movement is applied by the application layer before the frame, D9). |
-| **Pass 1 — Recognize** *(to fixed point; zero definition changes)* | activate batch | Activate all unactivated activations together in batch (frame base activations first, then each round's newly elected Calls once peer Calls have lifted their edges, R1, R20). |
+| **Recognition** *(to fixed point; zero definition changes)* | activate batch | Activate all unactivated activations together in batch (frame base activations first, then each round's newly elected Calls once peer Calls have lifted their edges, R1, R20). |
 | | find & fit | On active `Edge`s touching newly activated nodes, look up `listeners` on both ends (`+offset` and `-offset`)—plus notify `F` directly via Self-Stripping whenever a live Call of `F` stands at its tip on an edge (either at top of stack, or underneath covering parents if `F` is an advancing cycle, D34, R53)—and fit every reached function (D31, D54). |
-| | elect | Run Greedy Cover (D28, R24) over all eligible fits (`matches > misses`, per-edge `error < 0.5`). Winning Calls cover their activations (1-call-per-activation), remove matched edges, absorb internal edges into `Observation.absorbed`, and lift outside edges in place (D55). Extending a covered advancing cycle propagates its bounds `lo..=hi` and lifted exit edges upward through its covering ancestors (D34). Repeat Pass 1 while any newly elected Call remains unactivated. |
-| **Pass 2 — Learn** *(strictly on what remains; never re-enters Pass 1)* | Step 2a — `Update` | On Pass 1's activated interneurons **plus** every interneuron in `used_by` of any neuron that activated this frame: run Thread `Leave` (R18), Symmetric `D13` `Cut-Split` & `Inline-Merge` (R54, updating observation stacks, live board Calls/edges, and `Observation.rewards` phases in place), and Thread `Join` (R50). **No retroactive `cover_by_join`**: Pass 1's already-activated Calls are never retroactively mutated. |
-| | Step 2b — `Create` waves | Repeatedly pick the single best uncovered standing `Edge` between already-activated nodes (strength `>= 3`, not already held by any listener's `FuncDef.rels`; `is_cycle = true` immediately if `end_a == end_b` and `offset != 0`) → allocate 1 interneuron (`R16`) → **immediately Fit & Elect it** on the remaining board (guaranteed `>= 1` Call, no unused interneurons). When no more edges between already-activated nodes qualify, activate that wave's newly created Calls together in batch (writing their `Observation`s), and repeat `Create` only if edges between those newly activated Calls now reach strength `>= 3` (strictly for new functions, e.g., 4 `#WhiteRow`s → `#WhiteBlock`). Stop when a wave creates nothing. |
+| | elect | Run Greedy Cover (D28, R24) over all eligible fits (`matches > misses`, per-edge `error < 0.5`). Winning Calls cover their activations (1-call-per-activation), remove matched edges, absorb internal edges into `Observation.absorbed`, and lift outside edges in place (D55). Extending a covered advancing cycle propagates its bounds `lo..=hi` and lifted exit edges upward through its covering ancestors (D34). Repeat recognition while any newly elected Call remains unactivated. |
+| **Learning** *(strictly on what remains; never re-enters recognition)* | `Update` | On recognition's activated interneurons **plus** every interneuron in `used_by` of any neuron that activated this frame: run Thread `Leave` (R18), Symmetric `D13` `Cut-Split` & `Inline-Merge` (R54, updating observation stacks, live board Calls/edges, and `Observation.rewards` phases in place), and Thread `Join` (R50). **No retroactive `cover_by_join`**: recognition's already-activated Calls are never retroactively mutated. |
+| | `Create` waves | Repeatedly pick the single best uncovered standing `Edge` between already-activated nodes (strength `>= 3`, not already held by any listener's `FuncDef.rels`; `is_cycle = true` immediately if `end_a == end_b` and `offset != 0`) → allocate 1 interneuron (`R16`) → **immediately Fit & Elect it** on the remaining board (guaranteed `>= 1` Call, no unused interneurons). When no more edges between already-activated nodes qualify, activate that wave's newly created Calls together in batch (writing their `Observation`s), and repeat `Create` only if edges between those newly activated Calls now reach strength `>= 3` (strictly for new functions, e.g., 4 `#WhiteRow`s → `#WhiteBlock`). Stop when a wave creates nothing. |
 | **Post-frame** | record rewards & select | Record apex outcomes onto alive `Observation.rewards` (`age = 1..=T`, §7), then expand/match *(under construction)* and resolve winners for `f + 1` (§8: per-voter `max |r|` normalization, equal voter weight, dynamic `R37`). |
 | | prune & decommission | Prune activations whose bounds `lo..=hi` have shifted completely outside the board window `(T, X, Y, …)` (D9) and active edges whose `base_a`, `base_b`, `top_a`, or `top_b` left the board. Decommission every interneuron whose `FuncDef` is empty and whose last activation has left the board (`R38`), scrubbing it cleanly from `used_by` parents and `H` observations. |
 
@@ -1258,13 +1258,13 @@ Time, no special priority for `offset_t == 0`).
 > **R26 — Unified Space + Time Recognition (No Level Buckets, Strict Space = Time).** There are no hardcoded
 > `level` buckets, no separate Space-before-Time pass split, and no special priority for `offset_t == 0` over
 > `offset_t != 0`:
-> - **Pass 1 (Recognize to fixed point)** covers everything the dictionary already knows across Space,
+> - **Recognition (to fixed point)** covers everything the dictionary already knows across Space,
 >   Associations, and Time together, activating each round's newly elected Calls in batch before finding higher
->   functions over their lifted edges. Zero `FuncDef`s mutate during Pass 1.
-> - **Pass 2 (Learn strictly on what remains)** updates existing interneurons (`Update`: `Leave`, `Cut-Split`,
+>   functions over their lifted edges. Zero `FuncDef`s mutate during recognition.
+> - **Learning (strictly on what remains)** updates existing interneurons (`Update`: `Leave`, `Cut-Split`,
 >   `Inline-Merge`, `Join`) and then creates new interneurons one at a time in `Create` waves, immediately fitting
 >   and electing each newly created interneuron on the remaining board so no unused interneuron is ever allocated.
->   Pass 2 never jumps back into Pass 1 (brand-new interneurons have no existing higher listeners).
+>   Learning never jumps back into recognition (brand-new interneurons have no existing higher listeners).
 
 > **R53 — Finding.** Finding is O(1) per active `Edge`, with zero whole-dictionary scans:
 > 1. **Outgoing `listeners` lookup (bidirectional):** For each active `Edge` `(end_a, end_b, offset)` touching a
@@ -1296,13 +1296,13 @@ Time, no special priority for `offset_t == 0`).
 
 > **R50 — Grouping (`Join` & `Create`).**
 >
-> **Thread `Join` (Step 2a, open threads only—no relation joins a closed loop):**
+> **Thread `Join` (learning `Update`, open threads only—no relation joins a closed loop):**
 > - **Candidates:** Over `F`'s last `H` calls (`F.history`), inspect:
 >   1. **Uncovered outside edges** in `C.edges` touching **either open end** (`phases.front()` or `phases.back()`),
 >      applying the **Self-Stripping Rule** (D34) to strip `C`'s own top frame off `C`'s end and expose the candidate
 >      `FuncRelation`. The far end must be uncovered (no neuron stealing from another function!).
 >   2. **Absorbed internal edges** in `C.absorbed` (D55) connecting `phases.back()` back to `phases.front()` of the
->      same Call `C` (stripping `C` from both ends), subject to **both Pass-2 Cycle-Closing Guards**:
+>      same Call `C` (stripping `C` from both ends), subject to **both Cycle-Closing Guards**:
 >      - **Guard 1 (`offset != 0`):** Association edges (`offset == 0`, e.g., simultaneous stock channels `A, B, C`)
 >        can **never** close a cycle. Their internal chord `{A, C}` stays absorbed and ignored, allowing `D, E, …`
 >        to keep joining cleanly into one flat thread `A — B — C — D — …`.
@@ -1316,11 +1316,11 @@ Time, no special priority for `offset_t == 0`).
 >   positive gain (`with - without - 1 > 0`); on a tie, a cycle-closing candidate beats adding a new bead. Push onto
 >   `rels.front()` / `phases.front()` or `rels.back()` / `phases.back()` (allocating a new `phase_id` from
 >   `Neuron.next_phase_id` and `rel_id` from `Neuron.next_rel_id`), and update `listeners` and `used_by`.
-> - **No retroactive `cover_by_join`:** Updating `F.def` never mutates Pass 1's already-activated Calls or their
+> - **No retroactive `cover_by_join`:** Updating `F.def` never mutates recognition's already-activated Calls or their
 >   `Observation`s. Because `listeners` now exposes the joined relation on `F`, `Create` will not spawn a duplicate
->   function for it on this frame; Pass 1 covers it cleanly from the next frame on.
+>   function for it on this frame; recognition covers it cleanly from the next frame on.
 >
-> **Creating New Interneurons (Step 2b, one at a time, immediately Fit & Elect):**
+> **Creating New Interneurons (learning `Create`, one at a time, immediately Fit & Elect):**
 > - Consider uncovered standing active `Edge`s whose **both** top activations are already activated, whose relation
 >   is **not** already held by any interneuron in `listeners` (`D36` uniqueness), and whose raw strength (`D47`,
 >   `covered_by == None`) is **`>= 3`** (`worth = strength - 2 >= 1`).
@@ -1376,7 +1376,7 @@ Time, no special priority for `offset_t == 0`).
 > **Flat `F`** from both sides; `b >= 2` converges to **Hierarchy `F1, F2, F3`** from both sides; `b = 1` is an
 > exact `D13` tie (`2 == 2`) with zero oscillation.
 
-> **R18 — Prune (`Leave`).** Checked in Step 2a on Pass 1's activated interneurons **plus** every interneuron in
+> **R18 — Prune (`Leave`).** Checked in learning `Update` on recognition's activated interneurons **plus** every interneuron in
 > `used_by` of any neuron that activated this frame (catching non-firing zombie functions as soon as their
 > constituent neurons' `H` histories update):
 > - **Open thread (`K >= 2`):** Either end (`rels.front()` or `rels.back()`) leaves when its **`inside + beside`**
@@ -1448,8 +1448,8 @@ accepts or declines fits by `matches - misses`; it never edits a function.
 **That sum is the objective; R24 is the procedure that serves it.** Fits are taken greedily one at a time while
 `matches > misses`; every covered activation and edge is owned by exactly one Call.
 
-> **R24 — Greedy Election (D28, Unified Space + Time).** Runs in Pass 1 over all fits found on the active board,
-> and in Pass 2 immediately after each newly created interneuron is allocated (`Step 2b`, R50). There is no
+> **R24 — Greedy Election (D28, Unified Space + Time).** Runs in recognition over all fits found on the active board,
+> and in learning immediately after each newly created interneuron is allocated (`Create`, R50). There is no
 > Space-before-Time split.
 >
 > Eligible fits (`matches > misses`, per-edge `error < 0.5`) are ranked by:
@@ -1476,7 +1476,7 @@ Every function owns an interneuron from creation—no unused function without an
 
 ## 6.4 Activate interneurons
 
-Newly elected Calls of a round (in Pass 1, or in a Pass 2 `Create` wave) activate **together in batch** (R1, R20)
+Newly elected Calls of a round (in recognition, or in a learning `Create` wave) activate **together in batch** (R1, R20)
 after all Calls of that round have lifted their edges on both ends, writing their `Observation`s (`edges`,
 `absorbed`, `inner`) and refreshing `hist_index` / `inner_index`. Every activation no accepted Call covers stands
 on the apex as itself.
@@ -1502,7 +1502,7 @@ The frontier cuts across the hierarchy:
 ```
 
 **Events and actions run together on the same unified board.** Reward outcomes are recorded on alive `Observation`s
-after Pass 2 settles (§7.1, R31).
+after learning settles (§7.1, R31).
 
 ---
 
@@ -1534,8 +1534,8 @@ With `E` active board edges touching newly activated nodes, `L` relations per fu
 | find (`R53`) | O(1) `listeners` lookup per active edge (both ends) + direct self-notify for live Calls |
 | fit (`D31`) | walk outward along active edges per reached function (`O(L)` per match) |
 | elect (`R24`) | greedy cover over eligible fits |
-| update (`Step 2a`) | `Leave` / `Cut-Split` / `Inline-Merge` / `Join` bounded by `H` rows on activated interneurons + `used_by` |
-| create (`Step 2b`) | one-at-a-time creation & immediate Fit/Elect on remaining active board |
+| update (learning) | `Leave` / `Cut-Split` / `Inline-Merge` / `Join` bounded by `H` rows on activated interneurons + `used_by` |
+| create (learning) | one-at-a-time creation & immediate Fit/Elect on remaining active board |
 
 Everything is strictly bounded by the active board and `H`; nothing scales with the total run length.
 
@@ -1560,7 +1560,7 @@ every activation is covered by at most one Call (D24), multi-call deadlock chain
 
 # 7. Recording observation rewards & inference
 
-Once Pass 2 has finished, the machine updates `Observation.rewards` on every strong activation alive at age
+Once learning has finished, the machine updates `Observation.rewards` on every strong activation alive at age
 `1 <= a <= T` (D9, D18, D25). Then selection reads neurons' `H` `Observation`s to infer what comes next (§7.2,
 §8).
 
@@ -1581,7 +1581,7 @@ among voters is the machine's, and is selection (§8).
 
 ## 7.1 Recording outcomes (`Observation.rewards`)
 
-**After Pass 2 finishes, the machine updates `Observation.rewards` on every strong alive activation at age
+**After learning finishes, the machine updates `Observation.rewards` on every strong alive activation at age
 `1 <= a <= T`** (and recent past stance points of an in-place extended live Call still within `T`) with two
 things:
 
@@ -1596,7 +1596,7 @@ activation covered before a reward arrives takes none of it; its covering call t
 (D10). **Nothing is decided, priced, or compared here.**
 
 > **R31 — Observation outcomes carry rewards.** What stands at `f + 1` is known only when `f + 1` arrives (D40).
-> After Pass 2 finishes, **every alive uncovered strong activation at `1 <= age <= T` records every strong
+> After learning finishes, **every alive uncovered strong activation at `1 <= age <= T` records every strong
 > activation standing on the apex of `f + 1` admitted by the `future` policy** (D25, D50), along with that frame's
 > reward share (R33). An activation covered on that frame takes one final update and writes no further outcomes
 > afterward (D10). Weak activations record nothing and take no rewards.
@@ -1673,7 +1673,7 @@ activation covered before a reward arrives takes none of it; its covering call t
 
 # 8. Selection
 
-Once Pass 2 and reward recording (§7) have finished, the machine selects one winner per base dimension for the
+Once learning and reward recording (§7) have finished, the machine selects one winner per base dimension for the
 frame ahead (`f + 1`), working from the apex down to the base alphabet:
 
 | Step | Description |

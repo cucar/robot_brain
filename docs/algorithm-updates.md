@@ -140,7 +140,7 @@ This single voting mechanism causes persistent misses across **all three** tempo
 
 ## 2. Deferred Features (Post-Static Core)
 
-Held until the Static core bugs ([docs/bugs.md](bugs.md)), Open Design Questions (§1 above), and Pass 2 performance bottlenecks ([docs/performance.md](performance.md)) are resolved:
+Held until the Static core bugs ([docs/bugs.md](bugs.md)), Open Design Questions (§1 above), and learning performance bottlenecks ([docs/performance.md](performance.md)) are resolved:
 
 1. **Non-Static Relations (`Scaling`, `Periodic`) & Variable Refactoring (`R52` / `D38`):**
    - `Periodic` relations may reduce cleanly to static relations on cycles + a **lap variable** (`any lap` on `phase_id`), avoiding separate periodic machinery altogether.

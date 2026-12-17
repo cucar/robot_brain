@@ -402,7 +402,7 @@ fn fit_advancing_cycle(
     if fit.is_eligible() { Some(fit) } else { None }
 }
 
-/// Self-Stripping Rule (D34, Pass 1): attempt to extend an existing live Call `call_id` in place
+/// Self-Stripping Rule (D34, recognition): attempt to extend an existing live Call `call_id` in place
 /// along active edges touching its current tip (`call.phase_id`, `call.step`).
 /// An advancing cycle also extends under the Calls covering it.
 pub(super) fn fit_extend_live_call(thalamus: &Thalamus, board: &Board, call_id: ActivationId) -> Option<CandidateFit> {
@@ -777,7 +777,7 @@ fn find_closing_edge_to_call(
     best
 }
 
-/// Pass 1 Finding & Fitting (`R53`, `D31`, `D54`):
+/// Recognition Finding & Fitting (`R53`, `D31`, `D54`):
 /// Given active `EdgeId`s to probe (or restricted to one newly created `only_inter`),
 /// find all eligible deduplicated `CandidateFit`s on the board.
 pub fn find_and_fit(

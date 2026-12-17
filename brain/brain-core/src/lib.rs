@@ -6,7 +6,8 @@
 /// - `board`: first-class `Activation` & `Edge` board with 1-to-1 covering, in-place lifting, internal absorption
 /// - `dictionary`: origin-free `FuncDef` threads/loops, `FuncRelation` stacks, LCS stack error matching
 /// - `storage`: durable `Neuron`s, the `Registry`, and parallel `Thalamus -> Region[R] -> Column[C] -> Neuron` routing
-/// - `recognition`: Pass 1 fixed-point recognition (Find, Fit, Elect) & Pass 2 (`Leave`, `Cut-Split`, `Inline-Merge`, `Join`, `Create`)
+/// - `recognition`: fixed-point recognition (`Find`, `Fit`, `Elect`, batch activation)
+/// - `learning`: dictionary learning (`Update`: `Leave`, `Cut-Split`, `Inline-Merge`, `Join`; `Create` waves)
 /// - `brain`: top-level `Brain` orchestrator (frames, outcome recording, reap, select)
 /// - `backup`: lossless JSON save / load of the brain and of the board context
 pub mod board;
@@ -17,6 +18,7 @@ pub mod storage;
 pub mod types;
 
 mod backup;
+mod learning;
 mod recognition;
 
 #[cfg(test)]

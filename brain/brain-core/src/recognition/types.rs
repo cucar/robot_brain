@@ -1,7 +1,6 @@
-/// Plain data passed between the recognition passes.
+/// Plain data passed between recognition steps (and shared with learning's `Create` waves).
 
 use crate::core::EdgeSnapshot;
-use crate::dictionary::FuncRelation;
 use crate::types::*;
 
 /// Result of one elected Call in a round (for batch activation or live extension).
@@ -33,21 +32,4 @@ pub struct ElectedCall {
 pub(crate) struct PendingCallData {
     pub(crate) inner: Vec<(RelId, f32)>,
     pub(crate) absorbed: Vec<EdgeSnapshot>,
-}
-
-/// Candidate relation proposed by Pass 2a Thread `Join` (`R50`).
-#[derive(Clone)]
-pub(crate) struct JoinCand {
-    /// Oriented along the thread: `back -> new` (or `back -> front`), or `new -> front`.
-    pub(crate) rel: FuncRelation,
-    pub(crate) at_back: bool,
-    pub(crate) closes_cycle: bool,
-    pub(crate) is_absorbed: bool,
-}
-
-/// Standing active edges that share one exact structural relation, grouped by Pass 2b `Create`.
-pub(crate) struct Group {
-    pub(crate) rel: FuncRelation,
-    pub(crate) standing_count: usize,
-    pub(crate) same_channel: bool,
 }

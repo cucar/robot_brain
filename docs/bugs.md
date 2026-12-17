@@ -10,10 +10,10 @@ This document tracks **concrete coding bugs and invariant defects** in the curre
 
 ---
 
-## Bug 1 — Pass 1 Never Re-Probes Existing Active Edges at Live Call Tips After a Pass 2a `Join` (`A2`: `#7 = #5 → #5` in `six-bar-lap`)
+## Bug 1 — Recognition Never Re-Probes Existing Active Edges at Live Call Tips After a Learning `Join` (`A2`: `#7 = #5 → #5` in `six-bar-lap`)
 
-- **Location:** [brain/brain-core/src/recognize.rs](../brain/brain-core/src/recognize.rs#L87-L96)
-- **What the spec says:** `docs/algorithm.md` (R50 — No retroactive `cover_by_join`): when a relation joins an existing function in Pass 2a, *"Pass 1 covers it cleanly from the next frame on."*
+- **Location:** [brain/brain-core/src/recognition/recognize.rs](../brain/brain-core/src/recognition/recognize.rs)
+- **What the spec says:** `docs/algorithm.md` (R50 — No retroactive `cover_by_join`): when a relation joins an existing function during learning `Update`, *"recognition covers it cleanly from the next frame on."*
 - **What the code actually does:**
   ```rust
   // Collect active edges touching `newly_act` and any in-place extended Calls (+ prior-frame edges on wave 0)
@@ -27,17 +27,17 @@ This document tracks **concrete coding bugs and invariant defects** in the curre
       }
   }
   ```
-  Pass 1 **only** probes edges touching `newly_act`, `extended_acts`, or `extra_probe_edges` (newly spawned base edges on the current frame). It **never** re-probes an already-existing active edge touching the tip of a live Call from an earlier frame.
+  Recognition **only** probes edges touching `newly_act`, `extended_acts`, or `extra_probe_edges` (newly spawned base edges on the current frame). It **never** re-probes an already-existing active edge touching the tip of a live Call from an earlier frame.
 - **Verified failure trace on `six-bar-lap` (30 laps):**
-  - **Frame 39 (Bar 3):** `spawn_base_edges` spawns `[#6@f38, #5@f38] —(+1)— [#0@f39]` and puts it in `extra_probe_edges`. Pass 1 runs before `#5` has its closing relation, so nothing matches. Then Pass 2a `Join` adds `#6 → #0` to `#5`, closing `#5` into a cycle.
-  - **Frames 40–43:** `spawn_base_edges` spawns `[#0@f39] —(+1)— [#1@f40]` (touching `#0@f39` and `#1@f40`, *not* `#5@f38`). Because Pass 1 wave 0 never probes active edges standing at live Call `#5@f38`'s tip, `[#6@f38, #5@f38] — [#0@f39]` is **never tested again**! `#5@f38` sits stranded and never extends.
+  - **Frame 39 (Bar 3):** `spawn_base_edges` spawns `[#6@f38, #5@f38] —(+1)— [#0@f39]` and puts it in `extra_probe_edges`. Recognition runs before `#5` has its closing relation, so nothing matches. Then learning `Join` adds `#6 → #0` to `#5`, closing `#5` into a cycle.
+  - **Frames 40–43:** `spawn_base_edges` spawns `[#0@f39] —(+1)— [#1@f40]` (touching `#0@f39` and `#1@f40`, *not* `#5@f38`). Because recognition wave 0 never probes active edges standing at live Call `#5@f38`'s tip, `[#6@f38, #5@f38] — [#0@f39]` is **never tested again**! `#5@f38` sits stranded and never extends.
   - **Frame 44:** A *second* `#5` Call is created for the new lap, and `#5`'s newly joined closing relation leaves (`R18`).
   - **Frame 45:** The closing relation joins `#5` again.
-  - **Frame 50:** A *third* `#5` Call fires, reaching strength 3 on `#5 → #5`, so Pass 2b spawns the redundant wrapper `#7(cycle): #5 → #5`.
+  - **Frame 50:** A *third* `#5` Call fires, reaching strength 3 on `#5 → #5`, so learning `Create` spawns the redundant wrapper `#7(cycle): #5 → #5`.
   - **Frame 56:** `#5`'s closing relation leaves again and `#5` stays a thread inside `#7`.
 - **Proposed fix:**
-  1. In Pass 1 Wave 0 (`recognize.rs:88-96`), also include active edges incident on live Calls whose interneuron's `FuncDef` mutated in the previous frame's Pass 2a (or live Calls in general) in `probe_set`, so Self-Stripping tests the newly joined relation on the very next frame (`Frame 40`) exactly as `algorithm.md` specifies.
-  2. **Secondary guard to verify in `create_pass_2b` (`recognize.rs:1464`):** Check whether `any_listener_holds_exact` in `create_pass_2b` should also apply Self-Stripping (`D34`) when testing a lifted edge `[..., F@p_back] — [..., F@p_front]` (in case a lifted `#5 → #5` edge already has strength `>= 3` on the exact same frame `F` joins its stripped closing relation, before the next frame's Pass 1 runs).
+  1. In recognition wave 0 (`recognize.rs`), also include active edges incident on live Calls whose interneuron's `FuncDef` mutated in the previous frame's learning `Update` (or live Calls in general) in `probe_set`, so Self-Stripping tests the newly joined relation on the very next frame (`Frame 40`) exactly as `algorithm.md` specifies.
+  2. **Secondary guard to verify in `create_functions` (`learning/create.rs`):** Check whether `any_listener_holds_exact` in `create_functions` should also apply Self-Stripping (`D34`) when testing a lifted edge `[..., F@p_back] — [..., F@p_front]` (in case a lifted `#5 → #5` edge already has strength `>= 3` on the exact same frame `F` joins its stripped closing relation, before the next frame's recognition runs).
 
 ---
 
@@ -47,9 +47,9 @@ This document tracks **concrete coding bugs and invariant defects** in the curre
 
 ---
 
-## Bug 3 — `create_pass_2b` Prematurely Seals 1-Bead Self-Cycles on `neuron` Alone, Ignoring `phase_id` and `lap` (`B2`: `KGC` `f5` & `f8`)
+## Bug 3 — `create_functions` Prematurely Seals 1-Bead Self-Cycles on `neuron` Alone, Ignoring `phase_id` and `lap` (`B2`: `KGC` `f5` & `f8`)
 
-- **Location:** [brain/brain-core/src/recognize.rs](../brain/brain-core/src/recognize.rs#L1529-L1530) (compare with [dictionary.rs](../brain/brain-core/src/dictionary.rs#L101-L103) and [dictionary.rs](../brain/brain-core/src/dictionary.rs#L363-L374))
+- **Location:** [brain/brain-core/src/learning/create.rs](../brain/brain-core/src/learning/create.rs) (compare with [func_def.rs](../brain/brain-core/src/dictionary/func_def.rs))
 - **What the spec / doc comment says:** `FuncDef::new_single` (`dictionary.rs:102`) and `docs/algorithm.md` (`R50`) state: *"is_cycle = true immediately if `end_a == end_b` and `offset != 0`"* (e.g., `W —(+1,0)— W`).
 - **What the code actually does:**
   ```rust
@@ -59,7 +59,7 @@ This document tracks **concrete coding bugs and invariant defects** in the curre
   It checks **only** `top_a().neuron == top_b().neuron`, completely ignoring `phase_id` and `lap` (and lower stack frames).
 - **Verified impact on single-channel `KGC` (`--mode one --laps 30`):**
   - On `KGC` (`UDUDUDU` 7-bar streak followed by `UDUDU` 5-bar streak), the lifted edge from a finished `#4` streak to the next `#4` streak has different laps on its two ends: `#4@p0(lap=3) → #4@p0(lap=0)` (and `#4@p0(lap=2) → #4@p0(lap=0)`).
-  - Because `top_a().neuron == top_b().neuron == #4`, `create_pass_2b` immediately marks it `is_cycle = true` at birth!
+  - Because `top_a().neuron == top_b().neuron == #4`, `create_functions` immediately marks it `is_cycle = true` at birth!
   - In the live baseline output of `KGC --mode one --laps 30`, the dictionary literally contains **two separate** broken 1-bead cycles over `f4`:
     - `function f5 | level 2 | nodes call(f4) | relations call(f4) → call(f4) at t1 | a cycle`
     - `function f8 | level 2 | nodes call(f4) | relations call(f4) → call(f4) at t1 | a cycle | a call in the last cycle`
