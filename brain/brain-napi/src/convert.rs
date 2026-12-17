@@ -79,7 +79,7 @@ pub(crate) fn describe_stats(stats: &FrameStats) -> StatsOut {
     StatsOut {
         frame: stats.frame,
         levels: stats.levels as u32,
-        apex_activations: stats.apex_acts as u32,
+        apex_activations: stats.apex_activations as u32,
         functions_added: stats.added as u32,
         functions_retired: stats.retired as u32,
         voters: stats.voters as u32,

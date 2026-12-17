@@ -991,6 +991,13 @@ impl Board {
         self.edges.get(&id)
     }
 
+    /// Uncovered apex activations whose tip stands on `frame_no`.
+    pub fn apex_activations(&self, frame_no: FrameNumber) -> impl Iterator<Item = &Activation> {
+        self.activations
+            .values()
+            .filter(move |a| a.on_apex() && (a.pos[0] as FrameNumber) == frame_no)
+    }
+
     /// The topmost Call over `act_id` on its `covered_by` chain (`act_id` itself when uncovered).
     pub fn find_apex(&self, act_id: ActivationId) -> ActivationId {
         let mut cur = act_id;
@@ -1033,7 +1040,7 @@ impl Board {
         let min_frame = (self.origin[0] - (t - 1)) as FrameNumber;
 
         // An activation lives while at least one position it covers is inside the board.
-        let dead_acts: FxHashSet<ActivationId> = self
+        let dead_activations: FxHashSet<ActivationId> = self
             .activations
             .values()
             .filter(|a| !self.is_inside(&a.activation_dimensions, &a.lo, &a.hi))
@@ -1044,7 +1051,7 @@ impl Board {
         let mut carried: Vec<ActivationId> = Vec::new();
         while self.frames.front().map_or(false, |f| f.no < min_frame) {
             if let Some(fr) = self.frames.pop_front() {
-                carried.extend(fr.calls.into_iter().filter(|aid| !dead_acts.contains(aid)));
+                carried.extend(fr.calls.into_iter().filter(|aid| !dead_activations.contains(aid)));
             }
         }
         if !carried.is_empty() {
@@ -1056,12 +1063,12 @@ impl Board {
         }
         // Drop per-frame position indexes older than the temporal window in O(1) per expired frame.
         self.position_indexes.retain(|&fno, _| fno >= min_frame);
-        if dead_acts.is_empty() {
+        if dead_activations.is_empty() {
             return;
         }
 
         // A base activation that scrolled off in space leaves its frame's position index as well.
-        for aid in &dead_acts {
+        for aid in &dead_activations {
             let Some(a) = self.activations.get(aid) else {
                 continue;
             };
@@ -1074,11 +1081,11 @@ impl Board {
             }
         }
         for fr in self.frames.iter_mut() {
-            fr.events.retain(|aid| !dead_acts.contains(aid));
-            fr.actions.retain(|aid| !dead_acts.contains(aid));
-            fr.inferred_events.retain(|aid| !dead_acts.contains(aid));
-            fr.inferred_actions.retain(|aid| !dead_acts.contains(aid));
-            fr.calls.retain(|aid| !dead_acts.contains(aid));
+            fr.events.retain(|aid| !dead_activations.contains(aid));
+            fr.actions.retain(|aid| !dead_activations.contains(aid));
+            fr.inferred_events.retain(|aid| !dead_activations.contains(aid));
+            fr.inferred_actions.retain(|aid| !dead_activations.contains(aid));
+            fr.calls.retain(|aid| !dead_activations.contains(aid));
         }
 
         // An edge goes once either base touch-point, or the top of either stack, left the board.
@@ -1086,26 +1093,26 @@ impl Board {
             .edges
             .values()
             .filter(|e| {
-                dead_acts.contains(&e.a_base_activation_id)
-                    || dead_acts.contains(&e.b_base_activation_id)
-                    || dead_acts.contains(&e.top_a().activation_id)
-                    || dead_acts.contains(&e.top_b().activation_id)
+                dead_activations.contains(&e.a_base_activation_id)
+                    || dead_activations.contains(&e.b_base_activation_id)
+                    || dead_activations.contains(&e.top_a().activation_id)
+                    || dead_activations.contains(&e.top_b().activation_id)
             })
             .map(|e| e.id)
             .collect();
         for eid in dead_edges {
             self.remove_edge(eid);
         }
-        for aid in &dead_acts {
+        for aid in &dead_activations {
             self.activations.remove(aid);
             self.edges_by_activation.remove(aid);
         }
-        self.unactivated.retain(|aid| !dead_acts.contains(aid));
+        self.unactivated.retain(|aid| !dead_activations.contains(aid));
 
         // Trim pruned child IDs and aged-off past tips on surviving live Calls
         for act in self.activations.values_mut() {
             if !act.covers.is_empty() {
-                act.covers.retain(|cid| !dead_acts.contains(cid));
+                act.covers.retain(|cid| !dead_activations.contains(cid));
             }
             if !act.past_tips.is_empty() {
                 act.past_tips.retain(|(f, _, _)| *f >= min_frame);

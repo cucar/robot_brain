@@ -114,27 +114,27 @@ impl Brain {
     ) -> usize {
         let fno = self.frame_no;
         let mut waves = 0usize;
-        let mut extended_acts: Vec<ActivationId> = Vec::new();
+        let mut extended_activations: Vec<ActivationId> = Vec::new();
 
         for wave in 0..MAX_WAVES {
             // Stop once no new activations or in-place Call extensions remain to probe.
             let has_standing_probes = wave == 0 && !extra_probe_edges.is_empty();
-            if self.board.unactivated.is_empty() && extended_acts.is_empty() && !has_standing_probes {
+            if self.board.unactivated.is_empty() && extended_activations.is_empty() && !has_standing_probes {
                 break;
             }
             waves = wave + 1;
 
             // Batch-activate all queued activations for this wave and record them for learning.
-            let newly_act = self.activate_unactivated_batch(pending);
-            for &aid in &newly_act {
+            let newly_activated = self.activate_unactivated_batch(pending);
+            for &aid in &newly_activated {
                 if let Some(a) = self.board.act(aid) {
                     activity.record(a.neuron_id, a.kind);
                 }
             }
 
             // Gather active edges touching this wave's newly activated or extended Calls.
-            let probe_edges = self.collect_probe_edges(wave, extra_probe_edges, &newly_act, &extended_acts);
-            extended_acts.clear();
+            let probe_edges = self.collect_probe_edges(wave, extra_probe_edges, &newly_activated, &extended_activations);
+            extended_activations.clear();
             if probe_edges.is_empty() {
                 break;
             }
@@ -156,7 +156,7 @@ impl Brain {
             for e in &elected {
                 if e.is_extension {
                     activity.record_inter(e.neuron);
-                    extended_acts.push(e.apex);
+                    extended_activations.push(e.apex);
                 }
             }
 
@@ -175,14 +175,14 @@ impl Brain {
         &self,
         wave: usize,
         extra_probe_edges: &[EdgeId],
-        newly_act: &[ActivationId],
-        extended_acts: &[ActivationId],
+        newly_activated: &[ActivationId],
+        extended_activations: &[ActivationId],
     ) -> Vec<EdgeId> {
         let mut probe_set: FxHashSet<EdgeId> = FxHashSet::default();
         if wave == 0 {
             probe_set.extend(extra_probe_edges.iter().copied());
         }
-        for &aid in newly_act.iter().chain(extended_acts.iter()) {
+        for &aid in newly_activated.iter().chain(extended_activations.iter()) {
             if let Some(eids) = self.board.edges_by_activation.get(&aid) {
                 probe_set.extend(eids.iter().copied());
             }

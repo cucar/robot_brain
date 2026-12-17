@@ -232,10 +232,18 @@ impl Brain {
 
     /// Open the current frame on the board and admit strong world inputs plus any pending weak predictions.
     fn start_frame(&mut self, inputs: &[Input], rewards: Vec<Reward>) {
+
+        // Advance the board's time origin to `frame_no`, open a new frame record, and reset per-frame slot tracking.
         self.board.start_frame(self.frame_no, rewards);
+
+        // Admit reported world inputs first so strong activations claim their `(neuron_dimension, pos)` slots before predictions.
         let strong_count = self.admit_inputs(inputs);
+
+        // Admit last frame's inferred predictions as weak activations in any slots left unclaimed by strong inputs.
         let weak_count = self.admit_pending_weak();
-        self.last_stats.base_acts = strong_count + weak_count;
+
+        // Record total base activations admitted on this frame for per-frame stats.
+        self.last_stats.base_activations = strong_count + weak_count;
     }
 
     /// Admit strong world inputs for the current frame onto the board.
@@ -243,8 +251,11 @@ impl Brain {
         let mut count = 0usize;
 
         for inp in inputs {
-            // Skip out-of-range buckets that do not correspond to any declared base neuron.
-            let neuron_dim = &self.neuron_dimensions[inp.neuron_dimension as usize];
+
+            // Skip undeclared neuron dimensions or out-of-range buckets that do not correspond to any base neuron.
+            let Some(neuron_dim) = self.neuron_dimensions.get(inp.neuron_dimension as usize) else {
+                continue;
+            };
             if inp.bucket >= neuron_dim.resolution {
                 continue;
             }
@@ -264,20 +275,27 @@ impl Brain {
 
     /// Admit last frame's inferred predictions as weak base activations wherever no strong input claimed the slot.
     fn admit_pending_weak(&mut self) -> usize {
+
+        // Take ownership of last frame's stashed predictions (already stored in board coordinates) so `pending_weak` starts empty.
         let weak = std::mem::take(&mut self.pending_weak);
         let mut count = 0usize;
 
         for (nid, pos) in weak {
-            // Resolve the predicted base neuron's dimension and spatial axes; skip if no longer valid.
+
+            // Look up the predicted neuron's registry metadata; skip if the neuron no longer exists.
             let Some(facts) = self.thalamus.registry.get(nid).cloned() else {
                 continue;
             };
+
+            // Only base neurons belong to a neuron dimension; skip anything without one.
             let Some(dim_id) = facts.neuron_dimension else {
                 continue;
             };
+
+            // Fetch the spatial activation dimensions declared on the channel that owns this neuron dimension.
             let activation_dimensions = self.neuron_dimension_activation_dimensions(dim_id).clone();
 
-            // Admit as weak only if still inside the board window and not already claimed by a strong input.
+            // Admit as weak (`strong = false`) only if `pos` is still inside the board window and no strong input claimed the slot.
             if self.board.activate_base(nid, dim_id, facts.kind, activation_dimensions, pos, false) {
                 count += 1;
             }
@@ -287,12 +305,7 @@ impl Brain {
 
     /// Snapshot end-of-frame statistics, prune activations and edges outside the board window, and store the inference.
     fn finish_frame(&mut self, inference: &[Output], start: std::time::Instant) {
-        self.last_stats.apex_acts = self
-            .board
-            .activations
-            .values()
-            .filter(|a| a.on_apex() && (a.pos[0] as FrameNumber) == self.frame_no)
-            .count();
+        self.last_stats.apex_activations = self.board.apex_activations(self.frame_no).count();
         self.last_stats.neurons = self.alive;
         self.last_stats.patterns = self.thalamus.count_functions();
         self.last_stats.connections = self.thalamus.count_outcomes();

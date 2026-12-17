@@ -149,7 +149,7 @@ fn test_xy_alternation_full_lifecycle() {
         if frame >= 12 {
             // Single live Call on the apex for the entire stretch!
             assert_eq!(
-                brain.last_stats.apex_acts, 1,
+                brain.last_stats.apex_activations, 1,
                 "Frame {} should have exactly 1 live Call on apex",
                 frame
             );
@@ -220,7 +220,7 @@ fn test_4x4_white_square_frame1_hierarchy() {
         dict.iter().map(|e| &e.description).collect::<Vec<_>>()
     );
     assert_eq!(
-        brain.last_stats.apex_acts, 1,
+        brain.last_stats.apex_activations, 1,
         "4x4 white square should compress to 1 single apex Call on Frame 1! dict={:?}",
         dict.iter().map(|e| &e.description).collect::<Vec<_>>()
     );
@@ -265,7 +265,7 @@ fn test_hollow_square_absorbs_and_closes_then_opens_on_break() {
         dict.iter().map(|e| &e.description).collect::<Vec<_>>()
     );
     assert_eq!(
-        brain.last_stats.apex_acts, 1,
+        brain.last_stats.apex_activations, 1,
         "Closed 8-ring should compress to 1 single apex Call; dict={:?}",
         dict.iter().map(|e| &e.description).collect::<Vec<_>>()
     );
@@ -295,7 +295,7 @@ fn test_hollow_square_absorbs_and_closes_then_opens_on_break() {
         sq_brain.process_frame(&sq_img, Vec::new());
     }
     assert_eq!(
-        sq_brain.last_stats.apex_acts, 1,
+        sq_brain.last_stats.apex_activations, 1,
         "5x5 white hollow square should compress to 1 apex Call; dict={:?}",
         sq_brain.get_dictionary_entries().iter().map(|e| &e.description).collect::<Vec<_>>()
     );
@@ -325,7 +325,7 @@ fn test_stock_associations_no_fake_cycle() {
         dict.iter().map(|e| &e.description).collect::<Vec<_>>()
     );
     assert_eq!(
-        brain.last_stats.apex_acts, 1,
+        brain.last_stats.apex_activations, 1,
         "All 4 simultaneous stocks should compress into 1 flat open-thread Call! dict={:?}",
         dict.iter().map(|e| &e.description).collect::<Vec<_>>()
     );
@@ -830,7 +830,7 @@ fn test_an_older_voter_bridges_an_unseen_frame_and_weighs_less_than_one_covering
 
 #[test]
 fn test_inline_merge_rewrites_history_board_and_reward_phases() {
-    let mut brain = Brain::new(4, Policy::events_to_actions(), 1, 1, true, Vec::new());
+    let mut brain = Brain::new(8, Policy::events_to_actions(), 1, 1, true, Vec::new());
     let ch = brain.declare_channel("letters", Some(("letter", 26)), Some(("act", 2)), &[]);
     let dim = brain.channels[ch as usize].event.unwrap();
     let act = brain.channels[ch as usize].action.unwrap();
@@ -850,9 +850,10 @@ fn test_inline_merge_rewrites_history_board_and_reward_phases() {
         (0..def.bead_count()).map(|i| def.bead_neuron(i)).collect()
     };
 
-    // "cd" alone, then "ab" alone, each between letters that never repeat: two threads, c → d and a → b.
-    for lap in 0..10 {
-        let pair = if lap < 5 { [2, 3] } else { [0, 1] };
+    // "cd" alone, then "ab" alone, each between letters that never repeat: two threads, c → d and a → b,
+    // with enough standalone history that "cdab" builds a third thread over them before either end joins.
+    for lap in 0..16 {
+        let pair = if lap < 8 { [2, 3] } else { [0, 1] };
         for bucket in pair.into_iter().chain(fillers(lap)) {
             show(&mut brain, bucket);
         }
@@ -870,7 +871,7 @@ fn test_inline_merge_rewrites_history_board_and_reward_phases() {
     let mut second_bead: PhaseId = 0;
     let mut recorded_before = 0usize;
     let mut merged = false;
-    'laps: for lap in 10..34 {
+    'laps: for lap in 16..40 {
         for bucket in [2, 3, 0, 1].into_iter().chain(fillers(lap)) {
             show(&mut brain, bucket);
             if brain.def_of(first).is_none() && brain.def_of(second).is_none() {
@@ -952,7 +953,7 @@ fn test_inline_merge_rewrites_history_board_and_reward_phases() {
     }
 
     // The next laps are each covered by one call of the merged thread, and no function is added.
-    for lap in 34..38 {
+    for lap in 40..44 {
         for bucket in [2, 3, 0, 1].into_iter().chain(fillers(lap)) {
             show(&mut brain, bucket);
         }

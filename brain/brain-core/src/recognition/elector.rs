@@ -16,9 +16,9 @@ use crate::types::*;
 type FitKey = (NeuronId, Option<ActivationId>, Vec<ActivationId>);
 
 fn fit_dedup_key(fit: &CandidateFit) -> FitKey {
-    let mut acts: Vec<ActivationId> = fit.slots.iter().map(|&(a, _, _)| a).collect();
-    acts.sort_unstable();
-    (fit.inter, fit.extend_call, acts)
+    let mut activations: Vec<ActivationId> = fit.slots.iter().map(|&(a, _, _)| a).collect();
+    activations.sort_unstable();
+    (fit.inter, fit.extend_call, activations)
 }
 
 /// Whether live Call `call_id` may still extend in place: uncovered, or an advancing cycle under its cover.
@@ -162,7 +162,7 @@ pub fn elect_fits(
     frame_no: FrameNumber,
     same_channel_tiebreak: bool,
 ) -> Vec<ElectedCall> {
-    // Seed the max-heap with every eligible candidate fit, deduplicated by `(inter, def, extend, acts)`.
+    // Seed the max-heap with every eligible candidate fit, deduplicated by `(inter, def, extend, activations)`.
     let mut heap: BinaryHeap<RankedFit> = BinaryHeap::with_capacity(fits.len());
     let mut seen_keys: FxHashSet<FitKey> = FxHashSet::default();
     for fit in fits {

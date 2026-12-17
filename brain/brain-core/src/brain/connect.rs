@@ -58,9 +58,8 @@ impl Brain {
     /// Collect all strong activations standing on the apex of the current frame.
     fn collect_frame_apex(&self) -> Vec<ApexEntry> {
         self.board
-            .activations
-            .values()
-            .filter(|b| b.strong && b.on_apex() && (b.pos[0] as FrameNumber) == self.frame_no)
+            .apex_activations(self.frame_no)
+            .filter(|b| b.strong)
             .map(|b| ApexEntry {
                 neuron: b.neuron_id,
                 phase: b.phase_id,

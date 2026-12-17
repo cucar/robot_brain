@@ -789,9 +789,9 @@ pub fn find_and_fit(
     // Deduplication key: `(inter, extend_call, sorted_act_ids)`
     let mut best_by_key: FxHashMap<(NeuronId, Option<ActivationId>, Vec<ActivationId>), CandidateFit> = FxHashMap::default();
     let mut record = |fit: CandidateFit| {
-        let mut acts: Vec<ActivationId> = fit.slots.iter().map(|&(a, _, _)| a).collect();
-        acts.sort_unstable();
-        let key = (fit.inter, fit.extend_call, acts);
+        let mut activations: Vec<ActivationId> = fit.slots.iter().map(|&(a, _, _)| a).collect();
+        activations.sort_unstable();
+        let key = (fit.inter, fit.extend_call, activations);
         let replace = match best_by_key.get(&key) {
             None => true,
             Some(old) => {

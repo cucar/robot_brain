@@ -21,8 +21,8 @@ pub struct Output {
 #[derive(Clone, Debug, Default)]
 pub struct FrameStats {
     pub frame: FrameNumber,
-    pub base_acts: usize,
-    pub apex_acts: usize,
+    pub base_activations: usize,
+    pub apex_activations: usize,
     pub levels: usize,
     pub added: usize,
     pub retired: usize,
