@@ -1,10 +1,10 @@
-/// Neuron: durable per-neuron state (D2, D18, D25, D47, D53, D56).
+/// Neuron: durable per-neuron state.
 ///
 /// An interneuron owns one `FuncDef` (`def`) along with monotonic per-neuron `next_phase_id` and
 /// `next_rel_id` counters (so a Call needs only `neuron` and `phase_id`, with zero `FuncId`).
-/// Participating neurons hold outgoing `listeners` (single reverse index for recognition Finding R53 and
-/// D36 uniqueness — no separate `exact_rels` map) and `used_by` back-references (for learning non-firing
-/// Leave/Cut-Split checks, Inline-Merge stack updates, and R38 scrubbing).
+/// Participating neurons hold outgoing `listeners` (single reverse index for recognition Finding and
+/// relation uniqueness — no separate `exact_rels` map) and `used_by` back-references (for learning non-firing
+/// Leave/Cut-Split checks, Inline-Merge stack updates, and decommissioning scrubbing).
 
 use std::collections::VecDeque;
 
@@ -29,16 +29,16 @@ pub struct Neuron {
     pub next_phase_id: PhaseId,
     /// Monotonic per-neuron `RelId` allocator (unique in `inner_index`).
     pub next_rel_id: RelId,
-    /// Outgoing axons `(neighbor_top_neuron, offset) -> Vec<interneuron_id>` (Finding R53 & D36 uniqueness).
+    /// Outgoing axons `(neighbor_top_neuron, offset) -> Vec<interneuron_id>` (Finding & uniqueness).
     pub listeners: FxHashMap<(NeuronId, Offset), Vec<NeuronId>>,
     /// Back-references `(parent_interneuron, min_stack_depth)` where `0` = top level, `> 0` = deeper in stack.
     pub used_by: Vec<(NeuronId, u32)>,
-    /// Bounded ring buffer of the last `H` observations (oldest first, D18): neighborhoods and rewards.
+    /// Bounded ring buffer of the last `H` observations (oldest first): neighborhoods and rewards.
     pub history: VecDeque<Observation>,
     pub next_row_seq: RowSeq,
-    /// Outside edge index `(neighbor_top_neuron, offset) -> Vec<RowSeq>` (D47).
+    /// Outside edge index `(neighbor_top_neuron, offset) -> Vec<RowSeq>`.
     pub hist_index: FxHashMap<(NeuronId, Offset), Vec<RowSeq>>,
-    /// Calls only: inside relation hit/miss index `RelId -> Vec<(RowSeq, f32)>` (D47).
+    /// Calls only: inside relation hit/miss index `RelId -> Vec<(RowSeq, f32)>`.
     pub inner_index: FxHashMap<RelId, Vec<(RowSeq, f32)>>,
 }
 
@@ -72,7 +72,7 @@ impl Neuron {
         r
     }
 
-    /// Clear everything when decommissioned (R38).
+    /// Clear everything when decommissioned.
     pub fn clear(&mut self) {
         self.alive = false;
         self.def = None;
@@ -113,7 +113,7 @@ impl Neuron {
         self.used_by.retain(|(p, _)| *p != parent);
     }
 
-    // ── History & index management (D18, D47, R20) ──────────────────────────
+    // ── History & index management ──────────────────────────────────────────
 
     fn find_row_mut(&mut self, seq: RowSeq) -> Option<&mut Observation> {
         let first = self.history.front()?.seq;
@@ -208,7 +208,7 @@ impl Neuron {
         }
     }
 
-    /// Rebuild `hist_index` and `inner_index` cleanly from `self.history` (used after `R38` / stack rewrites / load).
+    /// Rebuild `hist_index` and `inner_index` cleanly from `self.history` (used after decommissioning / stack rewrites / load).
     pub fn rebuild_indexes(&mut self) {
         self.hist_index.clear();
         self.inner_index.clear();
@@ -328,18 +328,18 @@ impl Neuron {
         }
     }
 
-    /// Mark an activation's `Observation.covered_by` once a parent Call covers it (D10, D18).
+    /// Mark an activation's `Observation.covered_by` once a parent Call covers it.
     pub fn set_covered_by(&mut self, seq: RowSeq, parent: NeuronId) {
         if let Some(row) = self.find_row_mut(seq) {
             row.covered_by = Some(parent);
         }
     }
 
-    // ── Strength & worth queries (D47, D57) ─────────────────────────────────
+    // ── Strength & worth queries ────────────────────────────────────────────
 
     /// Count raw strength of oriented relation `rel` (`end_a.top.neuron == self.id`) across this neuron's
     /// `H` rows, respecting `covered_by` (`None` or `Some(for_func)`).
-    /// When `for_func == Some(f)`, applies the Self-Stripping Rule (`D34`) to `snap.end_b` if `f`
+    /// When `for_func == Some(f)`, applies the Self-Stripping Rule to `snap.end_b` if `f`
     /// already lifted the far endpoint (so relations newly joined onto `f` or advancing cycles of `f`
     /// see their real endpoint history without thrashing, while still dropping cleanly to `0` once
     /// those rows flush out of `H`!).
@@ -404,12 +404,12 @@ impl Neuron {
     }
 
     /// Count how many rows of this neuron had `covered_by == None` (uncovered / standalone) and held an
-    /// edge matching `rel` — used for Symmetric `D13` Cut-Split bare-edge loss counting (R54).
+    /// edge matching `rel` — used for Symmetric Cut-Split bare-edge loss counting.
     pub fn uncovered_strength(&self, rel: &FuncRelation) -> f32 {
         self.raw_strength_for(rel, None)
     }
 
-    /// Unified **`inside + beside`** `(with, without)` count over this interneuron's last `H` calls (D57, R18).
+    /// Unified **`inside + beside`** `(with, without)` count over this interneuron's last `H` calls.
     ///
     /// For each Call row in `self.history`:
     /// - If `rel.rel_id` is recorded in `row.inner` (Call ran *after* `rel` joined): sum all hit scores
@@ -462,7 +462,7 @@ impl Neuron {
     }
 
     /// Best `(1.0 - error)` match for `rel` standing **beside** (or **absorbed** in) `row`, using
-    /// the Self-Stripping Rule (D34): strip `self.id` from `end_a` (and from `end_b` when an adjacent
+    /// the Self-Stripping Rule: strip `self.id` from `end_a` (and from `end_b` when an adjacent
     /// Call of `self.id` stands at the opposite end), or from both ends for `absorbed`.
     pub fn best_beside_match_in_row(
         &self,
@@ -522,9 +522,9 @@ impl Neuron {
         best
     }
 
-    // ── Bounded H-row & stack maintenance (R38, Cut-Split, Inline-Merge) ────
+    // ── Bounded H-row & stack maintenance (decommissioning, Cut-Split, Inline-Merge)
 
-    /// `R38` lower-stack & history scrubbing when `dead_id` is decommissioned:
+    /// Lower-stack & history scrubbing when `dead_id` is decommissioned:
     /// - Removes `dead_id` from `listeners`, `used_by`, and the recorded reward outcomes.
     /// - In `history`: drops edges whose TOP neuron is `dead_id`, and strips `dead_id` from lower
     ///   stack positions (`[W, HBar, SubShape] -> [W, SubShape]`).
@@ -597,7 +597,7 @@ impl Neuron {
         }
     }
 
-    /// Rewrite `self.history` for `Inline-Merge` of open thread `child` into `parent` (R54):
+    /// Rewrite `self.history` for `Inline-Merge` of open thread `child` into `parent`:
     /// stacked `[..., child@p_i, parent@p_child, ...]` and bare `[..., child@p_i]` both become
     /// `[..., parent@mapped_p_i, ...]`, and reward outcomes that named either follow the same map.
     pub fn rewrite_inline_merge(
@@ -654,9 +654,9 @@ impl Neuron {
         }
     }
 
-    // ── Observation rewards (D25, R31, R33) ─────────────────────────────────
+    // ── Observation rewards ─────────────────────────────────────────────────
 
-    /// Record apex outcomes and reward shares onto this neuron's live observations (§7.1).
+    /// Record apex outcomes and reward shares onto this neuron's live observations.
     /// A write whose observation has left `H` is dropped.
     pub fn record_outcomes(&mut self, writes: Vec<OutcomeWrite>) {
 
@@ -690,7 +690,7 @@ impl Neuron {
     }
 
     /// Tally the outcomes recorded across the `H` observations at `holder_phase` and temporal offset
-    /// `offset_t`, one entry per target and full offset (D25).
+    /// `offset_t`, one entry per target and full offset.
     pub fn tally_outcomes(&self, holder_phase: PhaseId, offset_t: i32) -> Vec<OutcomeTally> {
 
         let mut tallies: Vec<OutcomeTally> = Vec::new();
@@ -758,7 +758,7 @@ impl Neuron {
     }
 
     /// Check if any `FuncDef` on this neuron already holds a relation matching `cand` in either
-    /// orientation under the Static top gate + per-edge `D54` (`error < 0.5`) rule (D36).
+    /// orientation under the Static top gate + per-edge match threshold (`error < 0.5`).
     pub fn holds_matching_rel(&self, cand: &FuncRelation) -> bool {
         let neg_off = cand.offset.negated();
         self.def.as_ref().map_or(false, |def| {
@@ -779,7 +779,7 @@ impl Neuron {
     }
 }
 
-/// Relabel `child` frames of a `NeuronState` stack onto `parent` after an Inline-Merge (R54):
+/// Relabel `child` frames of a `NeuronState` stack onto `parent` after an Inline-Merge:
 /// stacked `[..., child@p_i, parent@p_child, ...]` collapses to `[..., parent@mapped_p_i, ...]`,
 /// and a `child@p_i` frame with no parent frame over it becomes `parent@mapped_p_i` in place.
 pub fn rewrite_stack_inline(

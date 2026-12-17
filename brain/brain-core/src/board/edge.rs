@@ -4,7 +4,7 @@ use crate::board::ActivationState;
 use crate::core::{EdgeSnapshot, Offset};
 use crate::types::*;
 
-/// First-class active `Edge` on the `Board` (D34, D55).
+/// First-class active `Edge` on the `Board`.
 ///
 /// Born once per adjacent base pair `{base_a, base_b}` with fixed direction-only `offset ∈ {-1, 0, +1}^d`.
 /// Lifted in place as Calls cover its ends; leaves the board immediately when covered or absorbed.

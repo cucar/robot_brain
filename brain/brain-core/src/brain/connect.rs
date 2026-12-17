@@ -1,7 +1,7 @@
-/// Recording outcomes (§7.1, R31, R32, R33).
+/// Recording outcomes and distributing reward shares onto live observations.
 ///
 /// Outcomes are keyed by `(holder_phase, target, offset)` — independent of `lap`
-/// (`D25`) — and live on the holder's own `Observation`, so they leave with it when `H` evicts it.
+/// — and live on the holder's own `Observation`, so they leave with it when `H` evicts it.
 /// Past->future edges between adjacent base pairs already append live into `Observation.edges`
 /// during `recognize_frame()`, so this stage handles only apex outcomes and reward shares.
 
@@ -15,7 +15,7 @@ use crate::storage::{OutcomeTarget, OutcomeWrite, RewardOutcome};
 use crate::types::*;
 
 impl Brain {
-    /// Share of this frame's rewards an outcome naming `target` takes (R33):
+    /// Share of this frame's rewards an outcome naming `target` takes:
     /// every reward naming no channels, plus rewards naming the target's channel if it is a base action.
     fn share_reward(&self, rewards: &[Reward], target: NeuronId) -> f64 {
 
@@ -31,7 +31,7 @@ impl Brain {
         total
     }
 
-    /// Exact signed offset from a holder standing at `holder_pos` to a target at `target_pos`, `age` frames on (D25).
+    /// Exact signed offset from a holder standing at `holder_pos` to a target at `target_pos`, `age` frames on.
     fn make_outcome_offset(
         holder_act_dims: &ActivationDimensions,
         holder_pos: &Position,

@@ -7,9 +7,11 @@
 /// 3. Learning only:
 ///    - `learn_frame()`: learning — update existing functions (`Leave` / `Cut-Split` / `Inline-Merge` / `Join`) and create new ones.
 ///    - `process_rewards()`: record apex outcomes and reward shares onto live observations.
+/// 4. `board.prune_outside()`: drop activations and edges that fell outside the board window in time or space.
+/// 5. Learning only:
 ///    - `decommission_neurons()`: retire empty interneurons once no activations remain on the board.
-/// 4. `infer()`: live voting, ancestor inhibition, resolution, and stashing weak predictions for the next frame.
-/// 5. `finish_frame()`: snapshot frame stats and prune activations/edges that fell outside the board window.
+/// 6. `infer()`: live voting, ancestor inhibition, resolution, and stashing weak predictions for the next frame.
+/// 7. `finish_frame()`: snapshot frame stats, record elapsed time, and store the inference.
 
 use rustc_hash::FxHashMap;
 
@@ -26,7 +28,7 @@ pub const DEFAULT_T: i32 = 10;
 pub struct Brain {
     pub h: usize,
     pub policy: Policy,
-    /// Optional `R50` same-channel tie-break during Greedy Cover & Create (default `true`).
+    /// Optional same-channel tie-break during Greedy Cover & Create (default `true`).
     pub same_channel_tiebreak: bool,
     pub learning: bool,
     pub activation_dimensions: Vec<ActivationDimension>,
@@ -217,7 +219,12 @@ impl Brain {
 
             // Record apex outcomes and distribute current and multi-frame rewards onto live observations.
             self.process_rewards();
+        }
 
+        // Prune activations and edges that fell outside the board window in time or space.
+        self.board.prune_outside();
+
+        if self.learning {
             // Decommission retired interneurons once no activations remain on the board.
             self.decommission_neurons();
         }
@@ -225,7 +232,7 @@ impl Brain {
         // Infer events and actions for the next frame and stash them as weak predictions.
         let inference = self.infer();
 
-        // Snapshot frame stats, prune activations and edges outside the board window, and record elapsed time.
+        // Snapshot end-of-frame stats, record elapsed time, and store the inference.
         self.finish_frame(&inference, start);
         inference
     }
@@ -303,13 +310,12 @@ impl Brain {
         count
     }
 
-    /// Snapshot end-of-frame statistics, prune activations and edges outside the board window, and store the inference.
+    /// Snapshot end-of-frame statistics, record elapsed time, and store the inference.
     fn finish_frame(&mut self, inference: &[Output], start: std::time::Instant) {
         self.last_stats.apex_activations = self.board.apex_activations(self.frame_no).count();
         self.last_stats.neurons = self.alive;
         self.last_stats.patterns = self.thalamus.count_functions();
         self.last_stats.connections = self.thalamus.count_outcomes();
-        self.board.prune_outside();
         self.last_stats.elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
         self.last_inference = inference.to_vec();
     }

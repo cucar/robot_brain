@@ -4,14 +4,14 @@ use crate::core::{ActivationDimensions, Position};
 use crate::dictionary::FuncDef;
 use crate::types::*;
 
-/// One resolved prediction / action output for the frame ahead (§8.4, R47).
+/// One resolved prediction / action output for the frame ahead.
 #[derive(Clone, Debug)]
 pub struct Output {
     pub neuron_dimension: NeuronDimensionId,
     pub bucket: u32,
     pub pos: Position,
     pub kind: NeuronKind,
-    /// Expected reward of an action in reward units; `0.0` for an event and for an untried action (R37).
+    /// Expected reward of an action in reward units; `0.0` for an event and for an untried action.
     pub estimate: f64,
     pub share: f64,
     pub voters: usize,
@@ -52,7 +52,7 @@ pub(crate) struct ApexEntry {
     pub(crate) pos: Position,
 }
 
-/// What one voter proposes for one base symbol at one position of the frame ahead (R46):
+/// What one voter proposes for one base symbol at one position of the frame ahead:
 /// how often its observations were followed by that symbol there, and with what rewards.
 /// A `bucket` of `None` proposes silence in an action neuron dimension: how often nothing ran there.
 #[derive(Clone)]
@@ -65,7 +65,7 @@ pub(crate) struct Proposal {
     pub(crate) abs_total: f64,
 }
 
-/// Running resolution state of one candidate bucket (R47): accumulated voter share,
+/// Running resolution state of one candidate bucket: accumulated voter share,
 /// the weighted sums of its normalized and raw mean rewards, and the sum of the weights.
 #[derive(Default)]
 pub(crate) struct Cand {

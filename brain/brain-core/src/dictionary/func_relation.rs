@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::core::{EdgeSnapshot, Offset};
 use crate::types::*;
 
-/// A directed relation link along a function's continuous thread (`end_a -> end_b`, D34).
+/// A directed relation link along a function's continuous thread (`end_a -> end_b`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct FuncRelation {
     /// Local monotonic ID allocated from owning `Neuron.next_rel_id`.
@@ -148,12 +148,12 @@ fn score_end_stack(rel_stack: &[NeuronState], obs_stack: &[NeuronState]) -> (f32
     (best_err[m][n], best_units[m][n])
 }
 
-/// Match `rel` against an oriented concrete observation `(obs_a, obs_b, obs_off)` (D34).
+/// Match `rel` against an oriented concrete observation `(obs_a, obs_b, obs_off)`.
 ///
 /// Hard precondition (Static baseline):
 /// 1. `obs_off == rel.offset`
 /// 2. Top `(neuron, phase_id, lap)` matches on both ends
-/// 3. Symmetric union stack error across both ends combined `< 0.5` (`1 - error > error`, D54).
+/// 3. Symmetric union stack error across both ends combined `< 0.5` (`1 - error > error`, strict majority match).
 ///
 /// Returns `Some(error)` in `[0.0, 0.5)` on match, else `None`.
 pub fn match_oriented(

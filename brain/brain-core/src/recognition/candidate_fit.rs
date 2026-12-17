@@ -4,7 +4,7 @@ use crate::types::*;
 #[derive(Clone, Debug)]
 pub struct CandidateFit {
     pub inter: NeuronId,
-    /// `Some(call_id)` when extending an existing live Call in place via Self-Stripping (D34).
+    /// `Some(call_id)` when extending an existing live Call in place via Self-Stripping.
     pub extend_call: Option<ActivationId>,
     /// Ordered child `(ActId, PhaseId, lap)` slots to cover (or append to `extend_call`).
     pub slots: Vec<(ActivationId, PhaseId, u32)>,
@@ -16,7 +16,7 @@ pub struct CandidateFit {
     pub matches: f32,
     /// Total miss score `Σ(error) + unmatched_count`.
     pub misses: f32,
-    /// Whether all covered activations belong to a single channel (optional R50 A/B toggle).
+    /// Whether all covered activations belong to a single channel (optional same-channel tie-break toggle).
     pub same_channel: bool,
 }
 
@@ -26,7 +26,7 @@ impl CandidateFit {
         self.matches - self.misses
     }
 
-    /// Strict `D54`: `matches > misses` (`net_savings > 0`).
+    /// Strict majority match: `matches > misses` (`net_savings > 0`).
     #[inline]
     pub fn is_eligible(&self) -> bool {
         self.matches > self.misses + 1e-6 && !self.matched_edges.is_empty()

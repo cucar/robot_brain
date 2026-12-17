@@ -190,7 +190,7 @@ impl Brain {
         probe_set.into_iter().collect()
     }
 
-    /// Batch-activate all activations currently queued in `board.unactivated` (R1, R20).
+    /// Batch-activate all activations currently queued in `board.unactivated`.
     pub(crate) fn activate_unactivated_batch(
         &mut self,
         pending: &mut FxHashMap<ActivationId, PendingCallData>,

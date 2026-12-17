@@ -21,7 +21,7 @@ pub const MAX_LAPS: u32 = 4096;
 pub const MAX_CALL_DEPTH: usize = 256;
 pub const MAX_WAVES: usize = 512;
 
-/// The three kinds the neighborhood policy distinguishes (D50).
+/// The three kinds the neighborhood policy distinguishes.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum NeuronKind {
     Event = 0,
@@ -29,7 +29,7 @@ pub enum NeuronKind {
     Inter = 2,
 }
 
-/// A neuron dimension: an event or action alphabet of one channel (D1).
+/// A neuron dimension: an event or action alphabet of one channel.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct NeuronDimension {
     pub id: NeuronDimensionId,
@@ -41,7 +41,7 @@ pub struct NeuronDimension {
     pub first: NeuronId,
 }
 
-/// An activation dimension: a board coordinate dimension with its radius and board size (D1, D9, R4).
+/// An activation dimension: a board coordinate dimension with its radius and board size.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ActivationDimension {
     pub name: String,
@@ -51,7 +51,7 @@ pub struct ActivationDimension {
     pub size: i32,
 }
 
-/// A channel: its neuron dimensions and the activation dimensions it is laid out over (D3).
+/// A channel: its neuron dimensions and the activation dimensions it is laid out over.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Channel {
     pub id: ChannelId,
@@ -61,14 +61,14 @@ pub struct Channel {
     pub activation_dimensions: ActivationDimensions,
 }
 
-/// What an action dimension outputs when every candidate is negative (D51).
+/// What an action dimension outputs when every candidate is negative.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum ActionPolicy {
     LeastBad,
     Nothing,
 }
 
-/// A reward as the world reports it (D35).
+/// A reward as the world reports it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Reward {
     pub reward: f64,
@@ -78,7 +78,7 @@ pub struct Reward {
     pub frames: u32,
 }
 
-/// One symbol reported by the world in a frame (§2.3).
+/// One symbol reported by the world in a frame.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Input {
     pub neuron_dimension: NeuronDimensionId,
@@ -86,7 +86,7 @@ pub struct Input {
     pub pos: Position,
 }
 
-/// Abstract neuron state in an `EdgeSnapshot` or `FuncRelation` stack (D34).
+/// Abstract neuron state in an `EdgeSnapshot` or `FuncRelation` stack.
 /// Base activations have `phase_id == 0, lap == 0`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct NeuronState {

@@ -1,9 +1,9 @@
-/// Decommissioning & Scrubbing (R38):
+/// Decommissioning & Scrubbing:
 ///
-/// An interneuron is queued for decommissioning when its last `FuncDef` leaves (`R18` or
-/// `Inline-Merge` `R54`). After the frame's outcome recording (§7.1), `reap()` retires
-/// every queued interneuron that has no remaining `FuncDef` and no activation standing on the
-/// board (`D9`):
+/// An interneuron is queued for decommissioning when its last `FuncDef` leaves (`Leave` or
+/// `Inline-Merge`). Once its last activation leaves the board window, `decommission_neurons()`
+/// retires every queued interneuron that has no remaining `FuncDef` and no activation standing
+/// on the board:
 /// 1. Marks the neuron dead in `Registry` and clears its state.
 /// 2. Scrubs it from every parent in `used_by`:
 ///    - Top-level references: removes dead relations via end-pop / loop-open / Cut-Split
@@ -128,7 +128,7 @@ fn strip_lower_stack_neuron(def: &mut FuncDef, dead: NeuronId) {
 }
 
 impl Brain {
-    /// Queue an interneuron whose definitions have emptied for `R38` decommissioning.
+    /// Queue an interneuron whose definitions have emptied for decommissioning.
     pub(crate) fn queue_decommission(&mut self, inter: NeuronId) {
         if !self.ledger.contains(&inter) {
             self.ledger.push(inter);

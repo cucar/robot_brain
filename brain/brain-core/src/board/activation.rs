@@ -4,16 +4,16 @@ use crate::board::ActivationState;
 use crate::core::{ActivationDimensions, Position};
 use crate::types::*;
 
-/// One activation on the board: either a base symbol or an interneuron Call (D8, D37).
+/// One activation on the board: either a base symbol or an interneuron Call.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Activation {
     pub id: ActivationId,
     pub neuron_id: NeuronId,
     pub kind: NeuronKind,
     pub activation_dimensions: ActivationDimensions,
-    /// Anchor position where the current `phase_id` matched: the stance of reward outcomes (D25).
+    /// Anchor position where the current `phase_id` matched: the stance of reward outcomes.
     pub pos: Position,
-    /// Bounds across every covered position: the activation lives while they meet the board window (D9).
+    /// Bounds across every covered position: the activation lives while they meet the board window.
     pub lo: Position,
     pub hi: Position,
     pub opened_at: FrameNumber,

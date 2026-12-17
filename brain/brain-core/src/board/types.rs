@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::core::EdgeSnapshot;
 use crate::types::*;
 
-/// What extending a live Call in place did to the edges around it (D34, D55).
+/// What extending a live Call in place did to the edges around it.
 #[derive(Clone, Debug, Default)]
 pub struct LiveExtension {
     /// The Call standing on the apex over the extended Call (the extended Call itself when uncovered).

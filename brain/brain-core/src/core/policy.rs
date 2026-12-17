@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::types::{ActionPolicy, NeuronKind};
 
-/// The neighborhood policy (D50) and the action policy (D51).
+/// The neighborhood policy and the action policy.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Policy {
     /// `past[holder][target]`: may a target of that kind be adjacent to a holder of that kind.
@@ -18,7 +18,7 @@ impl Policy {
     }
 
     /// The stocks/MNIST policy: no action is anyone's neighbor; only events and interneurons
-    /// connect, and only to actions (algorithm-stocks.md §1).
+    /// connect, and only to actions (events-to-actions policy).
     pub fn events_to_actions() -> Self {
         let mut past = [[true; 3]; 3];
         for k in 0..3 {

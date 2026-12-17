@@ -1,4 +1,4 @@
-/// Origin-Free Expansion (R28), under construction:
+/// Origin-Free Expansion, under construction:
 /// selection votes on base targets only, so nothing calls into this module yet.
 ///
 /// Expands an inferred `(neuron_id, phase_id)` standing at `at: Position` down to base `(NeuronId, Position)`
@@ -8,8 +8,8 @@
 /// - Open thread: walks backward from `anchor_idx` subtracting `rel.offset` and forward adding `rel.offset`.
 /// - Closed spatial shape (`lap_offset == 0`): walks around the loop from `anchor_idx`.
 /// - Advancing cycle (`lap_offset != 0`): walks backward one full lap from `anchor_idx` at `at`
-///   (and for 1-bead cycles, includes `at - rels[0].offset` so `R49` matching verifies the prior bead).
-/// - Cycle guard stops descent if an interneuron is already on the current expansion path (`D36`).
+///   (and for 1-bead cycles, includes `at - rels[0].offset` so plan matching verifies the prior bead).
+/// - Cycle guard stops descent if an interneuron is already on the current expansion path.
 
 use crate::brain::Brain;
 use crate::core::Position;
@@ -84,7 +84,7 @@ impl Brain {
             }
         } else {
             // Advancing cycle (`lap_offset != 0`, e.g. `x -> y -> x` or `W -> W`):
-            // `anchor_idx` stands at `at`; walk backward around the cycle so `R49` matching
+            // `anchor_idx` stands at `at`; walk backward around the cycle so plan matching
             // checks the preceding step(s) that lead into `at`.
             let (an, ap) = bead_symbol(def, anchor_idx);
             out.push((an, ap, at.clone()));

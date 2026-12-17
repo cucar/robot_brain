@@ -3,7 +3,7 @@ use std::cmp::Ordering;
 use super::candidate_fit::CandidateFit;
 use crate::types::*;
 
-/// Priority-queue wrapper for exact lazy Greedy Cover Election (`D28`, `R24`).
+/// Priority-queue wrapper for exact lazy Greedy Cover Election.
 pub(super) struct RankedFit {
     pub(super) fit: CandidateFit,
     pub(super) same_channel_tiebreak: bool,
@@ -41,7 +41,7 @@ impl Ord for RankedFit {
         if miss_diff.abs() > 1e-6 {
             return if miss_diff < 0.0 { Ordering::Greater } else { Ordering::Less };
         }
-        // 3. Optional `same_channel_tiebreak` (R50 A/B toggle)
+        // 3. Optional `same_channel_tiebreak` (same-channel tie-break toggle)
         if self.same_channel_tiebreak && self.fit.same_channel != other.fit.same_channel {
             return self.fit.same_channel.cmp(&other.fit.same_channel);
         }

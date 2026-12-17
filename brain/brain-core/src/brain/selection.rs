@@ -1,12 +1,12 @@
-/// Selection (§8, R35, R37, R46–R48, D51):
+/// Selection (electorate voting, ancestor inhibition, and resolution):
 ///
-/// 1. Electorate (`R46`, `R48`): every alive activation at `0 <= age < T` reads its neuron's `H`
+/// 1. Electorate: every alive activation at `0 <= age < T` reads its neuron's `H`
 ///    observations live at `(phase_id, offset_t = age + 1)` and proposes the base symbols they name.
-///    Under strict 1-to-1 coverage (`D24`), an activation's covering ancestors form a single linear `covered_by` chain.
+///    Under strict 1-to-1 coverage, an activation's covering ancestors form a single linear `covered_by` chain.
 ///    A covered activation is silenced in every dimension where any covering ancestor has recorded outcomes for `f + 1`.
-/// 2. Resolution (`R47`): per `(NeuronDimensionId, Position)`, an action neuron dimension resolves by the weighted mean of
+/// 2. Resolution: per `(NeuronDimensionId, Position)`, an action neuron dimension resolves by the weighted mean of
 ///    per-voter `mean |r|`-normalized estimates, each weighted `sqrt(count) * (1 + height) * recency`, with
-///    vote-time exploration (`R37`) and the action policy (`D51`) when every candidate is negative.
+///    vote-time exploration and the action policy when every candidate is negative.
 ///    An event neuron dimension resolves by voter share times recency.
 ///    Under `ActionPolicy::Nothing` an action neuron dimension outputs nothing where silence holds a larger share than any action.
 ///    A voter's recency is `1 / (gap + 1)`, where `gap` counts the frames from the last frame it covers to the current one.
@@ -32,7 +32,7 @@ struct BallotBox {
 
 impl Brain {
     /// Turn what one activation's neuron recorded at its `(phase_id, offset_t = age + 1)` into the
-    /// base symbols it proposes for `ahead` (R46), one entry per symbol and position.
+    /// base symbols it proposes for `ahead`, one entry per symbol and position.
     fn list_proposals(&self, aid: ActivationId, tallies: &[OutcomeTally], ahead: FrameNumber) -> Vec<Proposal> {
 
         let Some(a) = self.board.act(aid) else {

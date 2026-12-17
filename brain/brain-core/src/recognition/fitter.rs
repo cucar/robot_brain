@@ -1,4 +1,4 @@
-/// Finding (R53), Origin-Free Thread/Loop Fitting (D31, D54), and Self-Stripping live-Call extension (D34).
+/// Finding, Origin-Free Thread/Loop Fitting, and Self-Stripping live-Call extension.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -323,7 +323,7 @@ fn fit_closed_shape(
 /// Fit an advancing cycle (`def.is_advancing_cycle()`, e.g. `W — W` or `x → y → x`):
 /// 1. Rewind backward to the earliest activation of the streak so `lap = 0` always starts at the start.
 /// 2. Walk forward cyclically accumulating `lap = (step / K) as u32`.
-/// 3. Enforce strict `D54` (`matches > misses`, NO half-lap cycle exception!).
+/// 3. Enforce strict majority fit (`matches > misses`, NO half-lap cycle exception!).
 fn fit_advancing_cycle(
     thalamus: &Thalamus,
     board: &Board,
@@ -402,7 +402,7 @@ fn fit_advancing_cycle(
     if fit.is_eligible() { Some(fit) } else { None }
 }
 
-/// Self-Stripping Rule (D34, recognition): attempt to extend an existing live Call `call_id` in place
+/// Self-Stripping Rule (recognition): attempt to extend an existing live Call `call_id` in place
 /// along active edges touching its current tip (`call.phase_id`, `call.step`).
 /// An advancing cycle also extends under the Calls covering it.
 pub(super) fn fit_extend_live_call(thalamus: &Thalamus, board: &Board, call_id: ActivationId) -> Option<CandidateFit> {
@@ -777,7 +777,7 @@ fn find_closing_edge_to_call(
     best
 }
 
-/// Recognition Finding & Fitting (`R53`, `D31`, `D54`):
+/// Recognition Finding & Fitting:
 /// Given active `EdgeId`s to probe (or restricted to one newly created `only_inter`),
 /// find all eligible deduplicated `CandidateFit`s on the board.
 pub fn find_and_fit(
@@ -816,7 +816,7 @@ pub fn find_and_fit(
         let tb = edge.top_b();
         let snap = edge.snapshot();
 
-        // 1. Self-Stripping live-Call notifications (D34): the Call on top of each end, and every
+        // 1. Self-Stripping live-Call notifications: the Call on top of each end, and every
         //    covered Call beneath it, which extends under its cover when it is an advancing cycle.
         for frame in edge.a_stack.iter().chain(edge.b_stack.iter()) {
             let Some(act) = board.act(frame.activation_id) else {
@@ -833,7 +833,7 @@ pub fn find_and_fit(
             }
         }
 
-        // 2. Outgoing `listeners` lookup from BOTH ends (`+offset` from `a`, `-offset` from `b`, R53)
+        // 2. Outgoing `listeners` lookup from BOTH ends (`+offset` from `a`, `-offset` from `b`)
         let mut candidate_inters: Vec<NeuronId> = Vec::new();
         if let Some(only) = only_inter {
             candidate_inters.push(only);

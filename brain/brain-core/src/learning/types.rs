@@ -2,7 +2,7 @@
 
 use crate::dictionary::FuncRelation;
 
-/// Candidate relation proposed by learning's Thread `Join` (`R50`).
+/// Candidate relation proposed by learning's Thread `Join`.
 #[derive(Clone)]
 pub(crate) struct JoinCand {
     /// Oriented along the thread: `back -> new` (or `back -> front`), or `new -> front`.

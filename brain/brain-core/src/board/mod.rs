@@ -1,4 +1,4 @@
-/// First-class `Board`, `Activation`, and `Edge` (D8, D9, D24, D55).
+/// First-class `Board`, `Activation`, and `Edge`.
 ///
 /// Key invariants:
 /// - Each adjacent base activation pair `{base_a, base_b}` spawns strictly ONE `Edge` with fixed

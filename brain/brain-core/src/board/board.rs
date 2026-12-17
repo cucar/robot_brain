@@ -7,7 +7,7 @@ use crate::board::{Activation, ActivationState, Edge, Frame, LiveExtension, Posi
 use crate::core::{ActivationDimensions, EdgeSnapshot, Offset, Policy, Position};
 use crate::types::*;
 
-/// Ephemeral working memory spanning the declared board window `(T, X, Y, …)` (D9, D55).
+/// Ephemeral working memory spanning the declared board window `(T, X, Y, …)`.
 ///
 /// Only two primary things live on the board:
 /// - `activations`: base leaves and covering interneuron Calls (a forest of trees whose roots are the apex).
@@ -23,7 +23,7 @@ pub struct Board {
     /// Cumulative origin of the sliding board: the current frame in time, the summed sensor shift in space.
     #[serde(default)]
     pub origin: Position,
-    /// Neighborhood policy governing which base neuron kinds may form edges (D50).
+    /// Neighborhood policy governing which base neuron kinds may form edges.
     policy: Policy,
 
     // ── ID counters ──────────────────────────────────────────────────────────
@@ -252,7 +252,7 @@ impl Board {
         true
     }
 
-    /// Whether the bounds `lo..=hi` of an activation still meet the board (D9).
+    /// Whether the bounds `lo..=hi` of an activation still meet the board.
     fn is_inside(&self, activation_dimensions: &ActivationDimensions, lo: &Position, hi: &Position) -> bool {
         // Time: the board holds the last `T` frames.
         let t = self.size[0];
@@ -294,7 +294,7 @@ impl Board {
         }
     }
 
-    /// Find all already-present base activations on frames `t - 1` and `t` adjacent to `pos` under `D5`.
+    /// Find all already-present base activations on frames `t - 1` and `t` adjacent to `pos`.
     fn find_neighbors(&self, frame_no: FrameNumber, kind: NeuronKind, pos: &Position) -> Vec<ActivationId> {
 
         // Gather radius-1 spatial neighbors from frame `t - 1` (if on the board) and earlier entries of frame `t`.
@@ -418,7 +418,7 @@ impl Board {
 
     /// Create a brand-new Call covering `covered_slots` and `matched_edges`, absorbing all remaining
     /// internal active edges between covered activations into `absorbed`, and lifting all outside active
-    /// edges onto the new Call **in place** (D24, D55).
+    /// edges onto the new Call **in place**.
     ///
     /// Returns `(call_act_id, absorbed_snapshots, newly_lifted_other_ends)` where `newly_lifted_other_ends`
     /// is `(EdgeId, other_top_act)` for any already-activated peer activation whose edge was lifted.
@@ -596,7 +596,7 @@ impl Board {
     }
 
     /// Extend an existing live Call `call_id` in place with newly covered activations & matched edges
-    /// (Self-Stripping extension, D34/D53), uncovered or under its covering Calls.
+    /// (Self-Stripping live-Call extension), uncovered or under its covering Calls.
     pub fn extend_live_call(
         &mut self,
         call_id: ActivationId,
@@ -774,7 +774,7 @@ impl Board {
         extension
     }
 
-    /// List Call `act_id` in the frame record of `frame` and in no other (D8, D9).
+    /// List Call `act_id` in the frame record of `frame` and in no other.
     fn file_under_frame(&mut self, act_id: ActivationId, frame: FrameNumber) {
         for fr in self.frames.iter_mut() {
             fr.calls.retain(|&id| id != act_id);
@@ -786,7 +786,7 @@ impl Board {
         }
     }
 
-    /// Rewrite live Calls and active edge stacks after open thread `child` was spliced into `parent` (R54).
+    /// Rewrite live Calls and active edge stacks after open thread `child` was spliced into `parent` via Inline-Merge.
     /// A live Call of `child` under a Call of `parent` hands its covered activations to that Call and leaves.
     /// A live Call of `child` standing bare becomes a Call of `parent` in place.
     pub fn inline_child_calls(
@@ -1034,7 +1034,7 @@ impl Board {
     // 6. End-of-frame pruning
     // ══════════════════════════════════════════════════════════════════════════
 
-    /// Drop every activation whose bounds left the board, and every edge that touched one (D9).
+    /// Drop every activation whose bounds left the board, and every edge that touched one.
     pub fn prune_outside(&mut self) {
         let t = self.size[0];
         let min_frame = (self.origin[0] - (t - 1)) as FrameNumber;

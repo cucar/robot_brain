@@ -1,4 +1,4 @@
-/// Greedy Cover Election (D28, R24) — unified across Space, Associations, and Time.
+/// Greedy Cover Election — unified across Space, Associations, and Time.
 
 use std::collections::BinaryHeap;
 

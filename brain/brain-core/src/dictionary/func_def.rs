@@ -6,10 +6,10 @@ use crate::core::Offset;
 use crate::dictionary::FuncRelation;
 use crate::types::*;
 
-/// Origin-free continuous (unbranched) thread or pure loop owned by an interneuron (D15, D56).
+/// Origin-free continuous (unbranched) thread or pure loop owned by an interneuron.
 ///
 /// Invariants:
-/// - `rels.len() >= 1` for every live `FuncDef` (empty `rels` triggers `R38` decommissioning).
+/// - `rels.len() >= 1` for every live `FuncDef` (empty `rels` triggers decommissioning).
 /// - If `!is_cycle`: `phases.len() == rels.len() + 1`, and `rels[i]` connects `phases[i] -> phases[i + 1]`.
 /// - If `is_cycle`: `phases.len() == rels.len()`, and `rels[i]` connects `phases[i] -> phases[(i + 1) % K]`.
 /// - Chain continuity: `rels[i].top_b().neuron == rels[(i + 1) % K].top_a().neuron` for every consecutive pair.

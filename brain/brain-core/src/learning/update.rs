@@ -76,22 +76,22 @@ impl Brain {
         let mut candidates: Vec<NeuronId> = check_set.into_iter().collect();
         candidates.sort_unstable();
 
-        // 1. Thread Leave (R18)
+        // 1. Thread Leave
         for &inter in &candidates {
             self.try_leave_interneuron(inter);
         }
 
-        // 2. Symmetric D13 Cut-Split (R54)
+        // 2. Symmetric Cut-Split
         for &inter in &candidates {
             self.try_cut_split_interneuron(inter);
         }
 
-        // 3. Symmetric D13 Inline-Merge (R54)
+        // 3. Symmetric Inline-Merge
         for &inter in &candidates {
             self.try_inline_merge_child(inter);
         }
 
-        // 4. Thread Join (R50 — only recognition-activated interneurons with open threads; no cover_by_join!)
+        // 4. Thread Join (only recognition-activated interneurons with open threads; no cover_by_join!)
         // Track current-board activations claimed by an earlier Join in this frame so two open threads
         // don't simultaneously grab the same sole activation and collide 1-to-1 on the next frame.
         let mut join_cands: Vec<NeuronId> = recognized_inters.iter().copied().collect();
@@ -102,11 +102,11 @@ impl Brain {
         }
     }
 
-    /// **R18 — Prune (`Leave`)** on interneuron `inter`:
+    /// **Prune (`Leave`)** on interneuron `inter`:
     /// - Open thread (`K >= 2`): either end (`front` / `back`) leaves if `inside + beside` worth `<= 0`
     ///   OR raw strength `< 2`.
     /// - Loop (`K >= 2`): ANY relation leaves (lowest worth first), rotating cleanly without renumbering.
-    /// - Sole relation (`K == 1`): leaves if raw strength `< 3` -> empties `FuncDef` -> queues R38.
+    /// - Sole relation (`K == 1`): leaves if raw strength `< 3` -> empties `FuncDef` -> queues decommissioning.
     fn try_leave_interneuron(&mut self, inter: NeuronId) {
         if !self.thalamus.registry.is_alive(inter) {
             return;
@@ -240,7 +240,7 @@ impl Brain {
         }
     }
 
-    /// **R54 — Symmetric `D13` Cut-Split** on open-thread interior relations of `inter`.
+    /// **Symmetric Cut-Split** on open-thread interior relations of `inter`.
     fn try_cut_split_interneuron(&mut self, inter: NeuronId) {
         if !self.thalamus.registry.is_alive(inter) {
             return;
@@ -262,7 +262,7 @@ impl Brain {
             let raw_str = self.relation_raw_strength(r_mid, Some(inter));
             let is_dead = raw_str < 2.0 - 1e-6;
 
-            // D13 failure cost = bare uncovered edges of left & right + misses paid by `inter` when `r_mid` missed
+            // Compression failure cost = bare uncovered edges of left & right + misses paid by `inter` when `r_mid` missed
             let mut bare_edges = 0.0f32;
             for i in 0..k {
                 if i == r_idx {
@@ -536,7 +536,7 @@ impl Brain {
         }
     }
 
-    /// **R54 — Symmetric `D13` Inline-Merge**:
+    /// **Symmetric Inline-Merge**:
     /// Collapses redundant open-thread child `child` into its sole top-level parent `parent` when:
     /// 1. `child`'s `FuncDef` is an open thread (`!is_cycle`) and `child` has `>= 1` call in `H`,
     /// 2. 100% of `child`'s `H` calls have `covered_by == Some(parent)` (`0` standalone calls),
@@ -825,7 +825,7 @@ impl Brain {
         self.queue_decommission(child);
     }
 
-    /// **R50 — Thread `Join`** on open threads of recognition's activated interneuron `inter`.
+    /// **Thread `Join`** on open threads of recognition's activated interneuron `inter`.
     /// - Inspects `C.edges` touching `phases.front()` or `phases.back()` (Self-Stripping `C`) AND
     ///   `C.absorbed` connecting `phases.back() <-> phases.front()` passing BOTH Cycle-Closing Guards
     ///   (`offset != 0` AND `K >= 3`).
@@ -913,7 +913,7 @@ impl Brain {
         };
 
         for row in history {
-            // Only uncovered Calls (standing on the apex, `D24`/`R50`) may propose Join candidates.
+            // Only uncovered Calls standing on the apex may propose Join candidates.
             if row.covered_by.is_some() {
                 continue;
             }
@@ -1267,14 +1267,14 @@ impl Brain {
     }
 
     /// Remember that `inter`'s function changed during this frame's learning (`Update`),
-    /// so the next frame's recognition tests it again on the edges standing at its live Calls (R50).
+    /// so the next frame's recognition tests it again on the edges standing at its live Calls.
     pub(crate) fn mark_def_mutated(&mut self, inter: NeuronId) {
         if !self.mutated_defs.contains(&inter) {
             self.mutated_defs.push(inter);
         }
     }
 
-    /// D36 uniqueness check using `listeners` (zero `exact_rels` map!).
+    /// Uniqueness check using `listeners` (zero `exact_rels` map!).
     pub(crate) fn any_listener_holds_exact(&self, cand: &FuncRelation) -> bool {
         let a = cand.top_a().neuron_id;
         let b = cand.top_b().neuron_id;

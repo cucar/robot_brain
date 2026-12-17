@@ -83,7 +83,7 @@ impl PositionIndex {
         }
     }
 
-    /// Append every indexed `ActivationId` within radius 1 of `pos` on all shared spatial dimensions (D5).
+    /// Append every indexed `ActivationId` within radius 1 of `pos` on all shared spatial dimensions.
     pub(crate) fn collect_neighbors(&self, pos: &Position, out: &mut Vec<ActivationId>) {
         self.collect_at(1, pos, out);
     }

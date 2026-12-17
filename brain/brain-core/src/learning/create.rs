@@ -46,13 +46,13 @@ impl Brain {
                     }
                     let snap = edge.snapshot();
                     let rel = FuncRelation::from_snap(0, &snap);
-                    // Skip if any existing listener already holds this exact relation (D36)
+                    // Skip if any existing listener already holds this exact relation (uniqueness)
                     if self.any_listener_holds_exact(&rel) {
                         continue;
                     }
 
                     // A lifted edge between two Calls of one advancing cycle that holds its stripped form
-                    // is that cycle's own continuation (D34): recognition covers it, nothing wraps it.
+                    // is that cycle's own continuation (Self-Stripping): recognition covers it, nothing wraps it.
                     if self.holds_stripped_self_relation(&rel) {
                         continue;
                     }
@@ -106,7 +106,7 @@ impl Brain {
                     break;
                 };
 
-                // Allocate 1 new interneuron immediately (R16)
+                // Allocate 1 new interneuron immediately
                 let new_inter = self.allocate_interneuron_slot();
                 let is_self_cycle = rel_template.end_a == rel_template.end_b && !rel_template.offset.is_zero();
                 {
@@ -159,7 +159,7 @@ impl Brain {
         waves_run
     }
 
-    /// `D2` tie-break: older neurons (lower `NeuronId`s) win, then earlier phases/laps, then full structural order.
+    /// Allocation-order tie-break: older neurons (lower `NeuronId`s) win, then earlier phases/laps, then full structural order.
     fn older_relation(a: &FuncRelation, b: &FuncRelation) -> bool {
         let (ta, tb) = (a.top_a(), a.top_b());
         let (ua, ub) = (b.top_a(), b.top_b());

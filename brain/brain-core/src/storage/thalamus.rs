@@ -184,12 +184,12 @@ impl Thalamus {
         self.dispatch(tasks, |n, items| n.activate_batch(items, learning))
     }
 
-    /// Hand each neuron the outcome updates of its live observations (§7.1).
+    /// Hand each neuron the outcome updates of its live observations.
     pub fn record_outcomes(&mut self, tasks: Vec<(NeuronId, Vec<OutcomeWrite>)>) {
         self.dispatch(tasks, |n, writes| n.record_outcomes(writes));
     }
 
-    /// Read, per `(neuron, holder_phase, offset_t)`, what that neuron's `H` observations hold (D25).
+    /// Read, per `(neuron, holder_phase, offset_t)`, what that neuron's `H` observations hold.
     pub fn tally_outcomes(&mut self, reads: Vec<(NeuronId, (PhaseId, i32))>) -> Vec<Vec<OutcomeTally>> {
         self.dispatch(reads, |n, (phase, offset_t)| n.tally_outcomes(phase, offset_t))
     }

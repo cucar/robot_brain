@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-/// The activation dimensions a channel or activation is laid out over (D3):
+/// The activation dimensions a channel or activation is laid out over:
 /// time (`0`) always, plus sorted spatial activation dimensions (`1..`).
 #[derive(Clone, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
 pub struct ActivationDimensions {

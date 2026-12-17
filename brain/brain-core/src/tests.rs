@@ -100,7 +100,7 @@ fn test_symmetric_stack_error_and_half_threshold() {
     let ea_bad_top = vec![sf(1, 0, 0), sf(10, 1, 0), sf(20, 99, 0)];
     assert!(match_oriented(&rel, &ea_bad_top, &eb, &Offset::from_slice(&[0, 1, 0])).is_none());
 
-    // 4. Per-edge D54 threshold: 3/6 = 0.5 -> refused (>= 0.5)!
+    // 4. Per-edge match threshold: 3/6 = 0.5 -> refused (>= 0.5)!
     let ea_half = vec![sf(99, 0, 0), sf(10, 99, 0), sf(20, 2, 0)];
     let eb_half = vec![sf(2, 0, 0), sf(11, 99, 0), sf(21, 2, 0)];
     assert!(
@@ -157,7 +157,7 @@ fn test_xy_alternation_full_lifecycle() {
     }
     assert_eq!(late_right, late_total, "XY must predict 100% accurately after closing");
 
-    // ── After a break: strict D54 (1 match vs 1 miss waits; 2 matches > 0 fires on letter 3) ──
+    // ── After a break: strict majority fit (1 match vs 1 miss waits; 2 matches > 0 fires on letter 3) ──
     brain.reset_context();
     brain.process_frame(&[Input { neuron_dimension: dim, bucket: x, pos: Position::zero() }], Vec::new());
     brain.process_frame(&[Input { neuron_dimension: dim, bucket: y, pos: Position::zero() }], Vec::new());
@@ -336,7 +336,7 @@ fn test_cut_split_on_broken_interior_relation() {
     let (mut brain, dim) = letter_brain(12);
     let seq = |chars: &str| -> Vec<u32> { chars.chars().map(letter_bucket).collect() };
 
-    // Train `a b c d` repeated cleanly past `H` so `Inline-Merge` (`R54`) flattens into 1 flat 3-rel thread `a->b->c->d`
+    // Train `a b c d` repeated cleanly past `H` so `Inline-Merge` flattens into 1 flat 3-rel thread `a->b->c->d`
     for _ in 0..24 {
         brain.reset_context();
         for b in seq("abcd") {
@@ -426,7 +426,7 @@ fn test_r38_decommission_and_backup_roundtrip() {
     );
 }
 
-// ───────────────────────────── Board window (D9) ─────────────────────────────
+// ───────────────────────────── Board window ─────────────────────────────
 
 #[test]
 fn test_board_window_keeps_the_last_t_frames() {
@@ -531,7 +531,7 @@ fn test_coordinate_shift_scrolls_space_like_time() {
     }
 }
 
-// ───────────────────────────── Observation rewards and voting (§7.1, §8.4) ─────────────────────────────
+// ───────────────────────────── Observation rewards and voting ─────────────────────────────
 
 /// Helper: two event channels and one action dimension, with no neighborhoods, so only base events vote.
 /// With `T = 1` an event records the frame after it and votes for the frame after it, and nothing else.
@@ -826,7 +826,7 @@ fn test_an_older_voter_bridges_an_unseen_frame_and_weighs_less_than_one_covering
     assert!((said.estimate - 1.0 / 3.0).abs() < 1e-9, "got {}", said.estimate);
 }
 
-// ───────────────────────────── Inline-Merge (R54) ─────────────────────────────
+// ───────────────────────────── Inline-Merge ─────────────────────────────
 
 #[test]
 fn test_inline_merge_rewrites_history_board_and_reward_phases() {
@@ -966,7 +966,7 @@ fn test_inline_merge_rewrites_history_board_and_reward_phases() {
     assert_eq!(name_beads(&brain, over), vec![c, d, a, b]);
 }
 
-// ───────────────────────────── Covered advancing cycles (D34) ─────────────────────────────
+// ───────────────────────────── Covered advancing cycles ─────────────────────────────
 
 #[test]
 fn test_covered_advancing_cycle_extends_under_its_cover() {
@@ -1105,7 +1105,7 @@ fn test_covered_advancing_cycle_survives_past_h_under_cover() {
     assert_eq!(ic.pos[0], brain.frame_no as i32);
 }
 
-// ───────────────────────────── Voting under a cover (R46, R48) ─────────────────────────────
+// ───────────────────────────── Voting under a cover ─────────────────────────────
 
 /// Helper: a letter brain with one action, taught laps of `zxyxyxy`.
 /// Every frame carries the action the world ran and its reward: action 1 is right on a `z` frame, action 0 on any other.

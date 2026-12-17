@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::core::{EdgeSnapshot, Offset};
 use crate::types::*;
 
-/// What a recorded outcome names (D25).
+/// What a recorded outcome names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum OutcomeTarget {
     /// An apex activation: its neuron and its phase.
@@ -25,7 +25,7 @@ impl OutcomeTarget {
     }
 }
 
-/// One apex outcome recorded on an `Observation` within the board window (D25).
+/// One apex outcome recorded on an `Observation` within the board window.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RewardOutcome {
     /// Phase of the recording neuron at the stance point (`0` for base).
@@ -39,7 +39,7 @@ pub struct RewardOutcome {
     pub reward: f64,
 }
 
-/// One observation of a neuron's `H`-bounded history ring (D18): strictly 1 per activation/Call.
+/// One observation of a neuron's `H`-bounded history ring: strictly 1 per activation/Call.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Observation {
     pub seq: RowSeq,
@@ -54,17 +54,17 @@ pub struct Observation {
     /// Calls only: inside relations of this neuron keyed by permanent local `RelId` -> hit score (`1-err` / `0.0`).
     /// Multi-lap Calls append additional hit entries for the same `RelId` as laps accumulate.
     pub inner: Vec<(RelId, f32)>,
-    /// Apex outcomes observed on the frames after this activation, gated by the `future` policy (D25, R31).
+    /// Apex outcomes observed on the frames after this activation, gated by the `future` policy.
     #[serde(default)]
     pub rewards: Vec<RewardOutcome>,
 }
 
-/// One update to the reward outcomes of a live observation (§7.1).
+/// One update to the reward outcomes of a live observation.
 #[derive(Clone, Debug)]
 pub enum OutcomeWrite {
-    /// A new occurrence, carrying the reward share of the frame the target stood in (R31).
+    /// A new occurrence, carrying the reward share of the frame the target stood in.
     Record { seq: RowSeq, outcome: RewardOutcome },
-    /// An earlier-frame reward share, added into what the stance already recorded for `frame` (R33).
+    /// An earlier-frame reward share, added into what the stance already recorded for `frame`.
     /// `target` of `None` pays every outcome recorded there that names a neuron.
     Share {
         seq: RowSeq,
@@ -76,7 +76,7 @@ pub enum OutcomeWrite {
     },
 }
 
-/// What a neuron's `H` observations hold for one target at one `(holder_phase, offset)` (D25).
+/// What a neuron's `H` observations hold for one target at one `(holder_phase, offset)`.
 #[derive(Clone, Debug)]
 pub struct OutcomeTally {
     pub holder_phase: PhaseId,
@@ -102,7 +102,7 @@ impl OutcomeTally {
     }
 }
 
-/// Payload for admitting one newly activated node into its neuron's history (R20).
+/// Payload for admitting one newly activated node into its neuron's history.
 #[derive(Clone, Debug)]
 pub struct ActivateItem {
     pub act: ActivationId,
@@ -112,7 +112,7 @@ pub struct ActivateItem {
     pub inner: Vec<(RelId, f32)>,
 }
 
-/// Fixed neuron metadata (`alive` flips to `false` on `R38` decommissioning).
+/// Fixed neuron metadata (`alive` flips to `false` on decommissioning).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct NeuronFacts {
     pub kind: NeuronKind,
