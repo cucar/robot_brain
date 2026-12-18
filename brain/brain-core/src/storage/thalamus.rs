@@ -64,7 +64,7 @@ impl Thalamus {
             let mut l_edges: Vec<(NeuronId, NeuronId, Offset)> = Vec::new();
             let mut u_map = rustc_hash::FxHashMap::<NeuronId, u32>::default();
             if let Some(def) = &n.def {
-                for r in &def.rels {
+                for r in &def.relations {
                     let a = r.top_a().neuron_id;
                     let b = r.top_b().neuron_id;
                     l_edges.push((a, b, r.offset.clone()));

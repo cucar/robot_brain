@@ -127,9 +127,9 @@ pub(crate) fn describe_func_relation(r: &FuncRelation, activation_dim_count: usi
 
 pub(crate) fn def_nodes(def: &FuncDef) -> Vec<u32> {
     let mut nodes: Vec<u32> = Vec::with_capacity(def.phases.len());
-    for (i, r) in def.rels.iter().enumerate() {
+    for (i, r) in def.relations.iter().enumerate() {
         nodes.push(r.top_a().neuron_id);
-        if !def.is_cycle && i + 1 == def.rels.len() {
+        if !def.is_cycle && i + 1 == def.relations.len() {
             nodes.push(r.top_b().neuron_id);
         }
     }
@@ -145,7 +145,7 @@ pub(crate) fn describe_function_entry(entry: &DictionaryEntry, activation_dim_co
         nodes,
         relations: entry
             .def
-            .rels
+            .relations
             .iter()
             .map(|r| describe_func_relation(r, activation_dim_count))
             .collect(),
@@ -157,7 +157,7 @@ pub(crate) fn describe_function_entry(entry: &DictionaryEntry, activation_dim_co
 
 pub(crate) fn stamp_def(interneuron_id: NeuronId, def: &FuncDef) -> f64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    std::hash::Hash::hash(&(interneuron_id, &def.rels, &def.phases, def.is_cycle), &mut hasher);
+    std::hash::Hash::hash(&(interneuron_id, &def.relations, &def.phases, def.is_cycle), &mut hasher);
     (std::hash::Hasher::finish(&hasher) & ((1u64 << 52) - 1)) as f64
 }
 

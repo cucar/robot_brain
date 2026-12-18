@@ -8,10 +8,10 @@ pub struct CandidateFit {
     pub extend_call: Option<ActivationId>,
     /// Ordered child `(ActId, PhaseId, lap)` slots to cover (or append to `extend_call`).
     pub slots: Vec<(ActivationId, PhaseId, u32)>,
-    /// Matched active board edges `(EdgeId, RelId, error)` (every `error < 0.5`).
-    pub matched_edges: Vec<(EdgeId, RelId, f32)>,
-    /// Unmatched `RelId`s in `FuncDef.rels` (recorded as `(rel_id, 0.0)` in `HistoryRow.inner`).
-    pub missed_rels: Vec<RelId>,
+    /// Matched active board edges `(EdgeId, RelationId, error)` (every `error < 0.5`).
+    pub matched_edges: Vec<(EdgeId, RelationId, f32)>,
+    /// Unmatched `RelationId`s in `FuncDef.relations` (recorded as `(relation_id, 0.0)` in `HistoryRow.inner`).
+    pub missed_relation_ids: Vec<RelationId>,
     /// Total hit score `Σ(1 - error)`.
     pub matches: f32,
     /// Total miss score `Σ(error) + unmatched_count`.
@@ -36,14 +36,14 @@ impl CandidateFit {
         self.slots.iter().map(|&(a, _, _)| a).min().unwrap_or(ActivationId::MAX)
     }
 
-    /// Build `HistoryRow.inner` vector for this fit (`(rel_id, 1.0 - err)` for hits, `(rel_id, 0.0)` for misses).
-    pub fn build_inner(&self) -> Vec<(RelId, f32)> {
-        let mut inner = Vec::with_capacity(self.matched_edges.len() + self.missed_rels.len());
-        for &(_, rid, err) in &self.matched_edges {
-            inner.push((rid, 1.0 - err));
+    /// Build `HistoryRow.inner` vector for this fit (`(relation_id, 1.0 - err)` for hits, `(relation_id, 0.0)` for misses).
+    pub fn build_inner(&self) -> Vec<(RelationId, f32)> {
+        let mut inner = Vec::with_capacity(self.matched_edges.len() + self.missed_relation_ids.len());
+        for &(_, relation_id, err) in &self.matched_edges {
+            inner.push((relation_id, 1.0 - err));
         }
-        for &rid in &self.missed_rels {
-            inner.push((rid, 0.0));
+        for &relation_id in &self.missed_relation_ids {
+            inner.push((relation_id, 0.0));
         }
         inner
     }

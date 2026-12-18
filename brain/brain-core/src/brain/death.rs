@@ -25,75 +25,75 @@ use crate::types::*;
 /// Extract all maximal contiguous surviving relation segments from `def` after removing every
 /// relation whose top-level `end_a` or `end_b` names `dead`.
 fn scrub_top_neuron_from_def(def: &FuncDef, dead: NeuronId) -> Vec<FuncDef> {
-    let k = def.rels.len();
+    let k = def.relations.len();
     if k == 0 {
         return Vec::new();
     }
-    let alive_rel: Vec<bool> = def
-        .rels
+    let alive_relation: Vec<bool> = def
+        .relations
         .iter()
         .map(|r| r.top_a().neuron_id != dead && r.top_b().neuron_id != dead)
         .collect();
-    if alive_rel.iter().all(|&ok| ok) {
+    if alive_relation.iter().all(|&ok| ok) {
         return vec![def.clone()];
     }
-    if alive_rel.iter().all(|&ok| !ok) {
+    if alive_relation.iter().all(|&ok| !ok) {
         return Vec::new();
     }
 
     let mut segments: Vec<FuncDef> = Vec::new();
     if def.is_cycle {
         // Find a removed relation to start cleanly after it, unwrapping the cycle into linear runs.
-        let first_dead = alive_rel.iter().position(|&ok| !ok).unwrap();
-        let mut run_rels = VecDeque::new();
+        let first_dead = alive_relation.iter().position(|&ok| !ok).unwrap();
+        let mut run_relations = VecDeque::new();
         let mut run_phases = VecDeque::new();
         for step in 1..=k {
             let idx = (first_dead + step) % k;
-            if alive_rel[idx] {
+            if alive_relation[idx] {
                 if run_phases.is_empty() {
                     run_phases.push_back(def.phases[idx]);
                 }
-                run_rels.push_back(def.rels[idx].clone());
+                run_relations.push_back(def.relations[idx].clone());
                 run_phases.push_back(def.phases[(idx + 1) % k]);
-            } else if !run_rels.is_empty() {
+            } else if !run_relations.is_empty() {
                 segments.push(FuncDef {
-                    rels: std::mem::take(&mut run_rels),
+                    relations: std::mem::take(&mut run_relations),
                     phases: std::mem::take(&mut run_phases),
                     is_cycle: false,
                     is_closed_shape: false,
                 });
             }
         }
-        if !run_rels.is_empty() {
+        if !run_relations.is_empty() {
             segments.push(FuncDef {
-                rels: run_rels,
+                relations: run_relations,
                 phases: run_phases,
                 is_cycle: false,
                 is_closed_shape: false,
             });
         }
     } else {
-        let mut run_rels = VecDeque::new();
+        let mut run_relations = VecDeque::new();
         let mut run_phases = VecDeque::new();
         for idx in 0..k {
-            if alive_rel[idx] {
+            if alive_relation[idx] {
                 if run_phases.is_empty() {
                     run_phases.push_back(def.phases[idx]);
                 }
-                run_rels.push_back(def.rels[idx].clone());
+                run_relations.push_back(def.relations[idx].clone());
                 run_phases.push_back(def.phases[idx + 1]);
-            } else if !run_rels.is_empty() {
+            } else if !run_relations.is_empty() {
                 segments.push(FuncDef {
-                    rels: std::mem::take(&mut run_rels),
+                    relations: std::mem::take(&mut run_relations),
                     phases: std::mem::take(&mut run_phases),
                     is_cycle: false,
                     is_closed_shape: false,
                 });
             }
         }
-        if !run_rels.is_empty() {
+        if !run_relations.is_empty() {
             segments.push(FuncDef {
-                rels: run_rels,
+                relations: run_relations,
                 phases: run_phases,
                 is_cycle: false,
                 is_closed_shape: false,
@@ -105,20 +105,20 @@ fn scrub_top_neuron_from_def(def: &FuncDef, dead: NeuronId) -> Vec<FuncDef> {
 
 /// Strip `dead` from any non-top (lower) stack positions inside `def`'s surviving relations.
 fn strip_lower_stack_neuron(def: &mut FuncDef, dead: NeuronId) {
-    for rel in &mut def.rels {
-        if rel.end_a.len() > 1 {
-            let top_idx = rel.end_a.len() - 1;
+    for relation in &mut def.relations {
+        if relation.end_a.len() > 1 {
+            let top_idx = relation.end_a.len() - 1;
             let mut idx = 0;
-            rel.end_a.retain(|f| {
+            relation.end_a.retain(|f| {
                 let keep = idx == top_idx || f.neuron_id != dead;
                 idx += 1;
                 keep
             });
         }
-        if rel.end_b.len() > 1 {
-            let top_idx = rel.end_b.len() - 1;
+        if relation.end_b.len() > 1 {
+            let top_idx = relation.end_b.len() - 1;
             let mut idx = 0;
-            rel.end_b.retain(|f| {
+            relation.end_b.retain(|f| {
                 let keep = idx == top_idx || f.neuron_id != dead;
                 idx += 1;
                 keep
@@ -167,8 +167,8 @@ impl Brain {
                     return None;
                 }
                 // If a top-level cut split `def` into multiple segments, retain the longest
-                // surviving segment on `parent_id` (preserving its `phase_id`s & `RelId`s).
-                segs.sort_by(|a, b| b.rels.len().cmp(&a.rels.len()));
+                // surviving segment on `parent_id` (preserving its `phase_id`s & `RelationId`s).
+                segs.sort_by(|a, b| b.relations.len().cmp(&a.relations.len()));
                 let mut best = segs.remove(0);
                 strip_lower_stack_neuron(&mut best, dead);
                 (!best.is_empty()).then_some(best)

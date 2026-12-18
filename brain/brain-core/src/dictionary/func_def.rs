@@ -9,13 +9,14 @@ use crate::types::*;
 /// Origin-free continuous (unbranched) thread or pure loop owned by an interneuron.
 ///
 /// Invariants:
-/// - `rels.len() >= 1` for every live `FuncDef` (empty `rels` triggers decommissioning).
-/// - If `!is_cycle`: `phases.len() == rels.len() + 1`, and `rels[i]` connects `phases[i] -> phases[i + 1]`.
-/// - If `is_cycle`: `phases.len() == rels.len()`, and `rels[i]` connects `phases[i] -> phases[(i + 1) % K]`.
-/// - Chain continuity: `rels[i].top_b().neuron == rels[(i + 1) % K].top_a().neuron` for every consecutive pair.
+/// - `relations.len() >= 1` for every live `FuncDef` (empty `relations` triggers decommissioning).
+/// - If `!is_cycle`: `phases.len() == relations.len() + 1`, and `relations[i]` connects `phases[i] -> phases[i + 1]`.
+/// - If `is_cycle`: `phases.len() == relations.len()`, and `relations[i]` connects `phases[i] -> phases[(i + 1) % K]`.
+/// - Chain continuity: `relations[i].top_b().neuron == relations[(i + 1) % K].top_a().neuron` for every consecutive pair.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FuncDef {
-    pub rels: VecDeque<FuncRelation>,
+    #[serde(alias = "rels")]
+    pub relations: VecDeque<FuncRelation>,
     pub phases: VecDeque<PhaseId>,
     pub is_cycle: bool,
     /// True iff `is_cycle` closed back onto the SAME Call via `row.absorbed` (a closed spatial shape,
@@ -28,23 +29,23 @@ pub struct FuncDef {
 
 impl FuncDef {
     /// Create a brand-new 1-relation function.
-    /// If `rel.end_a == rel.end_b` (same neuron/stack on both ends) and `!rel.offset.is_zero()`,
+    /// If `relation.end_a == relation.end_b` (same neuron/stack on both ends) and `!relation.offset.is_zero()`,
     /// it is a 1-bead advancing cycle from birth (e.g., `W —(+1,0)— W`).
-    pub fn new_single(rel: FuncRelation, p0: PhaseId, p1: Option<PhaseId>) -> FuncDef {
+    pub fn new_single(relation: FuncRelation, p0: PhaseId, p1: Option<PhaseId>) -> FuncDef {
         let is_self_cycle = p1.is_none();
-        let mut rels = VecDeque::with_capacity(2);
-        rels.push_back(rel);
+        let mut relations = VecDeque::with_capacity(2);
+        relations.push_back(relation);
         let mut phases = VecDeque::with_capacity(2);
         phases.push_back(p0);
         if let Some(p1) = p1 {
             phases.push_back(p1);
         }
-        FuncDef { rels, phases, is_cycle: is_self_cycle, is_closed_shape: false }
+        FuncDef { relations, phases, is_cycle: is_self_cycle, is_closed_shape: false }
     }
 
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.rels.is_empty()
+        self.relations.is_empty()
     }
 
     /// Number of beads in this thread/loop.
@@ -55,10 +56,10 @@ impl FuncDef {
 
     /// Top neuron of bead index `i` (`0..phases.len()`).
     pub fn bead_neuron(&self, bead_idx: usize) -> NeuronId {
-        if bead_idx < self.rels.len() {
-            self.rels[bead_idx].top_a().neuron_id
+        if bead_idx < self.relations.len() {
+            self.relations[bead_idx].top_a().neuron_id
         } else {
-            self.rels.back().expect("non-empty FuncDef").top_b().neuron_id
+            self.relations.back().expect("non-empty FuncDef").top_b().neuron_id
         }
     }
 
@@ -67,26 +68,26 @@ impl FuncDef {
         self.phases.iter().position(|&p| p == phase_id)
     }
 
-    /// Bead indices `(a_idx, b_idx)` connected by `rels[rel_idx]`.
-    pub fn rel_beads(&self, rel_idx: usize) -> (usize, usize) {
-        let k = self.rels.len();
+    /// Bead indices `(a_idx, b_idx)` connected by `relations[relation_idx]`.
+    pub fn relation_beads(&self, relation_idx: usize) -> (usize, usize) {
+        let k = self.relations.len();
         if self.is_cycle {
-            (rel_idx, (rel_idx + 1) % k)
+            (relation_idx, (relation_idx + 1) % k)
         } else {
-            (rel_idx, rel_idx + 1)
+            (relation_idx, relation_idx + 1)
         }
     }
 
-    /// Phase IDs `(phase_a, phase_b)` connected by `rels[rel_idx]`.
-    pub fn rel_phases(&self, rel_idx: usize) -> (PhaseId, PhaseId) {
-        let (a, b) = self.rel_beads(rel_idx);
+    /// Phase IDs `(phase_a, phase_b)` connected by `relations[relation_idx]`.
+    pub fn relation_phases(&self, relation_idx: usize) -> (PhaseId, PhaseId) {
+        let (a, b) = self.relation_beads(relation_idx);
         (self.phases[a], self.phases[b])
     }
 
     /// Composed offset round one full lap of a cycle (zero for closed shapes, nonzero for advancing cycles).
     pub fn lap_offset(&self) -> Offset {
         let mut acc = Offset::zero();
-        for r in &self.rels {
+        for r in &self.relations {
             acc = acc.plus(&r.offset);
         }
         acc
@@ -102,42 +103,42 @@ impl FuncDef {
         self.is_cycle && self.is_closed_shape
     }
 
-    /// Open a loop by removing `rels[cut_idx]`, rotating `rels` and `phases` so the cut sits at the ends.
-    /// Preserves every remaining `PhaseId` and `RelId` with zero renumbering!
+    /// Open a loop by removing `relations[cut_idx]`, rotating `relations` and `phases` so the cut sits at the ends.
+    /// Preserves every remaining `PhaseId` and `RelationId` with zero renumbering!
     pub fn open_loop_at(&mut self, cut_idx: usize) -> FuncRelation {
-        assert!(self.is_cycle && cut_idx < self.rels.len());
-        let k = self.rels.len();
+        assert!(self.is_cycle && cut_idx < self.relations.len());
+        let k = self.relations.len();
         if k == 1 {
             self.is_cycle = false;
             self.is_closed_shape = false;
             self.phases.clear();
-            return self.rels.pop_back().unwrap();
+            return self.relations.pop_back().unwrap();
         }
         let rot = (cut_idx + 1) % k;
-        self.rels.rotate_left(rot);
+        self.relations.rotate_left(rot);
         self.phases.rotate_left(rot);
         self.is_cycle = false;
         self.is_closed_shape = false;
-        self.rels.pop_back().unwrap()
+        self.relations.pop_back().unwrap()
     }
 
-    /// Remove the front relation of an open thread (if `rels.len() == 1`, empties the whole def).
-    pub fn pop_front_rel(&mut self) -> FuncRelation {
-        assert!(!self.is_cycle && !self.rels.is_empty());
-        let removed = self.rels.pop_front().unwrap();
+    /// Remove the front relation of an open thread (if `relations.len() == 1`, empties the whole def).
+    pub fn pop_front_relation(&mut self) -> FuncRelation {
+        assert!(!self.is_cycle && !self.relations.is_empty());
+        let removed = self.relations.pop_front().unwrap();
         self.phases.pop_front();
-        if self.rels.is_empty() {
+        if self.relations.is_empty() {
             self.phases.clear();
         }
         removed
     }
 
-    /// Remove the back relation of an open thread (if `rels.len() == 1`, empties the whole def).
-    pub fn pop_back_rel(&mut self) -> FuncRelation {
-        assert!(!self.is_cycle && !self.rels.is_empty());
-        let removed = self.rels.pop_back().unwrap();
+    /// Remove the back relation of an open thread (if `relations.len() == 1`, empties the whole def).
+    pub fn pop_back_relation(&mut self) -> FuncRelation {
+        assert!(!self.is_cycle && !self.relations.is_empty());
+        let removed = self.relations.pop_back().unwrap();
         self.phases.pop_back();
-        if self.rels.is_empty() {
+        if self.relations.is_empty() {
             self.phases.clear();
         }
         removed
@@ -146,7 +147,7 @@ impl FuncDef {
     /// All distinct `(neuron, min_stack_depth)` entries referenced by this `FuncDef` (for `used_by`).
     pub fn referenced_neurons(&self) -> Vec<(NeuronId, u32)> {
         let mut map = rustc_hash::FxHashMap::<NeuronId, u32>::default();
-        for r in &self.rels {
+        for r in &self.relations {
             for stack in [&r.end_a, &r.end_b] {
                 let n = stack.len();
                 for (i, frame) in stack.iter().enumerate() {
@@ -166,9 +167,9 @@ impl FuncDef {
 
     /// Human-readable description of this function (for reports & benchmarks).
     pub fn describe(&self, interneuron_id: NeuronId, activation_dim_count: usize) -> String {
-        let mut parts = Vec::with_capacity(self.rels.len());
-        for (i, r) in self.rels.iter().enumerate() {
-            let (pa, pb) = self.rel_phases(i);
+        let mut parts = Vec::with_capacity(self.relations.len());
+        for (i, r) in self.relations.iter().enumerate() {
+            let (pa, pb) = self.relation_phases(i);
             let a = r.top_a();
             let b = r.top_b();
             let off: Vec<String> = (0..activation_dim_count.max(r.offset.len()))

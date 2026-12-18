@@ -16,7 +16,8 @@ pub(super) struct NeuronDump {
     #[serde(default)]
     def: Option<FuncDef>,
     next_phase_id: PhaseId,
-    next_rel_id: RelId,
+    #[serde(alias = "next_rel_id")]
+    next_relation_id: RelationId,
     listeners: Vec<((NeuronId, Offset), Vec<NeuronId>)>,
     used_by: Vec<(NeuronId, u32)>,
     history: Vec<Observation>,
@@ -32,7 +33,7 @@ impl NeuronDump {
             alive: n.alive,
             def: n.def.clone(),
             next_phase_id: n.next_phase_id,
-            next_rel_id: n.next_rel_id,
+            next_relation_id: n.next_relation_id,
             listeners: n.listeners.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
             used_by: n.used_by.clone(),
             history: n.history.iter().cloned().collect(),
@@ -45,7 +46,7 @@ impl NeuronDump {
         n.alive = self.alive;
         n.def = self.def;
         n.next_phase_id = self.next_phase_id;
-        n.next_rel_id = self.next_rel_id;
+        n.next_relation_id = self.next_relation_id;
         n.listeners = self.listeners.into_iter().collect();
         n.used_by = self.used_by;
         n.history = VecDeque::from(self.history);

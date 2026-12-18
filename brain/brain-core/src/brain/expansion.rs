@@ -5,10 +5,10 @@
 /// symbols. Because every `Neuron` owns a monotonic `next_phase_id` across all of its `FuncDef`s,
 /// `phase_id` uniquely identifies both the owning `FuncDef` and the exact anchor bead inside it.
 ///
-/// - Open thread: walks backward from `anchor_idx` subtracting `rel.offset` and forward adding `rel.offset`.
+/// - Open thread: walks backward from `anchor_idx` subtracting `relation.offset` and forward adding `relation.offset`.
 /// - Closed spatial shape (`lap_offset == 0`): walks around the loop from `anchor_idx`.
 /// - Advancing cycle (`lap_offset != 0`): walks backward one full lap from `anchor_idx` at `at`
-///   (and for 1-bead cycles, includes `at - rels[0].offset` so plan matching verifies the prior bead).
+///   (and for 1-bead cycles, includes `at - relations[0].offset` so plan matching verifies the prior bead).
 /// - Cycle guard stops descent if an interneuron is already on the current expansion path.
 
 use crate::brain::Brain;
@@ -20,11 +20,11 @@ use crate::types::*;
 #[allow(dead_code)]
 #[inline]
 fn bead_symbol(def: &FuncDef, bead_idx: usize) -> (NeuronId, PhaseId) {
-    if bead_idx < def.rels.len() {
-        let top = def.rels[bead_idx].top_a();
+    if bead_idx < def.relations.len() {
+        let top = def.relations[bead_idx].top_a();
         (top.neuron_id, top.phase_id)
     } else {
-        let top = def.rels[bead_idx - 1].top_b();
+        let top = def.relations[bead_idx - 1].top_b();
         (top.neuron_id, top.phase_id)
     }
 }
@@ -53,7 +53,7 @@ impl Brain {
         }
         let (def, anchor_idx) = self.find_def_and_anchor(neuron_id, phase_id)?;
         let m = def.phases.len();
-        if m == 0 || def.rels.is_empty() {
+        if m == 0 || def.relations.is_empty() {
             return None;
         }
 
@@ -63,10 +63,10 @@ impl Brain {
             let mut positions: Vec<Position> = vec![Position::zero(); m];
             positions[anchor_idx] = at.clone();
             for i in (0..anchor_idx).rev() {
-                positions[i] = positions[i + 1].plus_offset(&def.rels[i].offset.negated());
+                positions[i] = positions[i + 1].plus_offset(&def.relations[i].offset.negated());
             }
             for i in anchor_idx..(m - 1) {
-                positions[i + 1] = positions[i].plus_offset(&def.rels[i].offset);
+                positions[i + 1] = positions[i].plus_offset(&def.relations[i].offset);
             }
             for i in 0..m {
                 let (cn, cp) = bead_symbol(def, i);
@@ -79,7 +79,7 @@ impl Brain {
             for _ in 0..m {
                 let (cn, cp) = bead_symbol(def, cur_idx);
                 out.push((cn, cp, cur_pos.clone()));
-                cur_pos = cur_pos.plus_offset(&def.rels[cur_idx].offset);
+                cur_pos = cur_pos.plus_offset(&def.relations[cur_idx].offset);
                 cur_idx = (cur_idx + 1) % m;
             }
         } else {
@@ -90,14 +90,14 @@ impl Brain {
             out.push((an, ap, at.clone()));
             if m == 1 {
                 // 1-bead advancing loop (e.g., `W -> W`): include the immediately preceding bead.
-                let prev_pos = at.plus_offset(&def.rels[0].offset.negated());
+                let prev_pos = at.plus_offset(&def.relations[0].offset.negated());
                 out.push((an, ap, prev_pos));
             } else {
                 let mut cur_idx = anchor_idx;
                 let mut cur_pos = at.clone();
                 for _ in 0..(m - 1) {
                     let prev_idx = (cur_idx + m - 1) % m;
-                    cur_pos = cur_pos.plus_offset(&def.rels[prev_idx].offset.negated());
+                    cur_pos = cur_pos.plus_offset(&def.relations[prev_idx].offset.negated());
                     let (pn, pp) = bead_symbol(def, prev_idx);
                     out.push((pn, pp, cur_pos.clone()));
                     cur_idx = prev_idx;

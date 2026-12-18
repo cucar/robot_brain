@@ -6,8 +6,9 @@ use crate::types::*;
 /// A directed relation link along a function's continuous thread (`end_a -> end_b`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct FuncRelation {
-    /// Local monotonic ID allocated from owning `Neuron.next_rel_id`.
-    pub rel_id: RelId,
+    /// Local monotonic ID allocated from owning `Neuron.next_relation_id`.
+    #[serde(alias = "rel_id")]
+    pub relation_id: RelationId,
     /// Fixed direction-only base touch-point offset in `{-1, 0, +1}^d`, oriented `end_a -> end_b`.
     pub offset: Offset,
     /// Bottom (base) -> top `NeuronState`s at the near bead.
@@ -27,7 +28,7 @@ impl FuncRelation {
         *self.end_b.last().expect("FuncRelation.end_b must be non-empty")
     }
 
-    /// Structural key (ignoring `rel_id`), used for exact equality / uniqueness checks.
+    /// Structural key (ignoring `relation_id`), used for exact equality / uniqueness checks.
     pub fn structural_eq(&self, other: &FuncRelation) -> bool {
         self.offset == other.offset && self.end_a == other.end_a && self.end_b == other.end_b
     }
@@ -39,19 +40,19 @@ impl FuncRelation {
     }
 
     /// Build a `FuncRelation` from an oriented concrete `EdgeSnapshot`.
-    pub fn from_snap(rel_id: RelId, snap: &EdgeSnapshot) -> FuncRelation {
+    pub fn from_snap(relation_id: RelationId, snap: &EdgeSnapshot) -> FuncRelation {
         FuncRelation {
-            rel_id,
+            relation_id,
             offset: snap.offset.clone(),
             end_a: snap.end_a.clone(),
             end_b: snap.end_b.clone(),
         }
     }
 
-    /// Return a reversed copy (`end_b -> end_a`, `-offset`) keeping the same `rel_id`.
+    /// Return a reversed copy (`end_b -> end_a`, `-offset`) keeping the same `relation_id`.
     pub fn reversed(&self) -> FuncRelation {
         FuncRelation {
-            rel_id: self.rel_id,
+            relation_id: self.relation_id,
             offset: self.offset.negated(),
             end_a: self.end_b.clone(),
             end_b: self.end_a.clone(),
@@ -76,14 +77,14 @@ impl FuncRelation {
     }
 }
 
-/// Align one end's `rel_stack` against `obs_stack` in order by matching `neuron_id` (bottom -> top),
+/// Align one end's `relation_stack` against `obs_stack` in order by matching `neuron_id` (bottom -> top),
 /// returning `(unit_errors_sum, total_union_units)`.
 ///
 /// Uses exact LCS DP (stacks are tiny: typically 1–6 frames!) so matched levels maximize matches
 /// in order, with each matched level scoring `0.0` (exact `(phase_id, lap)`) or `1.0` (mismatch),
 /// each missing level scoring `1.0`, and each extra level scoring `1.0`.
-fn score_end_stack(rel_stack: &[NeuronState], obs_stack: &[NeuronState]) -> (f32, usize) {
-    let m = rel_stack.len();
+fn score_end_stack(relation_stack: &[NeuronState], obs_stack: &[NeuronState]) -> (f32, usize) {
+    let m = relation_stack.len();
     let n = obs_stack.len();
     if m == 0 && n == 0 {
         return (0.0, 0);
@@ -105,9 +106,9 @@ fn score_end_stack(rel_stack: &[NeuronState], obs_stack: &[NeuronState]) -> (f32
             if !cur_e.is_finite() {
                 continue;
             }
-            // Option 1: match rel_stack[i] with obs_stack[j] if same neuron
-            if i < m && j < n && rel_stack[i].neuron_id == obs_stack[j].neuron_id {
-                let frame_err = if rel_stack[i] == obs_stack[j] {
+            // Option 1: match relation_stack[i] with obs_stack[j] if same neuron
+            if i < m && j < n && relation_stack[i].neuron_id == obs_stack[j].neuron_id {
+                let frame_err = if relation_stack[i] == obs_stack[j] {
                     0.0
                 } else {
                     1.0
@@ -121,7 +122,7 @@ fn score_end_stack(rel_stack: &[NeuronState], obs_stack: &[NeuronState]) -> (f32
                     best_units[i + 1][j + 1] = nu;
                 }
             }
-            // Option 2: missing level (in rel_stack, absent from obs_stack)
+            // Option 2: missing level (in relation_stack, absent from obs_stack)
             if i < m {
                 let ne = cur_e + 1.0;
                 let nu = cur_u + 1;
@@ -132,7 +133,7 @@ fn score_end_stack(rel_stack: &[NeuronState], obs_stack: &[NeuronState]) -> (f32
                     best_units[i + 1][j] = nu;
                 }
             }
-            // Option 3: extra level (in obs_stack, absent from rel_stack)
+            // Option 3: extra level (in obs_stack, absent from relation_stack)
             if j < n {
                 let ne = cur_e + 1.0;
                 let nu = cur_u + 1;
@@ -148,25 +149,25 @@ fn score_end_stack(rel_stack: &[NeuronState], obs_stack: &[NeuronState]) -> (f32
     (best_err[m][n], best_units[m][n])
 }
 
-/// Match `rel` against an oriented concrete observation `(obs_a, obs_b, obs_off)`.
+/// Match `relation` against an oriented concrete observation `(obs_a, obs_b, obs_off)`.
 ///
 /// Hard precondition (Static baseline):
-/// 1. `obs_off == rel.offset`
+/// 1. `obs_off == relation.offset`
 /// 2. Top `(neuron, phase_id, lap)` matches on both ends
 /// 3. Symmetric union stack error across both ends combined `< 0.5` (`1 - error > error`, strict majority match).
 ///
 /// Returns `Some(error)` in `[0.0, 0.5)` on match, else `None`.
 pub fn match_oriented(
-    rel: &FuncRelation,
+    relation: &FuncRelation,
     obs_a: &[NeuronState],
     obs_b: &[NeuronState],
     obs_off: &Offset,
 ) -> Option<f32> {
-    if obs_off != &rel.offset {
+    if obs_off != &relation.offset {
         return None;
     }
-    let ra_top = rel.end_a.last()?;
-    let rb_top = rel.end_b.last()?;
+    let ra_top = relation.end_a.last()?;
+    let rb_top = relation.end_b.last()?;
     let oa_top = obs_a.last()?;
     let ob_top = obs_b.last()?;
     // Top hard gate (Static exact)
@@ -174,13 +175,13 @@ pub fn match_oriented(
         return None;
     }
     // Fast path: exact full-stack equality (common case)
-    if rel.end_a == obs_a && rel.end_b == obs_b {
+    if relation.end_a == obs_a && relation.end_b == obs_b {
         return Some(0.0);
     }
     // Symmetric union stack error across both ends combined
     // Top frames are guaranteed matched with 0 error; score lower frames + top frames together
-    let (err_a, units_a) = score_end_stack(&rel.end_a[..rel.end_a.len() - 1], &obs_a[..obs_a.len() - 1]);
-    let (err_b, units_b) = score_end_stack(&rel.end_b[..rel.end_b.len() - 1], &obs_b[..obs_b.len() - 1]);
+    let (err_a, units_a) = score_end_stack(&relation.end_a[..relation.end_a.len() - 1], &obs_a[..obs_a.len() - 1]);
+    let (err_b, units_b) = score_end_stack(&relation.end_b[..relation.end_b.len() - 1], &obs_b[..obs_b.len() - 1]);
     let total_units = (units_a + 1) + (units_b + 1);
     let total_err = err_a + err_b;
     let error = total_err / (total_units as f32);
@@ -191,11 +192,11 @@ pub fn match_oriented(
     }
 }
 
-/// Match `rel` against an `EdgeSnapshot` in either orientation (forward or reversed).
+/// Match `relation` against an `EdgeSnapshot` in either orientation (forward or reversed).
 /// Returns `Some((error, is_forward))` picking the lower error if both match.
-pub fn match_snap_either(rel: &FuncRelation, snap: &EdgeSnapshot) -> Option<(f32, bool)> {
-    let fwd = match_oriented(rel, &snap.end_a, &snap.end_b, &snap.offset);
-    let rev = match_oriented(rel, &snap.end_b, &snap.end_a, &snap.offset.negated());
+pub fn match_snap_either(relation: &FuncRelation, snap: &EdgeSnapshot) -> Option<(f32, bool)> {
+    let fwd = match_oriented(relation, &snap.end_a, &snap.end_b, &snap.offset);
+    let rev = match_oriented(relation, &snap.end_b, &snap.end_a, &snap.offset.negated());
     match (fwd, rev) {
         (Some(ef), Some(er)) => {
             if ef <= er {

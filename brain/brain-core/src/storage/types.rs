@@ -53,9 +53,9 @@ pub struct Observation {
     pub edges: Vec<EdgeSnapshot>,
     /// Calls only: active edges whose both ends were covered by this Call (removed from board).
     pub absorbed: Vec<EdgeSnapshot>,
-    /// Calls only: inside relations of this neuron keyed by permanent local `RelId` -> hit score (`1-err` / `0.0`).
-    /// Multi-lap Calls append additional hit entries for the same `RelId` as laps accumulate.
-    pub inner: Vec<(RelId, f32)>,
+    /// Calls only: inside relations of this neuron keyed by permanent local `RelationId` -> hit score (`1-err` / `0.0`).
+    /// Multi-lap Calls append additional hit entries for the same `RelationId` as laps accumulate.
+    pub inner: Vec<(RelationId, f32)>,
     /// Apex outcomes observed on the frames after this activation, gated by the `future` policy.
     #[serde(default)]
     pub rewards: Vec<RewardOutcome>,

@@ -1,9 +1,9 @@
 /// Neuron: durable per-neuron state.
 ///
 /// An interneuron owns one `FuncDef` (`def`) along with monotonic per-neuron `next_phase_id` and
-/// `next_rel_id` counters (so a Call needs only `neuron` and `phase_id`, with zero `FuncId`).
+/// `next_relation_id` counters (so a Call needs only `neuron` and `phase_id`, with zero `FuncId`).
 /// Participating neurons hold outgoing `listeners` (single reverse index for recognition Finding and
-/// relation uniqueness — no separate `exact_rels` map) and `used_by` back-references (for learning non-firing
+/// relation uniqueness — no separate `exact_relations` map) and `used_by` back-references (for learning non-firing
 /// Leave/Cut-Split checks, Inline-Merge stack updates, and decommissioning scrubbing).
 
 use std::collections::VecDeque;
@@ -27,8 +27,8 @@ pub struct Neuron {
     pub def: Option<FuncDef>,
     /// Monotonic per-neuron `PhaseId` allocator (never reused, never renumbered).
     pub next_phase_id: PhaseId,
-    /// Monotonic per-neuron `RelId` allocator (unique in `inner_index`).
-    pub next_rel_id: RelId,
+    /// Monotonic per-neuron `RelationId` allocator (unique in `inner_index`).
+    pub next_relation_id: RelationId,
     /// Outgoing axons `(neighbor_top_neuron, offset) -> Vec<interneuron_id>` (Finding & uniqueness).
     pub listeners: FxHashMap<(NeuronId, Offset), Vec<NeuronId>>,
     /// Back-references `(parent_interneuron, min_stack_depth)` where `0` = top level, `> 0` = deeper in stack.
@@ -38,8 +38,8 @@ pub struct Neuron {
     pub next_observation_id: ObservationId,
     /// Outside edge index `(neighbor_top_neuron, offset) -> Vec<ObservationId>`.
     pub hist_index: FxHashMap<(NeuronId, Offset), Vec<ObservationId>>,
-    /// Calls only: inside relation hit/miss index `RelId -> Vec<(ObservationId, f32)>`.
-    pub inner_index: FxHashMap<RelId, Vec<(ObservationId, f32)>>,
+    /// Calls only: inside relation hit/miss index `RelationId -> Vec<(ObservationId, f32)>`.
+    pub inner_index: FxHashMap<RelationId, Vec<(ObservationId, f32)>>,
 }
 
 impl Neuron {
@@ -50,7 +50,7 @@ impl Neuron {
             alive: true,
             def: None,
             next_phase_id: 0,
-            next_rel_id: 0,
+            next_relation_id: 0,
             listeners: FxHashMap::default(),
             used_by: Vec::new(),
             history: VecDeque::with_capacity(h.min(256)),
@@ -66,9 +66,9 @@ impl Neuron {
         p
     }
 
-    pub fn alloc_rel_id(&mut self) -> RelId {
-        let r = self.next_rel_id;
-        self.next_rel_id += 1;
+    pub fn alloc_relation_id(&mut self) -> RelationId {
+        let r = self.next_relation_id;
+        self.next_relation_id += 1;
         r
     }
 
@@ -146,7 +146,7 @@ impl Neuron {
         phase: PhaseId,
         edges: Vec<EdgeSnapshot>,
         absorbed: Vec<EdgeSnapshot>,
-        inner: Vec<(RelId, f32)>,
+        inner: Vec<(RelationId, f32)>,
     ) -> ObservationId {
         if let Some(id) = observation_id {
             for snap in edges {
@@ -186,8 +186,8 @@ impl Neuron {
                 }
             }
         }
-        for &(rel_id, score) in &obs.inner {
-            self.inner_index.entry(rel_id).or_default().push((obs.id, score));
+        for &(relation_id, score) in &obs.inner {
+            self.inner_index.entry(relation_id).or_default().push((obs.id, score));
         }
     }
 
@@ -206,13 +206,13 @@ impl Neuron {
                 }
             }
         }
-        let mut seen_rels: FxHashSet<RelId> = FxHashSet::default();
-        for &(rel_id, _) in &obs.inner {
-            if seen_rels.insert(rel_id) {
-                if let Some(list) = self.inner_index.get_mut(&rel_id) {
+        let mut seen_relation_ids: FxHashSet<RelationId> = FxHashSet::default();
+        for &(relation_id, _) in &obs.inner {
+            if seen_relation_ids.insert(relation_id) {
+                if let Some(list) = self.inner_index.get_mut(&relation_id) {
                     list.retain(|(s, _)| *s != obs.id);
                     if list.is_empty() {
-                        self.inner_index.remove(&rel_id);
+                        self.inner_index.remove(&relation_id);
                     }
                 }
             }
@@ -277,7 +277,7 @@ impl Neuron {
     pub fn record_live_extension(
         &mut self,
         id: ObservationId,
-        new_inner: &[(RelId, f32)],
+        new_inner: &[(RelationId, f32)],
         new_absorbed: &[EdgeSnapshot],
         consumed_edge_ids: &[EdgeId],
     ) {
@@ -308,12 +308,12 @@ impl Neuron {
                     }
                 }
             }
-            for &(rel_id, score) in new_inner {
-                // If an earlier 0.0 miss placeholder existed for `rel_id` (e.g., partial unfolding thread), replace it
-                if let Some(slot) = obs.inner.iter_mut().find(|(rid, s)| *rid == rel_id && *s == 0.0) {
+            for &(relation_id, score) in new_inner {
+                // If an earlier 0.0 miss placeholder existed for `relation_id` (e.g., partial unfolding thread), replace it
+                if let Some(slot) = obs.inner.iter_mut().find(|(slot_relation_id, s)| *slot_relation_id == relation_id && *s == 0.0) {
                     slot.1 = score;
                 } else {
-                    obs.inner.push((rel_id, score));
+                    obs.inner.push((relation_id, score));
                 }
             }
             for abs in new_absorbed {
@@ -328,9 +328,9 @@ impl Neuron {
                 }
             }
         }
-        // Keep `inner_index` synchronized for updated `rel_id`s
-        for &(rel_id, score) in new_inner {
-            let list = self.inner_index.entry(rel_id).or_default();
+        // Keep `inner_index` synchronized for updated `relation_id`s
+        for &(relation_id, score) in new_inner {
+            let list = self.inner_index.entry(relation_id).or_default();
             if let Some(slot) = list.iter_mut().find(|(s, v)| *s == id && *v == 0.0) {
                 slot.1 = score;
             } else {
@@ -348,22 +348,22 @@ impl Neuron {
 
     // ── Strength & worth queries ────────────────────────────────────────────
 
-    /// Count raw strength of oriented relation `rel` (`end_a.top.neuron == self.id`) across this neuron's
+    /// Count raw strength of oriented relation `relation` (`end_a.top.neuron == self.id`) across this neuron's
     /// `H` observations, respecting `covered_by` (`None` or `Some(for_func)`).
     /// When `for_func == Some(f)`, applies the Self-Stripping Rule to `snap.end_b` if `f`
     /// already lifted the far endpoint (so relations newly joined onto `f` or advancing cycles of `f`
     /// see their real endpoint history without thrashing, while still dropping cleanly to `0` once
     /// those observations flush out of `H`!).
     /// Each observation contributes `1.0 - best_error` for its best matching edge (`error < 0.5`).
-    pub fn raw_strength_for(&self, rel: &FuncRelation, for_func: Option<NeuronId>) -> f32 {
+    pub fn raw_strength_for(&self, relation: &FuncRelation, for_func: Option<NeuronId>) -> f32 {
         let mut obs_ids: Vec<ObservationId> = Vec::new();
-        let key_direct = (rel.top_b().neuron_id, rel.offset.clone());
+        let key_direct = (relation.top_b().neuron_id, relation.offset.clone());
         if let Some(list) = self.hist_index.get(&key_direct) {
             obs_ids.extend(list.iter().copied());
         }
         if let Some(f_id) = for_func {
-            if f_id != rel.top_b().neuron_id {
-                let key_lifted = (f_id, rel.offset.clone());
+            if f_id != relation.top_b().neuron_id {
+                let key_lifted = (f_id, relation.offset.clone());
                 if let Some(list) = self.hist_index.get(&key_lifted) {
                     for &s in list {
                         if !obs_ids.contains(&s) {
@@ -391,7 +391,7 @@ impl Neuron {
             }
             let mut best_gain = 0.0f32;
             for snap in &row.edges {
-                if let Some(err) = match_oriented(rel, &snap.end_a, &snap.end_b, &snap.offset) {
+                if let Some(err) = match_oriented(relation, &snap.end_a, &snap.end_b, &snap.offset) {
                     let g = 1.0 - err;
                     if g > best_gain {
                         best_gain = g;
@@ -400,7 +400,7 @@ impl Neuron {
                 if let Some(f_id) = for_func {
                     if snap.end_b.len() >= 2 && snap.end_b.last().map_or(false, |tb| tb.neuron_id == f_id) {
                         let stripped_b = &snap.end_b[..snap.end_b.len() - 1];
-                        if let Some(err) = match_oriented(rel, &snap.end_a, stripped_b, &snap.offset) {
+                        if let Some(err) = match_oriented(relation, &snap.end_a, stripped_b, &snap.offset) {
                             let g = 1.0 - err;
                             if g > best_gain {
                                 best_gain = g;
@@ -415,34 +415,34 @@ impl Neuron {
     }
 
     /// Count how many rows of this neuron had `covered_by == None` (uncovered / standalone) and held an
-    /// edge matching `rel` — used for Symmetric Cut-Split bare-edge loss counting.
-    pub fn uncovered_strength(&self, rel: &FuncRelation) -> f32 {
-        self.raw_strength_for(rel, None)
+    /// edge matching `relation` — used for Symmetric Cut-Split bare-edge loss counting.
+    pub fn uncovered_strength(&self, relation: &FuncRelation) -> f32 {
+        self.raw_strength_for(relation, None)
     }
 
     /// Unified **`inside + beside`** `(with, without)` count over this interneuron's last `H` calls.
     ///
     /// For each Call row in `self.history`:
-    /// - If `rel.rel_id` is recorded in `row.inner` (Call ran *after* `rel` joined): sum all hit scores
-    ///   for `rel.rel_id`; if `> 0.0`, add to `with` (multi-lap Calls accumulate hits per lap; stopping after
+    /// - If `relation.relation_id` is recorded in `row.inner` (Call ran *after* `relation` joined): sum all hit scores
+    ///   for `relation.relation_id`; if `> 0.0`, add to `with` (multi-lap Calls accumulate hits per lap; stopping after
     ///   >= 1 lap is never a miss!), else add `1.0` to `without`.
-    /// - Otherwise (Call ran *before* `rel` joined): check `beside` in `row.edges` (stripping `self` off
+    /// - Otherwise (Call ran *before* `relation` joined): check `beside` in `row.edges` (stripping `self` off
     ///   `end_a` at `attach_phase`) and `row.absorbed` (stripping `self` off both ends). If matched with
     ///   `error < 0.5`, add `1.0 - best_err` to `with`, else add `1.0` to `without`.
     pub fn count_inside_beside(
         &self,
-        rel: &FuncRelation,
+        relation: &FuncRelation,
         phase_a: PhaseId,
         phase_b: PhaseId,
-        neighbor_rids: &[RelId],
+        neighbor_relation_ids: &[RelationId],
     ) -> (f32, f32) {
         let mut with = 0.0f32;
         let mut without = 0.0f32;
         for row in &self.history {
             let mut has_inner = false;
             let mut inner_sum = 0.0f32;
-            for &(rid, score) in &row.inner {
-                if rid == rel.rel_id {
+            for &(relation_id, score) in &row.inner {
+                if relation_id == relation.relation_id {
                     has_inner = true;
                     inner_sum += score;
                 }
@@ -456,13 +456,13 @@ impl Neuron {
                 continue;
             }
             // Skip ancient pre-growth calls that ran before the attachment bead existed in this FuncDef.
-            if !neighbor_rids.is_empty()
-                && !row.inner.iter().any(|&(rid, _)| neighbor_rids.contains(&rid))
+            if !neighbor_relation_ids.is_empty()
+                && !row.inner.iter().any(|&(relation_id, _)| neighbor_relation_ids.contains(&relation_id))
             {
                 continue;
             }
             // Pre-join Call: check `beside` (`row.edges` and `row.absorbed`) via Self-Stripping!
-            let best_beside = self.best_beside_match_in_row(row, rel, phase_a, phase_b);
+            let best_beside = self.best_beside_match_in_row(row, relation, phase_a, phase_b);
             if best_beside > 0.0 {
                 with += best_beside;
             } else {
@@ -472,13 +472,13 @@ impl Neuron {
         (with, without)
     }
 
-    /// Best `(1.0 - error)` match for `rel` standing **beside** (or **absorbed** in) `row`, using
+    /// Best `(1.0 - error)` match for `relation` standing **beside** (or **absorbed** in) `row`, using
     /// the Self-Stripping Rule: strip `self.id` from `end_a` (and from `end_b` when an adjacent
     /// Call of `self.id` stands at the opposite end), or from both ends for `absorbed`.
     pub fn best_beside_match_in_row(
         &self,
         row: &Observation,
-        rel: &FuncRelation,
+        relation: &FuncRelation,
         phase_a: PhaseId,
         phase_b: PhaseId,
     ) -> f32 {
@@ -500,12 +500,12 @@ impl Neuron {
             };
 
             if top_a.phase_id == phase_a && (!b_is_self || top_b.unwrap().phase_id == phase_b) {
-                if let Some(err) = match_oriented(rel, stripped_a, stripped_b, &snap.offset) {
+                if let Some(err) = match_oriented(relation, stripped_a, stripped_b, &snap.offset) {
                     best = best.max(1.0 - err);
                 }
             }
             if top_a.phase_id == phase_b && (!b_is_self || top_b.unwrap().phase_id == phase_a) {
-                if let Some(err) = match_oriented(rel, stripped_b, stripped_a, &snap.offset.negated()) {
+                if let Some(err) = match_oriented(relation, stripped_b, stripped_a, &snap.offset.negated()) {
                     best = best.max(1.0 - err);
                 }
             }
@@ -520,12 +520,12 @@ impl Neuron {
             let sa = &snap.end_a[..snap.end_a.len() - 1];
             let sb = &snap.end_b[..snap.end_b.len() - 1];
             if ta.phase_id == phase_a && tb.phase_id == phase_b {
-                if let Some(err) = match_oriented(rel, sa, sb, &snap.offset) {
+                if let Some(err) = match_oriented(relation, sa, sb, &snap.offset) {
                     best = best.max(1.0 - err);
                 }
             }
             if ta.phase_id == phase_b && tb.phase_id == phase_a {
-                if let Some(err) = match_oriented(rel, sb, sa, &snap.offset.negated()) {
+                if let Some(err) = match_oriented(relation, sb, sa, &snap.offset.negated()) {
                     best = best.max(1.0 - err);
                 }
             }
@@ -770,22 +770,22 @@ impl Neuron {
 
     /// Check if any `FuncDef` on this neuron already holds a relation matching `cand` in either
     /// orientation under the Static top gate + per-edge match threshold (`error < 0.5`).
-    pub fn holds_matching_rel(&self, cand: &FuncRelation) -> bool {
+    pub fn holds_matching_relation(&self, cand: &FuncRelation) -> bool {
         let neg_off = cand.offset.negated();
         self.def.as_ref().map_or(false, |def| {
-            def.rels.iter().any(|r| {
+            def.relations.iter().any(|r| {
                 match_oriented(r, &cand.end_a, &cand.end_b, &cand.offset).is_some()
                     || match_oriented(r, &cand.end_b, &cand.end_a, &neg_off).is_some()
             })
         })
     }
 
-    /// Check if `self.history` has any call where `rel` matched either direction (`inside` or `beside`).
-    pub fn has_any_match_in_history(&self, rel: &FuncRelation) -> bool {
+    /// Check if `self.history` has any call where `relation` matched either direction (`inside` or `beside`).
+    pub fn has_any_match_in_history(&self, relation: &FuncRelation) -> bool {
         self.history.iter().any(|row| {
             row.edges
                 .iter()
-                .any(|s| match_snap_either(rel, s).is_some())
+                .any(|s| match_snap_either(relation, s).is_some())
         })
     }
 }
