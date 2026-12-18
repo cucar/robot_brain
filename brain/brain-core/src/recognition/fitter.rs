@@ -11,11 +11,11 @@ use crate::types::*;
 /// Check if all activations in `slots` come from the same single channel.
 fn check_same_channel(thalamus: &Thalamus, board: &Board, slots: &[(ActivationId, PhaseId, u32)]) -> bool {
     let mut ch: Option<Option<ChannelId>> = None;
-    for &(aid, _, _) in slots {
-        let Some(act) = board.act(aid) else {
+    for &(activation_id, _, _) in slots {
+        let Some(activation) = board.activation(activation_id) else {
             return false;
         };
-        let n_ch = thalamus.registry.get(act.neuron_id).and_then(|f| f.channel);
+        let n_ch = thalamus.registry.get(activation.neuron_id).and_then(|f| f.channel);
         if n_ch.is_none() {
             return false;
         }
@@ -28,37 +28,37 @@ fn check_same_channel(thalamus: &Thalamus, board: &Board, slots: &[(ActivationId
     ch.is_some()
 }
 
-/// Find the best active edge touching `from_act` that matches `rel` in the requested direction
-/// (`forward == true`: `from_act` at `end_a`, returns `end_b.top.act`;
-///  `forward == false`: `from_act` at `end_b`, returns `end_a.top.act`),
+/// Find the best active edge touching `from_activation_id` that matches `rel` in the requested direction
+/// (`forward == true`: `from_activation_id` at `end_a`, returns `end_b.top.activation_id`;
+///  `forward == false`: `from_activation_id` at `end_b`, returns `end_a.top.activation_id`),
 /// avoiding any activation in `exclude`.
 fn find_best_matching_edge(
     board: &Board,
-    from_act: ActivationId,
+    from_activation_id: ActivationId,
     rel: &crate::dictionary::FuncRelation,
     forward: bool,
     exclude: &FxHashSet<ActivationId>,
 ) -> Option<(EdgeId, ActivationId, f32)> {
-    let eids = board.edges_by_activation.get(&from_act)?;
+    let edge_ids = board.edges_by_activation.get(&from_activation_id)?;
     let mut best: Option<(EdgeId, ActivationId, f32)> = None;
-    for &eid in eids {
-        let Some(edge) = board.edges.get(&eid) else {
+    for &edge_id in edge_ids {
+        let Some(edge) = board.edges.get(&edge_id) else {
             continue;
         };
         let snap = edge.snapshot();
         let ta = edge.top_a().activation_id;
         let tb = edge.top_b().activation_id;
-        let (other_act, err_opt) = if forward {
-            if ta == from_act {
+        let (other_activation_id, err_opt) = if forward {
+            if ta == from_activation_id {
                 (tb, match_oriented(rel, &snap.end_a, &snap.end_b, &snap.offset))
-            } else if tb == from_act {
+            } else if tb == from_activation_id {
                 (ta, match_oriented(rel, &snap.end_b, &snap.end_a, &snap.offset.negated()))
             } else {
                 continue;
             }
-        } else if tb == from_act {
+        } else if tb == from_activation_id {
             (ta, match_oriented(rel, &snap.end_a, &snap.end_b, &snap.offset))
-        } else if ta == from_act {
+        } else if ta == from_activation_id {
             (tb, match_oriented(rel, &snap.end_b, &snap.end_a, &snap.offset.negated()))
         } else {
             continue;
@@ -66,19 +66,19 @@ fn find_best_matching_edge(
         let Some(err) = err_opt else {
             continue;
         };
-        if exclude.contains(&other_act) {
+        if exclude.contains(&other_activation_id) {
             continue;
         }
         // Other end must be uncovered
-        if board.act(other_act).map_or(true, |a| a.covered_by.is_some()) {
+        if board.activation(other_activation_id).map_or(true, |a| a.covered_by.is_some()) {
             continue;
         }
         let better = match best {
             None => true,
-            Some((beid, _, berr)) => err < berr - 1e-6 || ((err - berr).abs() <= 1e-6 && eid < beid),
+            Some((beid, _, berr)) => err < berr - 1e-6 || ((err - berr).abs() <= 1e-6 && edge_id < beid),
         };
         if better {
-            best = Some((eid, other_act, err));
+            best = Some((edge_id, other_activation_id, err));
         }
     }
     best
@@ -88,10 +88,10 @@ fn find_best_matching_edge(
 fn fit_open_thread(
     thalamus: &Thalamus,
     board: &Board,
-    inter: NeuronId,
+    interneuron_id: NeuronId,
     def: &FuncDef,
     anchor_rel_idx: usize,
-    anchor_eid: EdgeId,
+    anchor_edge_id: EdgeId,
     anchor_a: ActivationId,
     anchor_b: ActivationId,
     anchor_err: f32,
@@ -105,19 +105,19 @@ fn fit_open_thread(
     used.insert(anchor_b);
 
     let mut matched_by_rel: Vec<Option<(EdgeId, f32)>> = vec![None; k];
-    matched_by_rel[anchor_rel_idx] = Some((anchor_eid, anchor_err));
+    matched_by_rel[anchor_rel_idx] = Some((anchor_edge_id, anchor_err));
 
     // Walk backward from `anchor_rel_idx - 1` down to `0`
     for i in (0..anchor_rel_idx).rev() {
         let Some(cur_b) = placed[i + 1] else {
             break;
         };
-        let Some((eid, next_a, err)) = find_best_matching_edge(board, cur_b, &def.rels[i], false, &used) else {
+        let Some((edge_id, next_a, err)) = find_best_matching_edge(board, cur_b, &def.rels[i], false, &used) else {
             break;
         };
         placed[i] = Some(next_a);
         used.insert(next_a);
-        matched_by_rel[i] = Some((eid, err));
+        matched_by_rel[i] = Some((edge_id, err));
     }
 
     // Walk forward from `anchor_rel_idx + 1` up to `k - 1`
@@ -125,18 +125,18 @@ fn fit_open_thread(
         let Some(cur_a) = placed[i] else {
             break;
         };
-        let Some((eid, next_b, err)) = find_best_matching_edge(board, cur_a, &def.rels[i], true, &used) else {
+        let Some((edge_id, next_b, err)) = find_best_matching_edge(board, cur_a, &def.rels[i], true, &used) else {
             break;
         };
         placed[i + 1] = Some(next_b);
         used.insert(next_b);
-        matched_by_rel[i] = Some((eid, err));
+        matched_by_rel[i] = Some((edge_id, err));
     }
 
     let mut slots = Vec::new();
     for (bead_idx, aid_opt) in placed.into_iter().enumerate() {
-        if let Some(aid) = aid_opt {
-            slots.push((aid, def.phases[bead_idx], 0));
+        if let Some(activation_id) = aid_opt {
+            slots.push((activation_id, def.phases[bead_idx], 0));
         }
     }
     let mut matched_edges = Vec::new();
@@ -146,8 +146,8 @@ fn fit_open_thread(
     for (i, m) in matched_by_rel.into_iter().enumerate() {
         let rid = def.rels[i].rel_id;
         match m {
-            Some((eid, err)) => {
-                matched_edges.push((eid, rid, err));
+            Some((edge_id, err)) => {
+                matched_edges.push((edge_id, rid, err));
                 matches += 1.0 - err;
                 misses += err;
             }
@@ -158,7 +158,7 @@ fn fit_open_thread(
         }
     }
     let fit = CandidateFit {
-        inter,
+        interneuron_id,
         extend_call: None,
         same_channel: check_same_channel(thalamus, board, &slots),
         slots,
@@ -174,10 +174,10 @@ fn fit_open_thread(
 fn fit_closed_shape(
     thalamus: &Thalamus,
     board: &Board,
-    inter: NeuronId,
+    interneuron_id: NeuronId,
     def: &FuncDef,
     anchor_rel_idx: usize,
-    anchor_eid: EdgeId,
+    anchor_edge_id: EdgeId,
     anchor_a: ActivationId,
     anchor_b: ActivationId,
     anchor_err: f32,
@@ -193,30 +193,30 @@ fn fit_closed_shape(
     used.insert(anchor_b);
 
     let mut matched_by_rel: Vec<Option<(EdgeId, f32)>> = vec![None; k];
-    matched_by_rel[anchor_rel_idx] = Some((anchor_eid, anchor_err));
+    matched_by_rel[anchor_rel_idx] = Some((anchor_edge_id, anchor_err));
 
     // Helper: check if an active edge exists directly between two already-placed beads `u` and `v` for `rels[r_idx]`
-    let match_between = |u_act: ActivationId, v_act: ActivationId, r_idx: usize| -> Option<(EdgeId, f32)> {
+    let match_between = |u_activation_id: ActivationId, v_activation_id: ActivationId, r_idx: usize| -> Option<(EdgeId, f32)> {
         let rel = &def.rels[r_idx];
-        let eids = board.edges_by_activation.get(&u_act)?;
+        let edge_ids = board.edges_by_activation.get(&u_activation_id)?;
         let mut best: Option<(EdgeId, f32)> = None;
-        for &eid in eids {
-            let Some(edge) = board.edges.get(&eid) else {
+        for &edge_id in edge_ids {
+            let Some(edge) = board.edges.get(&edge_id) else {
                 continue;
             };
             let ta = edge.top_a().activation_id;
             let tb = edge.top_b().activation_id;
             let snap = edge.snapshot();
-            let err_opt = if ta == u_act && tb == v_act {
+            let err_opt = if ta == u_activation_id && tb == v_activation_id {
                 match_oriented(rel, &snap.end_a, &snap.end_b, &snap.offset)
-            } else if tb == u_act && ta == v_act {
+            } else if tb == u_activation_id && ta == v_activation_id {
                 match_oriented(rel, &snap.end_b, &snap.end_a, &snap.offset.negated())
             } else {
                 continue;
             };
             if let Some(err) = err_opt {
-                if best.map_or(true, |(beid, berr)| err < berr - 1e-6 || ((err - berr).abs() <= 1e-6 && eid < beid)) {
-                    best = Some((eid, err));
+                if best.map_or(true, |(beid, berr)| err < berr - 1e-6 || ((err - berr).abs() <= 1e-6 && edge_id < beid)) {
+                    best = Some((edge_id, err));
                 }
             }
         }
@@ -227,23 +227,23 @@ fn fit_closed_shape(
     let mut cur = b1;
     for _ in 1..k {
         let next = (cur + 1) % k;
-        let Some(cur_act) = placed[cur] else {
+        let Some(cur_activation_id) = placed[cur] else {
             break;
         };
-        if let Some(target_act) = placed[next] {
+        if let Some(target_activation_id) = placed[next] {
             if matched_by_rel[cur].is_none() {
-                if let Some((eid, err)) = match_between(cur_act, target_act, cur) {
-                    matched_by_rel[cur] = Some((eid, err));
+                if let Some((edge_id, err)) = match_between(cur_activation_id, target_activation_id, cur) {
+                    matched_by_rel[cur] = Some((edge_id, err));
                 }
             }
             break;
         }
-        let Some((eid, next_act, err)) = find_best_matching_edge(board, cur_act, &def.rels[cur], true, &used) else {
+        let Some((edge_id, next_activation_id, err)) = find_best_matching_edge(board, cur_activation_id, &def.rels[cur], true, &used) else {
             break;
         };
-        placed[next] = Some(next_act);
-        used.insert(next_act);
-        matched_by_rel[cur] = Some((eid, err));
+        placed[next] = Some(next_activation_id);
+        used.insert(next_activation_id);
+        matched_by_rel[cur] = Some((edge_id, err));
         cur = next;
     }
 
@@ -254,21 +254,21 @@ fn fit_closed_shape(
         if matched_by_rel[prev].is_some() {
             break;
         }
-        let Some(cur_act) = placed[cur_back] else {
+        let Some(cur_activation_id) = placed[cur_back] else {
             break;
         };
-        if let Some(prev_act) = placed[prev] {
-            if let Some((eid, err)) = match_between(prev_act, cur_act, prev) {
-                matched_by_rel[prev] = Some((eid, err));
+        if let Some(prev_activation_id) = placed[prev] {
+            if let Some((edge_id, err)) = match_between(prev_activation_id, cur_activation_id, prev) {
+                matched_by_rel[prev] = Some((edge_id, err));
             }
             break;
         }
-        let Some((eid, prev_act, err)) = find_best_matching_edge(board, cur_act, &def.rels[prev], false, &used) else {
+        let Some((edge_id, prev_activation_id, err)) = find_best_matching_edge(board, cur_activation_id, &def.rels[prev], false, &used) else {
             break;
         };
-        placed[prev] = Some(prev_act);
-        used.insert(prev_act);
-        matched_by_rel[prev] = Some((eid, err));
+        placed[prev] = Some(prev_activation_id);
+        used.insert(prev_activation_id);
+        matched_by_rel[prev] = Some((edge_id, err));
         cur_back = prev;
     }
 
@@ -276,8 +276,8 @@ fn fit_closed_shape(
     for i in 0..k {
         if matched_by_rel[i].is_none() {
             if let (Some(u), Some(v)) = (placed[i], placed[(i + 1) % k]) {
-                if let Some((eid, err)) = match_between(u, v, i) {
-                    matched_by_rel[i] = Some((eid, err));
+                if let Some((edge_id, err)) = match_between(u, v, i) {
+                    matched_by_rel[i] = Some((edge_id, err));
                 }
             }
         }
@@ -285,8 +285,8 @@ fn fit_closed_shape(
 
     let mut slots = Vec::new();
     for (bead_idx, aid_opt) in placed.into_iter().enumerate() {
-        if let Some(aid) = aid_opt {
-            slots.push((aid, def.phases[bead_idx], 0));
+        if let Some(activation_id) = aid_opt {
+            slots.push((activation_id, def.phases[bead_idx], 0));
         }
     }
     let mut matched_edges = Vec::new();
@@ -296,8 +296,8 @@ fn fit_closed_shape(
     for (i, m) in matched_by_rel.into_iter().enumerate() {
         let rid = def.rels[i].rel_id;
         match m {
-            Some((eid, err)) => {
-                matched_edges.push((eid, rid, err));
+            Some((edge_id, err)) => {
+                matched_edges.push((edge_id, rid, err));
                 matches += 1.0 - err;
                 misses += err;
             }
@@ -308,7 +308,7 @@ fn fit_closed_shape(
         }
     }
     let fit = CandidateFit {
-        inter,
+        interneuron_id,
         extend_call: None,
         same_channel: check_same_channel(thalamus, board, &slots),
         slots,
@@ -327,48 +327,48 @@ fn fit_closed_shape(
 fn fit_advancing_cycle(
     thalamus: &Thalamus,
     board: &Board,
-    inter: NeuronId,
+    interneuron_id: NeuronId,
     def: &FuncDef,
     anchor_rel_idx: usize,
     anchor_a: ActivationId,
 ) -> Option<CandidateFit> {
     let k = def.rels.len();
     // 1. Rewind backward to the start of the streak
-    let mut start_act = anchor_a;
+    let mut start_activation_id = anchor_a;
     let mut start_bead = anchor_rel_idx;
     let mut back_seen: FxHashSet<ActivationId> = FxHashSet::default();
-    back_seen.insert(start_act);
+    back_seen.insert(start_activation_id);
     for _ in 0..(MAX_LAPS as usize * k) {
         let prev_bead = (start_bead + k - 1) % k;
-        let Some((_, prev_act, _)) = find_best_matching_edge(board, start_act, &def.rels[prev_bead], false, &back_seen) else {
+        let Some((_, prev_activation_id, _)) = find_best_matching_edge(board, start_activation_id, &def.rels[prev_bead], false, &back_seen) else {
             break;
         };
-        start_act = prev_act;
+        start_activation_id = prev_activation_id;
         start_bead = prev_bead;
-        back_seen.insert(start_act);
+        back_seen.insert(start_activation_id);
     }
 
-    // 2. Walk forward from `(start_act, start_bead)`
+    // 2. Walk forward from `(start_activation_id, start_bead)`
     let mut used: FxHashSet<ActivationId> = FxHashSet::default();
-    used.insert(start_act);
-    let mut slots: Vec<(ActivationId, PhaseId, u32)> = vec![(start_act, def.phases[start_bead], 0)];
+    used.insert(start_activation_id);
+    let mut slots: Vec<(ActivationId, PhaseId, u32)> = vec![(start_activation_id, def.phases[start_bead], 0)];
     let mut matched_edges: Vec<(EdgeId, RelId, f32)> = Vec::new();
-    let mut cur_act = start_act;
+    let mut cur_activation_id = start_activation_id;
     let mut cur_bead = start_bead;
     let mut step_count: usize = 0;
 
     for _ in 0..(MAX_LAPS as usize * k) {
         let rel = &def.rels[cur_bead];
-        let Some((eid, next_act, err)) = find_best_matching_edge(board, cur_act, rel, true, &used) else {
+        let Some((edge_id, next_activation_id, err)) = find_best_matching_edge(board, cur_activation_id, rel, true, &used) else {
             break;
         };
-        used.insert(next_act);
-        matched_edges.push((eid, rel.rel_id, err));
+        used.insert(next_activation_id);
+        matched_edges.push((edge_id, rel.rel_id, err));
         step_count += 1;
         cur_bead = (cur_bead + 1) % k;
         let lap = (step_count / k) as u32;
-        slots.push((next_act, def.phases[cur_bead], lap));
-        cur_act = next_act;
+        slots.push((next_activation_id, def.phases[cur_bead], lap));
+        cur_activation_id = next_activation_id;
     }
 
     let mut matches = 0.0f32;
@@ -390,7 +390,7 @@ fn fit_advancing_cycle(
     }
 
     let fit = CandidateFit {
-        inter,
+        interneuron_id,
         extend_call: None,
         same_channel: check_same_channel(thalamus, board, &slots),
         slots,
@@ -406,12 +406,12 @@ fn fit_advancing_cycle(
 /// along active edges touching its current tip (`call.phase_id`, `call.step`).
 /// An advancing cycle also extends under the Calls covering it.
 pub(super) fn fit_extend_live_call(thalamus: &Thalamus, board: &Board, call_id: ActivationId) -> Option<CandidateFit> {
-    let call = board.act(call_id)?;
+    let call = board.activation(call_id)?;
     if call.kind != NeuronKind::Inter {
         return None;
     }
-    let inter = call.neuron_id;
-    let def = thalamus.def_of(inter)?;
+    let interneuron_id = call.neuron_id;
+    let def = thalamus.def_of(interneuron_id)?;
     let k = def.rels.len();
     if k == 0 {
         return None;
@@ -424,7 +424,7 @@ pub(super) fn fit_extend_live_call(thalamus: &Thalamus, board: &Board, call_id: 
         if call.covered_by.is_some() {
             return None;
         }
-        return fit_extend_non_advancing_call(thalamus, board, call_id, inter, def);
+        return fit_extend_non_advancing_call(thalamus, board, call_id, interneuron_id, def);
     }
 
     let cur_bead = def.find_phase_idx(call.phase_id)?;
@@ -438,7 +438,7 @@ pub(super) fn fit_extend_live_call(thalamus: &Thalamus, board: &Board, call_id: 
 
     // The edges of a covered Call stand on the Call that covers it at the apex.
     let apex = board.find_apex(call_id);
-    let eids = board.edges_by_activation.get(&apex)?;
+    let edge_ids = board.edges_by_activation.get(&apex)?;
 
     // Find best active edge touching `call_id` at its tip (`step == call.step`) whose stack, stripped of
     // the Call and of every Call covering it, matches `first_rel`
@@ -446,8 +446,8 @@ pub(super) fn fit_extend_live_call(thalamus: &Thalamus, board: &Board, call_id: 
         f.activation_id == call_id && f.phase_id == call.phase_id && f.step == call.step
     };
     let mut best_first: Option<(EdgeId, ActivationId, f32)> = None;
-    for &eid in eids {
-        let Some(edge) = board.edges.get(&eid) else {
+    for &edge_id in edge_ids {
+        let Some(edge) = board.edges.get(&edge_id) else {
             continue;
         };
         let snap = edge.snapshot();
@@ -455,7 +455,7 @@ pub(super) fn fit_extend_live_call(thalamus: &Thalamus, board: &Board, call_id: 
         let tb = edge.top_b();
         let at_a = edge.a_stack.iter().position(is_at_tip).filter(|&i| i >= 1);
         let at_b = edge.b_stack.iter().position(is_at_tip).filter(|&i| i >= 1);
-        let (other_act, err_opt) = if let Some(i) = at_a {
+        let (other_activation_id, err_opt) = if let Some(i) = at_a {
             let stripped_a = &snap.end_a[..i];
             (tb.activation_id, match_oriented(first_rel, stripped_a, &snap.end_b, &snap.offset))
         } else if let Some(i) = at_b {
@@ -467,32 +467,32 @@ pub(super) fn fit_extend_live_call(thalamus: &Thalamus, board: &Board, call_id: 
         let Some(err) = err_opt else {
             continue;
         };
-        if other_act == call_id || other_act == apex || call.covers.contains(&other_act) {
+        if other_activation_id == call_id || other_activation_id == apex || call.covers.contains(&other_activation_id) {
             continue;
         }
-        if board.act(other_act).map_or(true, |a| a.covered_by.is_some()) {
+        if board.activation(other_activation_id).map_or(true, |a| a.covered_by.is_some()) {
             continue;
         }
         let better = match best_first {
             None => true,
-            Some((beid, _, berr)) => err < berr - 1e-6 || ((err - berr).abs() <= 1e-6 && eid < beid),
+            Some((beid, _, berr)) => err < berr - 1e-6 || ((err - berr).abs() <= 1e-6 && edge_id < beid),
         };
         if better {
-            best_first = Some((eid, other_act, err));
+            best_first = Some((edge_id, other_activation_id, err));
         }
     }
 
-    let (first_eid, mut cur_act, first_err) = best_first?;
+    let (first_eid, mut cur_activation_id, first_err) = best_first?;
     let base_step = call.stretch_count as usize; // index of first new step (survives pruning of older children)
     let is_adv = def.is_advancing_cycle();
 
     let mut used: FxHashSet<ActivationId> = call.covers.iter().copied().collect();
     used.insert(call_id);
-    used.insert(cur_act);
+    used.insert(cur_activation_id);
 
     let mut next_bead = if def.is_cycle { (cur_bead + 1) % k } else { cur_bead + 1 };
     let first_lap = if is_adv { (base_step / k) as u32 } else { 0 };
-    let mut new_slots = vec![(cur_act, def.phases[next_bead], first_lap)];
+    let mut new_slots = vec![(cur_activation_id, def.phases[next_bead], first_lap)];
     let mut matched_edges = vec![(first_eid, first_rel.rel_id, first_err)];
     let mut step_idx = base_step;
 
@@ -502,16 +502,16 @@ pub(super) fn fit_extend_live_call(thalamus: &Thalamus, board: &Board, call_id: 
             break;
         }
         let rel = &def.rels[next_bead];
-        let Some((eid, next_act, err)) = find_best_matching_edge(board, cur_act, rel, true, &used) else {
+        let Some((edge_id, next_activation_id, err)) = find_best_matching_edge(board, cur_activation_id, rel, true, &used) else {
             break;
         };
-        used.insert(next_act);
-        matched_edges.push((eid, rel.rel_id, err));
+        used.insert(next_activation_id);
+        matched_edges.push((edge_id, rel.rel_id, err));
         step_idx += 1;
         next_bead = if def.is_cycle { (next_bead + 1) % k } else { next_bead + 1 };
         let lap = if is_adv { (step_idx / k) as u32 } else { 0 };
-        new_slots.push((next_act, def.phases[next_bead], lap));
-        cur_act = next_act;
+        new_slots.push((next_activation_id, def.phases[next_bead], lap));
+        cur_activation_id = next_activation_id;
     }
 
     let mut matches = 0.0f32;
@@ -522,7 +522,7 @@ pub(super) fn fit_extend_live_call(thalamus: &Thalamus, board: &Board, call_id: 
     }
 
     let fit = CandidateFit {
-        inter,
+        interneuron_id,
         extend_call: Some(call_id),
         same_channel: check_same_channel(thalamus, board, &new_slots),
         slots: new_slots,
@@ -541,32 +541,32 @@ fn fit_extend_non_advancing_call(
     thalamus: &Thalamus,
     board: &Board,
     call_id: ActivationId,
-    inter: NeuronId,
+    interneuron_id: NeuronId,
     def: &FuncDef,
 ) -> Option<CandidateFit> {
-    let call = board.act(call_id)?;
+    let call = board.activation(call_id)?;
     let k = def.rels.len();
-    let eids = board.edges_by_activation.get(&call_id)?;
+    let edge_ids = board.edges_by_activation.get(&call_id)?;
 
     let mut covered_phases: FxHashSet<PhaseId> = FxHashSet::default();
     for &cid in &call.covers {
-        if let Some(parent_state) = board.act(cid).and_then(|a| a.covered_by) {
+        if let Some(parent_state) = board.activation(cid).and_then(|a| a.covered_by) {
             covered_phases.insert(parent_state.phase_id);
         }
     }
     covered_phases.insert(call.phase_id);
 
     // Search all edges touching `call_id` for the best match to a missing forward or backward relation
-    // Tuple: (eid, rel_id, err, other_act, target_bead, going_forward)
+    // Tuple: (edge_id, rel_id, err, other_activation_id, target_bead, going_forward)
     let mut best_first: Option<(EdgeId, RelId, f32, ActivationId, usize, bool)> = None;
-    for &eid in eids {
-        let Some(edge) = board.edges.get(&eid) else {
+    for &edge_id in edge_ids {
+        let Some(edge) = board.edges.get(&edge_id) else {
             continue;
         };
         let snap = edge.snapshot();
         let ta = edge.top_a();
         let tb = edge.top_b();
-        let (call_phase, stripped_call, other_act, other_stack, call_to_other_off) =
+        let (call_phase, stripped_call, other_activation_id, other_stack, call_to_other_off) =
             if ta.activation_id == call_id && snap.end_a.len() >= 2 {
                 (ta.phase_id, &snap.end_a[..snap.end_a.len() - 1], tb.activation_id, &snap.end_b[..], snap.offset.clone())
             } else if tb.activation_id == call_id && snap.end_b.len() >= 2 {
@@ -580,10 +580,10 @@ fn fit_extend_non_advancing_call(
             } else {
                 continue;
             };
-        if other_act == call_id || call.covers.contains(&other_act) {
+        if other_activation_id == call_id || call.covers.contains(&other_activation_id) {
             continue;
         }
-        if board.act(other_act).map_or(true, |a| a.covered_by.is_some()) {
+        if board.activation(other_activation_id).map_or(true, |a| a.covered_by.is_some()) {
             continue;
         }
         let Some(bead_idx) = def.find_phase_idx(call_phase) else {
@@ -599,11 +599,11 @@ fn fit_extend_non_advancing_call(
                     let pick = match best_first {
                         None => true,
                         Some((beid, _, berr, _, _, _)) => {
-                            err < berr - 1e-6 || ((err - berr).abs() <= 1e-6 && eid < beid)
+                            err < berr - 1e-6 || ((err - berr).abs() <= 1e-6 && edge_id < beid)
                         }
                     };
                     if pick {
-                        best_first = Some((eid, rel.rel_id, err, other_act, next_bead, true));
+                        best_first = Some((edge_id, rel.rel_id, err, other_activation_id, next_bead, true));
                     }
                 }
             }
@@ -623,24 +623,24 @@ fn fit_extend_non_advancing_call(
                     let pick = match best_first {
                         None => true,
                         Some((beid, _, berr, _, _, _)) => {
-                            err < berr - 1e-6 || ((err - berr).abs() <= 1e-6 && eid < beid)
+                            err < berr - 1e-6 || ((err - berr).abs() <= 1e-6 && edge_id < beid)
                         }
                     };
                     if pick {
-                        best_first = Some((eid, rel.rel_id, err, other_act, prev_idx, false));
+                        best_first = Some((edge_id, rel.rel_id, err, other_activation_id, prev_idx, false));
                     }
                 }
             }
         }
     }
 
-    let (first_eid, first_rid, first_err, mut cur_act, mut cur_bead, going_forward) = best_first?;
+    let (first_eid, first_rid, first_err, mut cur_activation_id, mut cur_bead, going_forward) = best_first?;
     let mut used: FxHashSet<ActivationId> = call.covers.iter().copied().collect();
     used.insert(call_id);
-    used.insert(cur_act);
+    used.insert(cur_activation_id);
     covered_phases.insert(def.phases[cur_bead]);
 
-    let mut new_slots = vec![(cur_act, def.phases[cur_bead], 0)];
+    let mut new_slots = vec![(cur_activation_id, def.phases[cur_bead], 0)];
     let mut matched_edges = vec![(first_eid, first_rid, first_err)];
 
     // Continue greedily in `going_forward` direction along any additional missing beads
@@ -654,20 +654,20 @@ fn fit_extend_non_advancing_call(
             if covered_phases.contains(&def.phases[next_bead]) {
                 // Check if an edge closes back onto `call_id` at `def.phases[next_bead]`!
                 if let Some((ceid, cerr)) =
-                    find_closing_edge_to_call(board, cur_act, call_id, def.phases[next_bead], rel, true, &matched_edges)
+                    find_closing_edge_to_call(board, cur_activation_id, call_id, def.phases[next_bead], rel, true, &matched_edges)
                 {
                     matched_edges.push((ceid, rel.rel_id, cerr));
                 }
                 break;
             }
-            let Some((eid, next_act, err)) = find_best_matching_edge(board, cur_act, rel, true, &used) else {
+            let Some((edge_id, next_activation_id, err)) = find_best_matching_edge(board, cur_activation_id, rel, true, &used) else {
                 break;
             };
-            used.insert(next_act);
+            used.insert(next_activation_id);
             covered_phases.insert(def.phases[next_bead]);
-            matched_edges.push((eid, rel.rel_id, err));
-            new_slots.push((next_act, def.phases[next_bead], 0));
-            cur_act = next_act;
+            matched_edges.push((edge_id, rel.rel_id, err));
+            new_slots.push((next_activation_id, def.phases[next_bead], 0));
+            cur_activation_id = next_activation_id;
             cur_bead = next_bead;
         } else {
             let prev_idx_opt = if cur_bead > 0 {
@@ -683,20 +683,20 @@ fn fit_extend_non_advancing_call(
             let rel = &def.rels[prev_idx];
             if covered_phases.contains(&def.phases[prev_idx]) {
                 if let Some((ceid, cerr)) =
-                    find_closing_edge_to_call(board, cur_act, call_id, def.phases[prev_idx], rel, false, &matched_edges)
+                    find_closing_edge_to_call(board, cur_activation_id, call_id, def.phases[prev_idx], rel, false, &matched_edges)
                 {
                     matched_edges.push((ceid, rel.rel_id, cerr));
                 }
                 break;
             }
-            let Some((eid, prev_act, err)) = find_best_matching_edge(board, cur_act, rel, false, &used) else {
+            let Some((edge_id, prev_activation_id, err)) = find_best_matching_edge(board, cur_activation_id, rel, false, &used) else {
                 break;
             };
-            used.insert(prev_act);
+            used.insert(prev_activation_id);
             covered_phases.insert(def.phases[prev_idx]);
-            matched_edges.push((eid, rel.rel_id, err));
-            new_slots.push((prev_act, def.phases[prev_idx], 0));
-            cur_act = prev_act;
+            matched_edges.push((edge_id, rel.rel_id, err));
+            new_slots.push((prev_activation_id, def.phases[prev_idx], 0));
+            cur_activation_id = prev_activation_id;
             cur_bead = prev_idx;
         }
     }
@@ -708,7 +708,7 @@ fn fit_extend_non_advancing_call(
         misses += err;
     }
     let fit = CandidateFit {
-        inter,
+        interneuron_id,
         extend_call: Some(call_id),
         same_channel: check_same_channel(thalamus, board, &new_slots),
         slots: new_slots,
@@ -720,30 +720,30 @@ fn fit_extend_non_advancing_call(
     if fit.is_eligible() { Some(fit) } else { None }
 }
 
-/// Find an active edge connecting uncovered `from_act` back to `call_id` at `target_phase`
+/// Find an active edge connecting uncovered `from_activation_id` back to `call_id` at `target_phase`
 /// (stripping `call_id` off the call's end) to complete a closed shape's closing relation.
 fn find_closing_edge_to_call(
     board: &Board,
-    from_act: ActivationId,
+    from_activation_id: ActivationId,
     call_id: ActivationId,
     target_phase: PhaseId,
     rel: &crate::dictionary::FuncRelation,
     forward: bool,
     already_used: &[(EdgeId, RelId, f32)],
 ) -> Option<(EdgeId, f32)> {
-    let eids = board.edges_by_activation.get(&from_act)?;
+    let edge_ids = board.edges_by_activation.get(&from_activation_id)?;
     let mut best: Option<(EdgeId, f32)> = None;
-    for &eid in eids {
-        if already_used.iter().any(|&(u, _, _)| u == eid) {
+    for &edge_id in edge_ids {
+        if already_used.iter().any(|&(u, _, _)| u == edge_id) {
             continue;
         }
-        let Some(edge) = board.edges.get(&eid) else {
+        let Some(edge) = board.edges.get(&edge_id) else {
             continue;
         };
         let snap = edge.snapshot();
         let ta = edge.top_a();
         let tb = edge.top_b();
-        let err_opt = if ta.activation_id == from_act
+        let err_opt = if ta.activation_id == from_activation_id
             && tb.activation_id == call_id
             && tb.phase_id == target_phase
             && snap.end_b.len() >= 2
@@ -754,7 +754,7 @@ fn find_closing_edge_to_call(
             } else {
                 match_oriented(rel, sb, &snap.end_a, &snap.offset.negated())
             }
-        } else if tb.activation_id == from_act
+        } else if tb.activation_id == from_activation_id
             && ta.activation_id == call_id
             && ta.phase_id == target_phase
             && snap.end_a.len() >= 2
@@ -769,8 +769,8 @@ fn find_closing_edge_to_call(
             continue;
         };
         if let Some(err) = err_opt {
-            if best.map_or(true, |(be, berr)| err < berr - 1e-6 || ((err - berr).abs() <= 1e-6 && eid < be)) {
-                best = Some((eid, err));
+            if best.map_or(true, |(be, berr)| err < berr - 1e-6 || ((err - berr).abs() <= 1e-6 && edge_id < be)) {
+                best = Some((edge_id, err));
             }
         }
     }
@@ -778,20 +778,20 @@ fn find_closing_edge_to_call(
 }
 
 /// Recognition Finding & Fitting:
-/// Given active `EdgeId`s to probe (or restricted to one newly created `only_inter`),
+/// Given active `EdgeId`s to probe (or restricted to one newly created `only_interneuron_id`),
 /// find all eligible deduplicated `CandidateFit`s on the board.
 pub fn find_and_fit(
     thalamus: &Thalamus,
     board: &Board,
     edge_ids: &[EdgeId],
-    only_inter: Option<NeuronId>,
+    only_interneuron_id: Option<NeuronId>,
 ) -> Vec<CandidateFit> {
-    // Deduplication key: `(inter, extend_call, sorted_act_ids)`
+    // Deduplication key: `(interneuron_id, extend_call, sorted_activation_ids)`
     let mut best_by_key: FxHashMap<(NeuronId, Option<ActivationId>, Vec<ActivationId>), CandidateFit> = FxHashMap::default();
     let mut record = |fit: CandidateFit| {
         let mut activations: Vec<ActivationId> = fit.slots.iter().map(|&(a, _, _)| a).collect();
         activations.sort_unstable();
-        let key = (fit.inter, fit.extend_call, activations);
+        let key = (fit.interneuron_id, fit.extend_call, activations);
         let replace = match best_by_key.get(&key) {
             None => true,
             Some(old) => {
@@ -805,11 +805,11 @@ pub fn find_and_fit(
     };
 
     let mut checked_live_calls: FxHashSet<ActivationId> = FxHashSet::default();
-    // Avoid fitting the exact same `(inter, rel_idx, edge_id)` multiple times
+    // Avoid fitting the exact same `(interneuron_id, rel_idx, edge_id)` multiple times
     let mut checked_anchors: FxHashSet<(NeuronId, usize, EdgeId)> = FxHashSet::default();
 
-    for &eid in edge_ids {
-        let Some(edge) = board.edges.get(&eid) else {
+    for &edge_id in edge_ids {
+        let Some(edge) = board.edges.get(&edge_id) else {
             continue;
         };
         let ta = edge.top_a();
@@ -819,10 +819,10 @@ pub fn find_and_fit(
         // 1. Self-Stripping live-Call notifications: the Call on top of each end, and every
         //    covered Call beneath it, which extends under its cover when it is an advancing cycle.
         for frame in edge.a_stack.iter().chain(edge.b_stack.iter()) {
-            let Some(act) = board.act(frame.activation_id) else {
+            let Some(activation) = board.activation(frame.activation_id) else {
                 continue;
             };
-            if act.kind != NeuronKind::Inter || !only_inter.map_or(true, |o| o == act.neuron_id) {
+            if activation.kind != NeuronKind::Inter || !only_interneuron_id.map_or(true, |o| o == activation.neuron_id) {
                 continue;
             }
             if !checked_live_calls.insert(frame.activation_id) {
@@ -834,36 +834,36 @@ pub fn find_and_fit(
         }
 
         // 2. Outgoing `listeners` lookup from BOTH ends (`+offset` from `a`, `-offset` from `b`)
-        let mut candidate_inters: Vec<NeuronId> = Vec::new();
-        if let Some(only) = only_inter {
-            candidate_inters.push(only);
+        let mut candidate_interneuron_ids: Vec<NeuronId> = Vec::new();
+        if let Some(only) = only_interneuron_id {
+            candidate_interneuron_ids.push(only);
         } else {
             if let Some(na) = thalamus.neuron(ta.neuron_id) {
                 if let Some(list) = na.listeners.get(&(tb.neuron_id, edge.offset.clone())) {
-                    candidate_inters.extend(list.iter().copied());
+                    candidate_interneuron_ids.extend(list.iter().copied());
                 }
             }
             if let Some(nb) = thalamus.neuron(tb.neuron_id) {
                 if let Some(list) = nb.listeners.get(&(ta.neuron_id, edge.offset.negated())) {
-                    candidate_inters.extend(list.iter().copied());
+                    candidate_interneuron_ids.extend(list.iter().copied());
                 }
             }
-            candidate_inters.sort_unstable();
-            candidate_inters.dedup();
+            candidate_interneuron_ids.sort_unstable();
+            candidate_interneuron_ids.dedup();
         }
 
-        for inter in candidate_inters {
-            if !thalamus.registry.is_alive(inter) {
+        for interneuron_id in candidate_interneuron_ids {
+            if !thalamus.registry.is_alive(interneuron_id) {
                 continue;
             }
-            let Some(def) = thalamus.def_of(inter) else {
+            let Some(def) = thalamus.def_of(interneuron_id) else {
                 continue;
             };
             if def.is_empty() {
                 continue;
             }
             for (r_idx, rel) in def.rels.iter().enumerate() {
-                if !checked_anchors.insert((inter, r_idx, eid)) {
+                if !checked_anchors.insert((interneuron_id, r_idx, edge_id)) {
                     continue;
                 }
                 // Try matching forward (`ta -> tb`, `+offset`) and reversed (`tb -> ta`, `-offset`)
@@ -874,13 +874,13 @@ pub fn find_and_fit(
                 if let Some(err) = match_oriented(rel, &snap.end_b, &snap.end_a, &snap.offset.negated()) {
                     attempts.push((tb.activation_id, ta.activation_id, err));
                 }
-                for (a_act, b_act, err) in attempts {
+                for (a_activation_id, b_activation_id, err) in attempts {
                     let fit_opt = if !def.is_cycle {
-                        fit_open_thread(thalamus, board, inter, def, r_idx, eid, a_act, b_act, err)
+                        fit_open_thread(thalamus, board, interneuron_id, def, r_idx, edge_id, a_activation_id, b_activation_id, err)
                     } else if def.is_closed_shape() {
-                        fit_closed_shape(thalamus, board, inter, def, r_idx, eid, a_act, b_act, err)
+                        fit_closed_shape(thalamus, board, interneuron_id, def, r_idx, edge_id, a_activation_id, b_activation_id, err)
                     } else {
-                        fit_advancing_cycle(thalamus, board, inter, def, r_idx, a_act)
+                        fit_advancing_cycle(thalamus, board, interneuron_id, def, r_idx, a_activation_id)
                     };
                     if let Some(fit) = fit_opt {
                         record(fit);

@@ -96,12 +96,25 @@ function readSeries(settings) {
 }
 
 /**
+ * Read YYYY-MM-DD bar timestamps for a symbol from its JSON file if present, sliced to match `readHistory`.
+ */
+function readDates(folder, symbol, { offset, holdout, maxFrames }) {
+	const jsonPath = path.join(folder, `${symbol}.json`);
+	if (!fs.existsSync(jsonPath)) return [];
+	let bars = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+	bars = bars.slice(offset, bars.length - holdout);
+	if (maxFrames !== null) bars = bars.slice(0, maxFrames + 1);
+	return bars.map(bar => (bar.Timestamp || '').slice(0, 10));
+}
+
+/**
  * The seq mode's series: each stock's history, one cycle the whole sequence.
  */
 function readSequence(settings) {
 	const histories = settings.symbols.map(symbol => readHistory(settings.folder, symbol, settings));
 	const series = settings.symbols.map((symbol, i) => ({ name: symbol, moves: histories[i].moves, volumes: histories[i].volumes, filled: histories[i].filled }));
-	return { series, prices: histories.map(h => h.prices), cycle: series[0].moves.length };
+	const dates = readDates(settings.folder, settings.symbols[0], settings);
+	return { series, prices: histories.map(h => h.prices), dates, cycle: series[0].moves.length };
 }
 
 /* ---------- Small helpers ---------- */
@@ -247,12 +260,14 @@ export class LapChannelsJob extends Job {
 		this.mode = settings.mode;
 		this.isLapMode = this.mode.startsWith('lap');
 		this.showAllFour = settings.all4;
-		const { series, prices, cycle } = readSeries(settings);
+		const { series, prices, dates, cycle } = readSeries(settings);
 		this.series = series;
 		this.prices = prices ?? [];
+		this.dates = dates ?? [];
 		this.cycle = cycle;
 		this.cycles = settings.cycles;
 		this.reportEvery = settings.every;
+		this.daily = Boolean(settings.daily);
 		// how many activations a neuron remembers, 256 where the job names none
 		this.historyDepth = settings.historyDepth ?? 256;
 		// the stocks given a volume channel: with volume on, those whose data has volume
@@ -407,8 +422,17 @@ export class LapChannelsJob extends Job {
 		const prices = this.prices.map(p => p[at]);
 		if (this.lastActions.some(a => a !== null)) this.trader.trade(this.lastActions, this.estimates, prices);
 		this.trader.recordValue(prices);
+		if (this.daily) this.printDaily(k, at, prices);
 		if (this.reportEvery > 0 && at % this.reportEvery === 0) this.printProgress(k, prices);
 		if (at === this.cycle) this.printTraderLap(k, prices);
+	}
+
+	/**
+	 * Per-day portfolio summary line (when `--daily` is enabled): date, frame, held positions, cash, equity, P&L, and trades.
+	 */
+	printDaily(k, at, prices) {
+		const date = this.dates[at] || `bar-${at}`;
+		console.log(`TRADER day ${date} | frame ${k + 1} | ${this.trader.readSummaryTail(prices)} | trades ${this.trader.trades}`);
 	}
 
 	/**
@@ -444,6 +468,9 @@ export class LapChannelsJob extends Job {
 		const sharpe = this.trader.readSharpe();
 		const signed = (value, decimals) => `${value >= 0 ? '+' : ''}${formatFixed(value, decimals)}`;
 		console.log(`TRADER lap ${Math.floor(k / this.cycle) + 1} | net profit $${formatFixed(profit, 2)} | ROI ${signed(roi, 2)}% | ${signed(perFrame, 6)}%/frame | Sharpe ${sharpe === null ? '-' : formatFixed(sharpe, 2)} | transaction cost $${formatFixed(this.trader.costPaid, 2)} | trades ${this.trader.trades}`);
+		for (const y of this.trader.summarizeByYear(this.dates)) {
+			console.log(`TRADER year ${y.year} | equity $${formatFixed(y.endEquity, 2)} | P&L ${signed(y.profit, 2)} | ROI ${signed(y.roi, 2)}% | Sharpe ${y.sharpe === null ? '-' : formatFixed(y.sharpe, 2)} | max DD ${formatFixed(y.maxDrawdown, 2)}%`);
+		}
 	}
 
 	/**

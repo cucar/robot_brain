@@ -55,10 +55,10 @@ impl Thalamus {
         self.regions[r].get_mut(id)
     }
 
-    /// Register all `listeners` and `used_by` entries for interneuron `inter_id`'s current `def`.
-    pub fn register_interneuron_indexes(&mut self, inter_id: NeuronId) {
+    /// Register all `listeners` and `used_by` entries for interneuron `interneuron_id`'s current `def`.
+    pub fn register_interneuron_indexes(&mut self, interneuron_id: NeuronId) {
         let (listener_edges, used_refs) = {
-            let Some(n) = self.neuron(inter_id) else {
+            let Some(n) = self.neuron(interneuron_id) else {
                 return;
             };
             let mut l_edges: Vec<(NeuronId, NeuronId, Offset)> = Vec::new();
@@ -85,34 +85,34 @@ impl Thalamus {
         };
         for (src, dst, off) in listener_edges {
             if let Some(n) = self.neuron_mut(src) {
-                n.add_listener(dst, off, inter_id);
+                n.add_listener(dst, off, interneuron_id);
             }
         }
         for (ref_n, depth) in used_refs {
             if let Some(n) = self.neuron_mut(ref_n) {
-                n.add_used_by(inter_id, depth);
+                n.add_used_by(interneuron_id, depth);
             }
         }
     }
 
-    /// Remove all `listeners` and `used_by` entries pointing to `inter_id` across all living neurons.
-    /// Typically followed by `register_interneuron_indexes(inter_id)` when `inter_id.def` mutated.
-    pub fn unregister_interneuron_indexes(&mut self, inter_id: NeuronId) {
+    /// Remove all `listeners` and `used_by` entries pointing to `interneuron_id` across all living neurons.
+    /// Typically followed by `register_interneuron_indexes(interneuron_id)` when `interneuron_id.def` mutated.
+    pub fn unregister_interneuron_indexes(&mut self, interneuron_id: NeuronId) {
         self.dispatch_living(|n| {
-            n.remove_listener_inter(inter_id);
-            n.remove_used_by(inter_id);
+            n.remove_listener_interneuron(interneuron_id);
+            n.remove_used_by(interneuron_id);
         });
     }
 
-    /// Synchronize `listeners` and `used_by` after mutating `inter_id.def`.
-    pub fn sync_interneuron_indexes(&mut self, inter_id: NeuronId, old_refs: &[NeuronId]) {
+    /// Synchronize `listeners` and `used_by` after mutating `interneuron_id.def`.
+    pub fn sync_interneuron_indexes(&mut self, interneuron_id: NeuronId, old_refs: &[NeuronId]) {
         for &old_n in old_refs {
             if let Some(n) = self.neuron_mut(old_n) {
-                n.remove_listener_inter(inter_id);
-                n.remove_used_by(inter_id);
+                n.remove_listener_interneuron(interneuron_id);
+                n.remove_used_by(interneuron_id);
             }
         }
-        self.register_interneuron_indexes(inter_id);
+        self.register_interneuron_indexes(interneuron_id);
     }
 
     /// List all living interneurons (in ascending `NeuronId` order) that hold a `FuncDef`.
@@ -204,15 +204,15 @@ impl Thalamus {
 
     // ── Batch operations ────────────────────────────────────────────────────
 
-    /// Hand a batch of observations `(neuron_id, (observation_id, act_id, phase, edges))` to
-    /// their owning neurons in parallel, returning `(act_id, ObservationId)` for each one.
+    /// Hand a batch of observations `(neuron_id, (observation_id, activation_id, phase, edges))` to
+    /// their owning neurons in parallel, returning `(activation_id, ObservationId)` for each one.
     pub fn observe(
         &mut self,
         observations: Vec<(NeuronId, (Option<ObservationId>, ActivationId, PhaseId, Vec<EdgeSnapshot>))>,
     ) -> Vec<(ActivationId, ObservationId)> {
-        self.dispatch(observations, |n, (observation_id, act_id, phase, edges)| {
-            let id = n.observe(observation_id, act_id, phase, edges, Vec::new(), Vec::new());
-            (act_id, id)
+        self.dispatch(observations, |n, (observation_id, activation_id, phase, edges)| {
+            let id = n.observe(observation_id, activation_id, phase, edges, Vec::new(), Vec::new());
+            (activation_id, id)
         })
     }
 

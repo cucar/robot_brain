@@ -81,11 +81,11 @@ inference SPY: right 217 of 239 | every bar right from cycle 19
 
 | command | right | of | every bar right from lap | functions |
 |---|---|---|---|---|
-| `--mode two --laps 10` (KGC, GLD) | KGC 106, GLD 85 | 118 each | 8, never | 9 |
-| `--mode lap --laps 30` (A +1 −2 −3 +2 +3 −1, B +2 +1 −1 −3 +3 −2) | A 172, B 168 | 179 each | 29, 5 | 10 |
-| `--mode lap65 --laps 12` (A on six bars, B on five: they repeat together every 30) | A 305, B 305 | 359 each | never, never | 32 |
-| `--mode three --laps 100` | KGC 1181, GLD 1184, SPY 1167 | 1199 each | 68, 40, 91 | 13 |
-| `--mode three4 --laps 100 --all4` | KGC 1186, GLD 1169, SPY 1148, Q 1186 | 1199 each | 86, 81, 95, 53 | 17 |
+| `--mode two --laps 10` (KGC, GLD) | KGC 106, GLD 82 | 118 each | 8, never | 9 |
+| `--mode lap --laps 30` (A +1 −2 −3 +2 +3 −1, B +2 +1 −1 −3 +3 −2) | A 176, B 169 | 179 each | 3, 12 | 3 |
+| `--mode lap65 --laps 12` (A on six bars, B on five: they repeat together every 30) | A 313, B 324 | 359 each | never, never | 31 |
+| `--mode three --laps 100` | KGC 1183, GLD 1175, SPY 1157 | 1199 each | 54, 69, 61 | 17 |
+| `--mode three4 --laps 100 --all4` | KGC 1175, GLD 1171, SPY 1149, Q 1183 | 1199 each | 72, 54, 96, 67 | 24 |
 
 ---
 
@@ -103,14 +103,14 @@ node apps/stocks/jobs/test.js --symbols SO,VALE,STLD,GOOGL,MU,PLTR,UUUU,PFE,CRM,
 
 **Expected output** (the end of the lap):
 ```
-TRADER lap 1 | net profit $-3545.71 | ROI -23.64% | -0.026965%/frame | Sharpe -0.29 | transaction cost $3917.58 | trades 4296
-CYCLE 1 | neurons 1207 | functions 1147 | highest call level in the cycle 3 | the dictionary last changed at frame 1000 | right SO 49.75%, VALE 51.25%, STLD 49.15%, GOOGL 50.05%, MU 50.15%, PLTR 0.00%, UUUU 58.37%, PFE 54.45%, CRM 48.95%, HAL 52.95% | net profit $-3545.71, ROI -23.64% (4296 trades)
+TRADER lap 1 | net profit $11827.01 | ROI +78.85% | +0.058153%/frame | Sharpe 0.23 | transaction cost $5194.02 | trades 4300
+CYCLE 1 | neurons 1099 | functions 1039 | highest call level in the cycle 4 | the dictionary last changed at frame 999 | right SO 51.65%, VALE 51.75%, STLD 48.95%, GOOGL 52.95%, MU 52.75%, PLTR 0.00%, UUUU 56.46%, PFE 50.25%, CRM 50.35%, HAL 52.05% | net profit $11827.01, ROI 78.85% (4300 trades)
 ```
 
-**In one pass, the brain does not predict the next day's move.** Overall accuracy is `51.21%` (every active stock is
-around 49–58%; PLTR was not listed during 2005–2008). Net profit climbed to `+$11,219.33` at frame 600 (`+$8,826.77` at
-frame 900) before dropping to `-$3,545.71` (ROI `-23.64%`, Sharpe `-0.29`) during the 2008 crash in frames 900–1000. The
-1,000-frame run takes about 4½ minutes (`276s`).
+**In one pass, the brain does not predict the next day's move.** Overall accuracy is `51.59%` (every active stock is
+around 49–56%; PLTR was not listed during 2005–2008). Net profit climbed to `+$29,334.06` at frame 900 before ending at
+`+$11,827.01` (ROI `+78.85%`, Sharpe `0.23`) through the 2008 crash in frames 900–1000. The 1,000-frame run takes about
+4¾ minutes (`282s`).
 
 The ride is rough. The portfolio holds three stocks on 84% of the bars, nearly always fully invested, with no cash
 cushion:
@@ -184,18 +184,14 @@ node apps/stocks/jobs/test.js --symbols KGC,GOLD,SPY --episodes 5 --volume
 
 | lap | right KGC | right GOLD | right SPY | Sharpe | functions |
 |---|---|---|---|---|---|
-| 1 | 52.64% | 50.74% | 53.50% | 0.26 | 799 |
-| 2 | 54.94% | 56.65% | 56.37% | 1.64 | 1,257 |
-| 3 | 62.44% | 64.72% | 62.42% | 3.95 | 1,655 |
-| 4 | 67.09% | 73.22% | 67.73% | 5.46 | 2,320 |
-| 5 | 72.38% | 78.40% | 72.19% | 6.51 | 2,824 |
+| 1 | 52.42% | 50.74% | 52.81% | 0.67 | 773 |
 
-**Note (known regression on current Wavefront core):** This benchmark is still below the previous build
-(`83.51% / 86.08% / 81.87%`, Sharpe `8.77`, `4,576` functions in ~6 min). Here the dictionary grows steadily
-(`799 → 2,824` functions) and accuracy climbs to `72–78%` by lap 5 (Sharpe `6.51`), with runtime around 50 minutes due
-to the open temporal/learning issues tracked in [algorithm-updates.md](algorithm-updates.md), [bugs.md](bugs.md), and
-[performance.md](performance.md). GOLD is graded only on its real bars, 15,233 over the five laps, against 26,864 for
-KGC and SPY.
+**Note (pending full 5-lap re-record after performance fixes):** `three-stocks-5-laps` changed under immediate Join
+covering (Lap 1: `773` functions, net profit `$15,890,214.79`, ROI `+105,934.77%`, Sharpe `0.67`, `5,515` trades; 20 of
+22 calendar years positive). Only Lap 1 was recorded here because the full 5-lap run (~50 minutes) was not completed;
+`docs/benchmarks/output/three-stocks-5-laps.out` still holds the previous build's 5-lap output and will be re-recorded
+together with the non-benchmark runs after the learning performance fixes in [performance.md](performance.md). GOLD is
+graded only on its real bars, 15,233 over the five laps, against 26,864 for KGC and SPY.
 
 Without `--volume` the fifth lap ends at 62.44%, 62.85% and 61.25%, with 1,210 functions, in about 9¼ minutes. The
 volume gives the brain more to tell one day from another, and it memorizes the history faster.

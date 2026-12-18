@@ -238,7 +238,7 @@ impl JsBrain {
         brain
             .get_dictionary_entries()
             .iter()
-            .flat_map(|e| [e.inter as f64, stamp_def(e.inter, &e.def)])
+            .flat_map(|e| [e.interneuron_id as f64, stamp_def(e.interneuron_id, &e.def)])
             .collect()
     }
 
@@ -247,11 +247,11 @@ impl JsBrain {
         let brain = self.inner.borrow();
         let activation_dim_count = brain.activation_dimensions.len();
         ids.into_iter()
-            .filter_map(|inter| {
-                let def = brain.def_of(inter)?;
+            .filter_map(|interneuron_id| {
+                let def = brain.def_of(interneuron_id)?;
                 let entry = DictionaryEntry {
-                    inter,
-                    description: def.describe(inter, activation_dim_count),
+                    interneuron_id,
+                    description: def.describe(interneuron_id, activation_dim_count),
                     def: def.clone(),
                 };
                 Some(describe_function_entry(&entry, activation_dim_count))
@@ -335,7 +335,7 @@ impl JsBrain {
         let board = brain.get_board();
         let mut counts = ApexCounts { calls: 0, events: 0, actions: 0 };
         if let Some(last) = board.frames.back() {
-            let on_apex = |aid: &ActivationId| board.act(*aid).map_or(false, |a| a.on_apex());
+            let on_apex = |activation_id: &ActivationId| board.activation(*activation_id).map_or(false, |a| a.on_apex());
             counts.events = last.events.iter().chain(&last.inferred_events).filter(|a| on_apex(a)).count() as u32;
             counts.actions = last.actions.iter().chain(&last.inferred_actions).filter(|a| on_apex(a)).count() as u32;
             counts.calls = last.calls.iter().filter(|a| on_apex(a)).count() as u32;

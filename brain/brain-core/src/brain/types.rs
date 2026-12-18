@@ -37,7 +37,7 @@ pub struct FrameStats {
 /// One living function entry exported for inspection & N-API serialization.
 #[derive(Clone, Debug)]
 pub struct DictionaryEntry {
-    pub inter: NeuronId,
+    pub interneuron_id: NeuronId,
     pub def: FuncDef,
     pub description: String,
 }
@@ -45,7 +45,7 @@ pub struct DictionaryEntry {
 /// Snapshot of one strong apex activation standing at a frame.
 #[derive(Clone)]
 pub(crate) struct ApexEntry {
-    pub(crate) neuron: NeuronId,
+    pub(crate) neuron_id: NeuronId,
     pub(crate) phase: PhaseId,
     pub(crate) kind: NeuronKind,
     pub(crate) activation_dimensions: ActivationDimensions,

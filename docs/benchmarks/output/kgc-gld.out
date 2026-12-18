@@ -2,13 +2,13 @@ two: 10 cycles of 12 bars
   KGC moves per cycle: DUDUDUUDUDUU
   GLD moves per cycle: UDDDDDDUDDUU
 CYCLE 1 | neurons 10 | functions 2 | highest call level in the cycle 1 | the dictionary last changed at frame 9 | right KGC 60.00%, GLD 60.00%
-CYCLE 2 | neurons 11 | functions 3 | highest call level in the cycle 2 | the dictionary last changed at frame 15 | right KGC 83.33%, GLD 50.00%
+CYCLE 2 | neurons 11 | functions 3 | highest call level in the cycle 2 | the dictionary last changed at frame 15 | right KGC 83.33%, GLD 41.67%
 CYCLE 3 | neurons 13 | functions 5 | highest call level in the cycle 2 | the dictionary last changed at frame 27 | right KGC 83.33%, GLD 33.33%
 CYCLE 4 | neurons 14 | functions 6 | highest call level in the cycle 3 | the dictionary last changed at frame 46 | right KGC 75.00%, GLD 66.67%
 CYCLE 5 | neurons 16 | functions 8 | highest call level in the cycle 3 | the dictionary last changed at frame 58 | right KGC 100.00%, GLD 83.33%
 CYCLE 6 | neurons 16 | functions 8 | highest call level in the cycle 4 | the dictionary last changed at frame 70 | right KGC 100.00%, GLD 91.67%
-CYCLE 7 | neurons 17 | functions 9 | highest call level in the cycle 3 | the dictionary last changed at frame 84 | right KGC 91.67%, GLD 66.67%
-CYCLE 8 | neurons 16 | functions 8 | highest call level in the cycle 3 | the dictionary last changed at frame 96 | right KGC 100.00%, GLD 91.67%
+CYCLE 7 | neurons 17 | functions 9 | highest call level in the cycle 3 | the dictionary last changed at frame 84 | right KGC 91.67%, GLD 58.33%
+CYCLE 8 | neurons 16 | functions 8 | highest call level in the cycle 3 | the dictionary last changed at frame 96 | right KGC 100.00%, GLD 83.33%
 CYCLE 9 | neurons 16 | functions 8 | highest call level in the cycle 3 | the dictionary last changed at frame 96 | right KGC 100.00%, GLD 91.67%
 CYCLE 10 | neurons 17 | functions 9 | highest call level in the cycle 3 | the dictionary last changed at frame 111 | right KGC 100.00%, GLD 83.33%
 inference KGC: right 106 of 118 | every bar right from cycle 8
@@ -22,15 +22,15 @@ inference KGC: right 106 of 118 | every bar right from cycle 8
   KGC cycle  8: RRRRRRRRRRRR
   KGC cycle  9: RRRRRRRRRRRR
   KGC cycle 10: RRRRRRRRRRRR
-inference GLD: right 85 of 118 | every bar right from cycle never
+inference GLD: right 82 of 118 | every bar right from cycle never
   GLD cycle  1: --RRRRWRRWWW
-  GLD cycle  2: RWWRWWWRRRWR
+  GLD cycle  2: RWWRWWWRRWWR
   GLD cycle  3: RWWWWWRRRWWW
   GLD cycle  4: RRWRWRWRRRRW
   GLD cycle  5: RRRWRRRRRRRW
   GLD cycle  6: RRRRRRRWRRRR
-  GLD cycle  7: RRWWWRRRRRRW
-  GLD cycle  8: RRRWRRRRRRRR
+  GLD cycle  7: RRWWWRRRRWRW
+  GLD cycle  8: RRRWRRRRRRRW
   GLD cycle  9: RRRWRRRRRRRR
   GLD cycle 10: RRRWRRWRRRRR
 recognition: 9 functions | the dictionary last changed at frame 111

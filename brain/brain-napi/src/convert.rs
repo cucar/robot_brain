@@ -140,7 +140,7 @@ pub(crate) fn describe_function_entry(entry: &DictionaryEntry, activation_dim_co
     let nodes = def_nodes(&entry.def);
     let origin = nodes.first().copied();
     FunctionOut {
-        id: entry.inter,
+        id: entry.interneuron_id,
         description: entry.description.clone(),
         nodes,
         relations: entry
@@ -149,15 +149,15 @@ pub(crate) fn describe_function_entry(entry: &DictionaryEntry, activation_dim_co
             .iter()
             .map(|r| describe_func_relation(r, activation_dim_count))
             .collect(),
-        interneuron: Some(entry.inter),
+        interneuron: Some(entry.interneuron_id),
         is_cycle: entry.def.is_cycle,
         origin,
     }
 }
 
-pub(crate) fn stamp_def(inter: NeuronId, def: &FuncDef) -> f64 {
+pub(crate) fn stamp_def(interneuron_id: NeuronId, def: &FuncDef) -> f64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    std::hash::Hash::hash(&(inter, &def.rels, &def.phases, def.is_cycle), &mut hasher);
+    std::hash::Hash::hash(&(interneuron_id, &def.rels, &def.phases, def.is_cycle), &mut hasher);
     (std::hash::Hasher::finish(&hasher) & ((1u64 << 52) - 1)) as f64
 }
 
@@ -171,8 +171,8 @@ pub(crate) fn build_ref_map(board: &Board) -> FxHashMap<ActivationId, ActRefOut>
             .chain(&f.inferred_events)
             .chain(&f.inferred_actions)
             .chain(&f.calls);
-        for (idx, &aid) in all.enumerate() {
-            map.insert(aid, ActRefOut { frame: f.no, index: idx as u32 });
+        for (idx, &activation_id) in all.enumerate() {
+            map.insert(activation_id, ActRefOut { frame: f.no, index: idx as u32 });
         }
     }
     map
@@ -204,14 +204,14 @@ pub(crate) fn describe_activation(
         board
             .edges_by_activation
             .get(&a.id)
-            .map(|eids| {
-                eids.iter()
-                    .filter_map(|&eid| {
-                        let e = board.edge(eid)?;
-                        let (other_id, off) = if e.top_a().activation_id == a.id {
-                            (e.top_b().activation_id, e.offset.clone())
-                        } else if e.top_b().activation_id == a.id {
-                            (e.top_a().activation_id, e.offset.negated())
+            .map(|edge_ids| {
+                edge_ids.iter()
+                    .filter_map(|&edge_id| {
+                        let edge = board.edge(edge_id)?;
+                        let (other_id, off) = if edge.top_a().activation_id == a.id {
+                            (edge.top_b().activation_id, edge.offset.clone())
+                        } else if edge.top_b().activation_id == a.id {
+                            (edge.top_a().activation_id, edge.offset.negated())
                         } else {
                             return None;
                         };
@@ -289,8 +289,8 @@ pub(crate) fn describe_frame(
         .chain(&f.inferred_actions)
         .chain(&f.calls)
         .enumerate()
-        .filter_map(|(i, &aid)| {
-            let a = board.act(aid)?;
+        .filter_map(|(i, &activation_id)| {
+            let a = board.activation(activation_id)?;
             Some(describe_activation(f.no, i, a, board, ref_map, with_relations, activation_dim_count))
         })
         .collect();

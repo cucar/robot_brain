@@ -7,7 +7,7 @@
  *
  * usage: node apps/stocks/jobs/test.js [--symbols A,B,...] [--episodes 1] [--max-positions 1]
  *        [--transaction-cost 0] [--initial-capital 15000] [--min-price 0] [--max-price 5000] [--holdout 0]
- *        [--offset 0] [--max-frames N] [--timeframe 1D] [--volume] [--every N] [--random-baseline] [--seed 1]
+ *        [--offset 0] [--max-frames N] [--timeframe 1D] [--volume] [--every N] [--no-daily] [--random-baseline] [--seed 1]
  *        [--history-depth 256] [--save-brain <label>] [--load-brain <label>] [--disable-learning]
  */
 import path from 'node:path';
@@ -37,6 +37,7 @@ class StockTestJob extends LapChannelsJob {
 			folder: path.join(DATA_ROOT, readFlag('--timeframe', '1D')),
 			symbols: readFlag('--symbols')?.split(',') ?? SYMBOLS,
 			every: readNumber('--every', 0),
+			daily: !process.argv.includes('--no-daily'),
 			all4: false,
 			volume: process.argv.includes('--volume'),
 			offset: readNumber('--offset', 0),

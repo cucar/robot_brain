@@ -7,13 +7,13 @@ use crate::types::*;
 pub(super) struct RankedFit {
     pub(super) fit: CandidateFit,
     pub(super) same_channel_tiebreak: bool,
-    pub(super) min_act: ActivationId,
+    pub(super) min_activation_id: ActivationId,
 }
 
 impl RankedFit {
     pub(super) fn new(fit: CandidateFit, same_channel_tiebreak: bool) -> Self {
-        let min_act = fit.min_act_id();
-        RankedFit { fit, same_channel_tiebreak, min_act }
+        let min_activation_id = fit.min_activation_id();
+        RankedFit { fit, same_channel_tiebreak, min_activation_id }
     }
 }
 
@@ -45,11 +45,11 @@ impl Ord for RankedFit {
         if self.same_channel_tiebreak && self.fit.same_channel != other.fit.same_channel {
             return self.fit.same_channel.cmp(&other.fit.same_channel);
         }
-        // 4. Deterministic: lower `NeuronId`, `min_act_id` wins (so reversed in max-heap)
+        // 4. Deterministic: lower `NeuronId`, `min_activation_id` wins (so reversed in max-heap)
         other
             .fit
-            .inter
-            .cmp(&self.fit.inter)
-            .then_with(|| other.min_act.cmp(&self.min_act))
+            .interneuron_id
+            .cmp(&self.fit.interneuron_id)
+            .then_with(|| other.min_activation_id.cmp(&self.min_activation_id))
     }
 }

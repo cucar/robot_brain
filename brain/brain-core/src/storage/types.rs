@@ -44,7 +44,8 @@ pub struct RewardOutcome {
 pub struct Observation {
     #[serde(alias = "seq")]
     pub id: ObservationId,
-    pub act: ActivationId,
+    #[serde(alias = "act")]
+    pub activation_id: ActivationId,
     pub phase: PhaseId,
     /// Parent interneuron that covered this activation (`None` if standalone).
     pub covered_by: Option<NeuronId>,

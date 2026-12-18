@@ -31,27 +31,27 @@ fn bead_symbol(def: &FuncDef, bead_idx: usize) -> (NeuronId, PhaseId) {
 
 #[allow(dead_code)]
 impl Brain {
-    /// Find interneuron `neuron`'s `FuncDef` and the anchor bead index of `phase_id`.
+    /// Find interneuron `neuron_id`'s `FuncDef` and the anchor bead index of `phase_id`.
     /// Falls back to bead 0 if `phase_id` was removed by Leave/Cut-Split.
-    fn find_def_and_anchor(&self, neuron: NeuronId, phase_id: PhaseId) -> Option<(&FuncDef, usize)> {
-        let n = self.thalamus.neuron(neuron)?;
+    fn find_def_and_anchor(&self, neuron_id: NeuronId, phase_id: PhaseId) -> Option<(&FuncDef, usize)> {
+        let n = self.thalamus.neuron(neuron_id)?;
         let def = n.def.as_ref()?;
         let idx = def.phases.iter().position(|&p| p == phase_id).unwrap_or(0);
         Some((def, idx))
     }
 
-    /// Expand `(neuron, phase_id)` standing at `at` one level down into `(child_neuron, child_phase, child_pos)`.
+    /// Expand `(neuron_id, phase_id)` standing at `at` one level down into `(child_neuron_id, child_phase, child_pos)`.
     /// Returns `None` for base neurons or interneurons with no living `FuncDef`.
     pub(crate) fn expand_once(
         &self,
-        neuron: NeuronId,
+        neuron_id: NeuronId,
         phase_id: PhaseId,
         at: &Position,
     ) -> Option<Vec<(NeuronId, PhaseId, Position)>> {
-        if self.thalamus.registry.get(neuron)?.kind != NeuronKind::Inter {
+        if self.thalamus.registry.get(neuron_id)?.kind != NeuronKind::Inter {
             return None;
         }
-        let (def, anchor_idx) = self.find_def_and_anchor(neuron, phase_id)?;
+        let (def, anchor_idx) = self.find_def_and_anchor(neuron_id, phase_id)?;
         let m = def.phases.len();
         if m == 0 || def.rels.is_empty() {
             return None;
@@ -107,11 +107,11 @@ impl Brain {
         Some(out)
     }
 
-    /// Expand `(neuron, phase_id)` standing at `at` recursively down to base symbols `(NeuronId, Position)`,
+    /// Expand `(neuron_id, phase_id)` standing at `at` recursively down to base symbols `(NeuronId, Position)`,
     /// pruning any subtree before frame `from`.
     pub fn expand_from(
         &self,
-        neuron: NeuronId,
+        neuron_id: NeuronId,
         phase_id: PhaseId,
         at: Position,
         from: FrameNumber,
@@ -120,37 +120,37 @@ impl Brain {
         if (at[0] as FrameNumber) < from {
             return out;
         }
-        let Some(facts) = self.thalamus.registry.get(neuron) else {
+        let Some(facts) = self.thalamus.registry.get(neuron_id) else {
             return out;
         };
         if !facts.alive {
             return out;
         }
         if facts.kind != NeuronKind::Inter {
-            out.push((neuron, at));
+            out.push((neuron_id, at));
             return out;
         }
         let mut path: Vec<NeuronId> = Vec::new();
-        self.expand_recursive(neuron, phase_id, &at, from, &mut path, &mut out);
+        self.expand_recursive(neuron_id, phase_id, &at, from, &mut path, &mut out);
         out
     }
 
     fn expand_recursive(
         &self,
-        neuron: NeuronId,
+        neuron_id: NeuronId,
         phase_id: PhaseId,
         at: &Position,
         from: FrameNumber,
         path: &mut Vec<NeuronId>,
         out: &mut Vec<(NeuronId, Position)>,
     ) {
-        if path.contains(&neuron) || path.len() >= MAX_CALL_DEPTH {
+        if path.contains(&neuron_id) || path.len() >= MAX_CALL_DEPTH {
             return;
         }
-        let Some(children) = self.expand_once(neuron, phase_id, at) else {
+        let Some(children) = self.expand_once(neuron_id, phase_id, at) else {
             return;
         };
-        path.push(neuron);
+        path.push(neuron_id);
         for (cn, cp, cpos) in children {
             if (cpos[0] as FrameNumber) < from {
                 continue;

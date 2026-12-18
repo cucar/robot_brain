@@ -25,7 +25,7 @@ pub(super) struct NeuronDump {
 }
 
 impl NeuronDump {
-    pub(super) fn from_neuron(n: &Neuron) -> Self {
+    pub(super) fn from_neuron_id(n: &Neuron) -> Self {
         NeuronDump {
             id: n.id,
             h: n.h,

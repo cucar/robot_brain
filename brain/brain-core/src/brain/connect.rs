@@ -33,18 +33,18 @@ impl Brain {
 
     /// Exact signed offset from a holder standing at `holder_pos` to a target at `target_pos`, `age` frames on.
     fn make_outcome_offset(
-        holder_act_dims: &ActivationDimensions,
+        holder_activation_dimensions: &ActivationDimensions,
         holder_pos: &Position,
-        target_act_dims: &ActivationDimensions,
+        target_activation_dimensions: &ActivationDimensions,
         target_pos: &Position,
         age: u32,
     ) -> Offset {
 
-        let dim_count = holder_act_dims.count().max(target_act_dims.count());
+        let dim_count = holder_activation_dimensions.count().max(target_activation_dimensions.count());
         Offset::make(dim_count, |d| {
             if d == 0 {
                 Some(age as i32)
-            } else if holder_act_dims.has(d) && target_act_dims.has(d) {
+            } else if holder_activation_dimensions.has(d) && target_activation_dimensions.has(d) {
                 match (target_pos.get(d), holder_pos.get(d)) {
                     (Some(t), Some(h)) => Some(t - h),
                     _ => None,
@@ -61,7 +61,7 @@ impl Brain {
             .apex_activations(self.frame_no)
             .filter(|b| b.strong)
             .map(|b| ApexEntry {
-                neuron: b.neuron_id,
+                neuron_id: b.neuron_id,
                 phase: b.phase_id,
                 kind: b.kind,
                 activation_dimensions: b.activation_dimensions.clone(),
@@ -100,8 +100,8 @@ impl Brain {
             let ran: Vec<(ChannelId, NeuronId)> = fr
                 .actions
                 .iter()
-                .filter_map(|&aid| {
-                    let a = self.board.act(aid)?;
+                .filter_map(|&activation_id| {
+                    let a = self.board.activation(activation_id)?;
                     let ch = self.thalamus.registry[a.neuron_id].channel?;
                     Some((ch, a.neuron_id))
                 })
@@ -148,7 +148,7 @@ impl Brain {
                     observation_id,
                     outcome: RewardOutcome {
                         holder_phase: stance_phase,
-                        target: OutcomeTarget::Neuron(b.neuron, b.phase),
+                        target: OutcomeTarget::Neuron(b.neuron_id, b.phase),
                         offset: Self::make_outcome_offset(
                             &a.activation_dimensions,
                             stance_pos,
@@ -157,7 +157,7 @@ impl Brain {
                             age,
                         ),
                         frame: self.frame_no,
-                        reward: self.share_reward(rewards, b.neuron),
+                        reward: self.share_reward(rewards, b.neuron_id),
                     },
                 });
             }
@@ -260,7 +260,7 @@ impl Brain {
         // Dispatch batched outcome writes to each holder neuron in deterministic order.
         order.sort_unstable();
         let tasks: Vec<(NeuronId, Vec<OutcomeWrite>)> =
-            order.into_iter().map(|nid| (nid, by_holder.remove(&nid).unwrap_or_default())).collect();
+            order.into_iter().map(|neuron_id| (neuron_id, by_holder.remove(&neuron_id).unwrap_or_default())).collect();
         self.thalamus.record_outcomes(tasks);
     }
 }

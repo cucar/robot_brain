@@ -18,12 +18,12 @@ type FitKey = (NeuronId, Option<ActivationId>, Vec<ActivationId>);
 fn fit_dedup_key(fit: &CandidateFit) -> FitKey {
     let mut activations: Vec<ActivationId> = fit.slots.iter().map(|&(a, _, _)| a).collect();
     activations.sort_unstable();
-    (fit.inter, fit.extend_call, activations)
+    (fit.interneuron_id, fit.extend_call, activations)
 }
 
 /// Whether live Call `call_id` may still extend in place: uncovered, or an advancing cycle under its cover.
 fn can_extend_call(thalamus: &Thalamus, board: &Board, call_id: ActivationId) -> bool {
-    let Some(call) = board.act(call_id) else {
+    let Some(call) = board.activation(call_id) else {
         return false;
     };
     call.covered_by.is_none() || thalamus.def_of(call.neuron_id).map_or(false, |def| def.is_advancing_cycle())
@@ -35,11 +35,11 @@ fn fit_is_still_valid(thalamus: &Thalamus, board: &Board, fit: &CandidateFit) ->
     let edges_ok = fit
         .matched_edges
         .iter()
-        .all(|&(eid, _, _)| board.edges.contains_key(&eid));
+        .all(|&(edge_id, _, _)| board.edges.contains_key(&edge_id));
     let slots_ok = fit
         .slots
         .iter()
-        .all(|&(aid, _, _)| board.act(aid).map_or(false, |a| a.covered_by.is_none()));
+        .all(|&(activation_id, _, _)| board.activation(activation_id).map_or(false, |a| a.covered_by.is_none()));
     let ext_ok = fit.extend_call.map_or(true, |cid| can_extend_call(thalamus, board, cid));
     edges_ok && slots_ok && ext_ok
 }
@@ -69,18 +69,18 @@ fn requeue_trimmed_fit(
     let surviving: Vec<EdgeId> = fit
         .matched_edges
         .iter()
-        .map(|&(eid, _, _)| eid)
-        .filter(|eid| {
-            board.edges.get(eid).map_or(false, |e| {
-                board.act(e.top_a().activation_id).map_or(false, |a| a.covered_by.is_none())
-                    && board.act(e.top_b().activation_id).map_or(false, |b| b.covered_by.is_none())
+        .map(|&(edge_id, _, _)| edge_id)
+        .filter(|edge_id| {
+            board.edges.get(edge_id).map_or(false, |e| {
+                board.activation(e.top_a().activation_id).map_or(false, |a| a.covered_by.is_none())
+                    && board.activation(e.top_b().activation_id).map_or(false, |b| b.covered_by.is_none())
             })
         })
         .collect();
 
     // Re-fit only this function on its surviving edges and push any new eligible trimmed fits.
     if !surviving.is_empty() {
-        for trimmed in find_and_fit(thalamus, board, &surviving, Some(fit.inter)) {
+        for trimmed in find_and_fit(thalamus, board, &surviving, Some(fit.interneuron_id)) {
             if trimmed.extend_call.is_none()
                 && trimmed.is_eligible()
                 && seen_keys.insert(fit_dedup_key(&trimmed))
@@ -91,15 +91,15 @@ fn requeue_trimmed_fit(
     }
 }
 
-/// Mark `covered_by = Some(covering_inter)` on each covered child's live observation.
+/// Mark `covered_by = Some(covering_interneuron_id)` on each covered child's live observation.
 fn sync_covered_children(
     thalamus: &mut Thalamus,
     covered_children: &[(NeuronId, ObservationId)],
-    covering_inter: NeuronId,
+    covering_interneuron_id: NeuronId,
 ) {
     for &(child_n, child_obs_id) in covered_children {
         if let Some(n) = thalamus.neuron_mut(child_n) {
-            n.set_covered_by(child_obs_id, covering_inter);
+            n.set_covered_by(child_obs_id, covering_interneuron_id);
         }
     }
 }
@@ -113,21 +113,21 @@ fn sync_lifted_peers(
     lifted_peers: &[(EdgeId, ActivationId)],
     touched_peers: &mut Vec<ActivationId>,
 ) {
-    for &(eid, peer_act) in lifted_peers {
-        let Some(snap) = board.edge(eid).and_then(|edge| edge.snapshot_from(peer_act)) else {
+    for &(edge_id, peer_activation_id) in lifted_peers {
+        let Some(snap) = board.edge(edge_id).and_then(|edge| edge.snapshot_from(peer_activation_id)) else {
             continue;
         };
         let Some((pn, pkind, pphase, pobs_id)) = board
-            .act(peer_act)
+            .activation(peer_activation_id)
             .and_then(|a| Some((a.neuron_id, a.kind, a.phase_id, a.observation_id?)))
         else {
             continue;
         };
         if let Some(n) = thalamus.neuron_mut(pn) {
-            n.observe(Some(pobs_id), peer_act, pphase, vec![snap], Vec::new(), Vec::new());
+            n.observe(Some(pobs_id), peer_activation_id, pphase, vec![snap], Vec::new(), Vec::new());
         }
         if pkind == NeuronKind::Inter {
-            touched_peers.push(peer_act);
+            touched_peers.push(peer_activation_id);
         }
     }
 }
@@ -148,41 +148,41 @@ fn commit_elected_fit(
     let covered_children: Vec<(NeuronId, ObservationId)> = fit
         .slots
         .iter()
-        .filter_map(|&(aid, _, _)| {
-            let a = board.act(aid)?;
+        .filter_map(|&(activation_id, _, _)| {
+            let a = board.activation(activation_id)?;
             Some((a.neuron_id, a.observation_id?))
         })
         .collect();
 
     let edge_ids: Vec<EdgeId> = fit.matched_edges.iter().map(|&(e, _, _)| e).collect();
     let inner = fit.build_inner();
-    let inter = fit.inter;
+    let interneuron_id = fit.interneuron_id;
 
-    if let Some(ref mut act_log) = activity {
-        act_log.record_inter(inter);
+    if let Some(ref mut activity_log) = activity {
+        activity_log.record_interneuron(interneuron_id);
     }
 
     // Extend an existing live Call in place, recording all consumed (matched + absorbed) edges.
     if let Some(call_id) = fit.extend_call {
         let extension = board.extend_live_call(call_id, frame_no, &fit.slots, &edge_ids);
         if learning {
-            sync_covered_children(thalamus, &covered_children, inter);
+            sync_covered_children(thalamus, &covered_children, interneuron_id);
             sync_lifted_peers(thalamus, board, &extension.lifted_peers, touched_peers);
 
-            let mut consumed_edges = edge_ids;
-            consumed_edges.extend(extension.absorbed.iter().map(|s| s.edge_id));
-            consumed_edges.extend(extension.ancestor_absorbed.iter().map(|(_, s)| s.edge_id));
+            let mut consumed_edge_ids = edge_ids;
+            consumed_edge_ids.extend(extension.absorbed.iter().map(|s| s.edge_id));
+            consumed_edge_ids.extend(extension.ancestor_absorbed.iter().map(|(_, s)| s.edge_id));
 
-            if let Some(obs_id) = board.act(call_id).and_then(|a| a.observation_id) {
-                if let Some(n) = thalamus.neuron_mut(inter) {
-                    n.record_live_extension(obs_id, &inner, &extension.absorbed, &consumed_edges);
+            if let Some(obs_id) = board.activation(call_id).and_then(|a| a.observation_id) {
+                if let Some(n) = thalamus.neuron_mut(interneuron_id) {
+                    n.record_live_extension(obs_id, &inner, &extension.absorbed, &consumed_edge_ids);
                 }
             }
 
             // Each Call covering the extended one drops the consumed edges from its live
             // observation and takes the edges that are now inside it.
             for &ancestor in &extension.covering {
-                let Some((an, aobs_id)) = board.act(ancestor).and_then(|a| Some((a.neuron_id, a.observation_id?)))
+                let Some((an, aobs_id)) = board.activation(ancestor).and_then(|a| Some((a.neuron_id, a.observation_id?)))
                 else {
                     continue;
                 };
@@ -193,10 +193,10 @@ fn commit_elected_fit(
                     .map(|(_, snap)| snap.clone())
                     .collect();
                 if let Some(n) = thalamus.neuron_mut(an) {
-                    n.record_live_extension(aobs_id, &[], &absorbed, &consumed_edges);
+                    n.record_live_extension(aobs_id, &[], &absorbed, &consumed_edge_ids);
                 }
-                if let Some(ref mut act_log) = activity {
-                    act_log.record_inter(an);
+                if let Some(ref mut activity_log) = activity {
+                    activity_log.record_interneuron(an);
                 }
             }
         }
@@ -204,17 +204,17 @@ fn commit_elected_fit(
     }
 
     // Otherwise cover a brand-new Call on the board and, when learning, let its neuron observe it.
-    let (call_id, absorbed, lifted_peers) = board.cover_new_call(inter, frame_no, &fit.slots, &edge_ids);
+    let (call_id, absorbed, lifted_peers) = board.cover_new_call(interneuron_id, frame_no, &fit.slots, &edge_ids);
     if learning {
-        let phase_id = board.act(call_id).map_or(0, |a| a.phase_id);
+        let phase_id = board.activation(call_id).map_or(0, |a| a.phase_id);
         let edges = board.get_activation_edges(call_id);
         let obs_id = thalamus
-            .neuron_mut(inter)
+            .neuron_mut(interneuron_id)
             .map(|n| n.observe(None, call_id, phase_id, edges, absorbed, inner));
-        if let Some(call) = board.act_mut(call_id) {
+        if let Some(call) = board.activation_mut(call_id) {
             call.observation_id = obs_id;
         }
-        sync_covered_children(thalamus, &covered_children, inter);
+        sync_covered_children(thalamus, &covered_children, interneuron_id);
         sync_lifted_peers(thalamus, board, &lifted_peers, touched_peers);
     }
 
@@ -238,7 +238,7 @@ pub fn elect_fits(
     same_channel_tiebreak: bool,
     mut activity: Option<&mut FrameActivity>,
 ) -> Vec<ActivationId> {
-    // Seed the max-heap with every eligible candidate fit, deduplicated by `(inter, def, extend, activations)`.
+    // Seed the max-heap with every eligible candidate fit, deduplicated by `(interneuron_id, def, extend, activations)`.
     let mut heap: BinaryHeap<RankedFit> = BinaryHeap::with_capacity(fits.len());
     let mut seen_keys: FxHashSet<FitKey> = FxHashSet::default();
     for fit in fits {
@@ -268,11 +268,11 @@ pub fn elect_fits(
     }
 
     // Only peer interneurons that remain uncovered once the whole round finishes enter learning activity.
-    if let Some(act_log) = activity {
-        for peer_act in touched_peers {
-            if let Some(a) = board.act(peer_act) {
+    if let Some(activity_log) = activity {
+        for peer_activation_id in touched_peers {
+            if let Some(a) = board.activation(peer_activation_id) {
                 if a.covered_by.is_none() {
-                    act_log.record_inter(a.neuron_id);
+                    activity_log.record_interneuron(a.neuron_id);
                 }
             }
         }

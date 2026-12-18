@@ -33,15 +33,15 @@ impl Brain {
                 for edge in self.board.edges.values() {
                     let ta = edge.top_a();
                     let tb = edge.top_b();
-                    let (Some(act_a), Some(act_b)) =
-                        (self.board.act(ta.activation_id), self.board.act(tb.activation_id))
+                    let (Some(activation_a), Some(activation_b)) =
+                        (self.board.activation(ta.activation_id), self.board.activation(tb.activation_id))
                     else {
                         continue;
                     };
-                    if created_in_wave.contains(&act_a.id) || created_in_wave.contains(&act_b.id) {
+                    if created_in_wave.contains(&activation_a.id) || created_in_wave.contains(&activation_b.id) {
                         continue;
                     }
-                    if act_a.covered_by.is_some() || act_b.covered_by.is_some() {
+                    if activation_a.covered_by.is_some() || activation_b.covered_by.is_some() {
                         continue;
                     }
                     let snap = edge.snapshot();
@@ -107,10 +107,10 @@ impl Brain {
                 };
 
                 // Allocate 1 new interneuron immediately
-                let new_inter = self.allocate_interneuron_slot();
+                let new_interneuron_id = self.allocate_interneuron_slot();
                 let is_self_cycle = rel_template.end_a == rel_template.end_b && !rel_template.offset.is_zero();
                 {
-                    let n = self.thalamus.neuron_mut(new_inter).unwrap();
+                    let n = self.thalamus.neuron_mut(new_interneuron_id).unwrap();
                     let rid = n.alloc_rel_id();
                     let p0 = n.alloc_phase_id();
                     let p1 = if is_self_cycle { None } else { Some(n.alloc_phase_id()) };
@@ -118,11 +118,11 @@ impl Brain {
                     rel.rel_id = rid;
                     n.def = Some(FuncDef::new_single(rel, p0, p1));
                 }
-                self.thalamus.register_interneuron_indexes(new_inter);
+                self.thalamus.register_interneuron_indexes(new_interneuron_id);
 
-                // Immediately Fit and Elect `new_inter` on the remaining active board!
-                let all_eids: Vec<EdgeId> = self.board.edges.keys().copied().collect();
-                let fits = find_and_fit(&self.thalamus, &self.board, &all_eids, Some(new_inter));
+                // Immediately Fit and Elect `new_interneuron_id` on the remaining active board!
+                let all_edge_ids: Vec<EdgeId> = self.board.edges.keys().copied().collect();
+                let fits = find_and_fit(&self.thalamus, &self.board, &all_edge_ids, Some(new_interneuron_id));
                 let elected = elect_fits(
                     &mut self.thalamus,
                     &mut self.board,
@@ -136,7 +136,7 @@ impl Brain {
                     // Safety net: never leave an unused interneuron!
                     let refs: Vec<NeuronId> = self
                         .thalamus
-                        .neuron(new_inter)
+                        .neuron(new_interneuron_id)
                         .map(|n| {
                             n.def
                                 .iter()
@@ -144,11 +144,11 @@ impl Brain {
                                 .collect()
                         })
                         .unwrap_or_default();
-                    if let Some(n) = self.thalamus.neuron_mut(new_inter) {
+                    if let Some(n) = self.thalamus.neuron_mut(new_interneuron_id) {
                         n.def = None;
                     }
-                    self.thalamus.sync_interneuron_indexes(new_inter, &refs);
-                    self.queue_decommission(new_inter);
+                    self.thalamus.sync_interneuron_indexes(new_interneuron_id, &refs);
+                    self.queue_decommission(new_interneuron_id);
                     break;
                 }
                 self.last_stats.added += 1;
@@ -191,17 +191,17 @@ impl Brain {
     /// Whether `rel` joins two Calls of one advancing cycle that already holds `rel` stripped of those Calls.
     fn holds_stripped_self_relation(&self, rel: &FuncRelation) -> bool {
 
-        let inter = rel.top_a().neuron_id;
-        if inter != rel.top_b().neuron_id || rel.end_a.len() < 2 || rel.end_b.len() < 2 {
+        let interneuron_id = rel.top_a().neuron_id;
+        if interneuron_id != rel.top_b().neuron_id || rel.end_a.len() < 2 || rel.end_b.len() < 2 {
             return false;
         }
-        let is_cycle = self.thalamus.def_of(inter).map_or(false, |def| def.is_advancing_cycle());
+        let is_cycle = self.thalamus.def_of(interneuron_id).map_or(false, |def| def.is_advancing_cycle());
         if !is_cycle {
             return false;
         }
         let mut stripped = rel.clone();
         stripped.end_a.pop();
         stripped.end_b.pop();
-        self.thalamus.neuron(inter).map_or(false, |n| n.holds_matching_rel(&stripped))
+        self.thalamus.neuron(interneuron_id).map_or(false, |n| n.holds_matching_rel(&stripped))
     }
 }

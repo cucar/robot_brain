@@ -33,9 +33,9 @@ struct BallotBox {
 impl Brain {
     /// Turn what one activation's neuron recorded at its `(phase_id, offset_t = age + 1)` into the
     /// base symbols it proposes for `ahead`, one entry per symbol and position.
-    fn list_proposals(&self, aid: ActivationId, tallies: &[OutcomeTally], ahead: FrameNumber) -> Vec<Proposal> {
+    fn list_proposals(&self, activation_id: ActivationId, tallies: &[OutcomeTally], ahead: FrameNumber) -> Vec<Proposal> {
 
-        let Some(a) = self.board.act(aid) else {
+        let Some(a) = self.board.activation(activation_id) else {
             return Vec::new();
         };
         let dim_count = self.activation_dimensions.len();
@@ -46,8 +46,8 @@ impl Brain {
             let named = match tally.target {
                 OutcomeTarget::Neuron(neuron, _) => neuron,
                 OutcomeTarget::Silent(neuron_dim) => {
-                    let silent_act_dims = self.neuron_dimension_activation_dimensions(neuron_dim);
-                    let pos = Position::make(dim_count, |d| if d == 0 { Some(ahead as i32) } else { silent_act_dims.has(d).then_some(0) });
+                    let silent_activation_dimensions = self.neuron_dimension_activation_dimensions(neuron_dim);
+                    let pos = Position::make(dim_count, |d| if d == 0 { Some(ahead as i32) } else { silent_activation_dimensions.has(d).then_some(0) });
                     merged.entry((neuron_dim, pos, None)).or_insert((0, 0.0, 0.0)).0 += tally.count;
                     continue;
                 }
@@ -67,11 +67,11 @@ impl Brain {
             if target.kind == NeuronKind::Inter {
                 continue;
             }
-            let target_act_dims = self.neuron_dimension_activation_dimensions(neuron_dim);
+            let target_activation_dimensions = self.neuron_dimension_activation_dimensions(neuron_dim);
             let pos = Position::make(dim_count, |d| {
                 if d == 0 {
                     Some(ahead as i32)
-                } else if target_act_dims.has(d) {
+                } else if target_activation_dimensions.has(d) {
                     Some(a.pos[d] + tally.offset[d])
                 } else {
                     None
@@ -129,11 +129,11 @@ impl Brain {
         // Include every covering Call above each candidate so we know which dimensions it silences.
         let mut readers: Vec<ActivationId> = cands.clone();
         let mut chain_of: FxHashMap<ActivationId, Vec<ActivationId>> = FxHashMap::default();
-        for &aid in &cands {
+        for &activation_id in &cands {
             let chain: Vec<ActivationId> =
-                self.board.list_covering_states(aid).iter().map(|s| s.activation_id).collect();
+                self.board.list_covering_states(activation_id).iter().map(|s| s.activation_id).collect();
             readers.extend(chain.iter().copied());
-            chain_of.insert(aid, chain);
+            chain_of.insert(activation_id, chain);
         }
         readers.sort_unstable();
         readers.dedup();
@@ -141,25 +141,25 @@ impl Brain {
         // Batch-read each reader's recorded outcomes at its phase and the temporal offset reaching `ahead`.
         let reads: Vec<(NeuronId, (PhaseId, i32))> = readers
             .iter()
-            .filter_map(|aid| self.board.act(*aid))
+            .filter_map(|activation_id| self.board.activation(*activation_id))
             .map(|a| (a.neuron_id, (a.phase_id, (ahead - a.pos[0] as FrameNumber) as i32)))
             .collect();
         let tallies = self.thalamus.tally_outcomes(reads);
         let mut proposals_of: FxHashMap<ActivationId, Vec<Proposal>> = FxHashMap::default();
-        for (aid, found) in readers.iter().zip(tallies) {
+        for (activation_id, found) in readers.iter().zip(tallies) {
             if !found.is_empty() {
-                proposals_of.insert(*aid, self.list_proposals(*aid, &found, ahead));
+                proposals_of.insert(*activation_id, self.list_proposals(*activation_id, &found, ahead));
             }
         }
 
         // Silence a covered activation in every neuron dimension where any covering ancestor proposes.
         let mut voters: Vec<(ActivationId, Vec<Proposal>)> = Vec::new();
-        for aid in cands {
-            let Some(proposals) = proposals_of.get(&aid) else {
+        for activation_id in cands {
+            let Some(proposals) = proposals_of.get(&activation_id) else {
                 continue;
             };
             let mut silenced: Vec<NeuronDimensionId> = Vec::new();
-            for ancestor in &chain_of[&aid] {
+            for ancestor in &chain_of[&activation_id] {
                 for p in proposals_of.get(ancestor).map_or(&[][..], |v| v.as_slice()) {
                     if !silenced.contains(&p.neuron_dimension) {
                         silenced.push(p.neuron_dimension);
@@ -172,14 +172,14 @@ impl Brain {
                 .cloned()
                 .collect();
             if !kept.is_empty() {
-                voters.push((aid, kept));
+                voters.push((activation_id, kept));
             }
         }
 
         self.last_stats.voters = voters.len();
         self.last_stats.voters_above_base = voters
             .iter()
-            .filter(|(aid, _)| self.board.act(*aid).map_or(false, |a| a.height > 0))
+            .filter(|(activation_id, _)| self.board.activation(*activation_id).map_or(false, |a| a.height > 0))
             .count();
         voters
     }
@@ -188,8 +188,8 @@ impl Brain {
     /// and silent vote shares per `(neuron_dimension, board_position)`.
     fn tally_ballots(&self, voters: &[(ActivationId, Vec<Proposal>)]) -> BallotBox {
         let mut ballots = BallotBox::default();
-        for (aid, named) in voters {
-            let Some(voter) = self.board.act(*aid) else {
+        for (activation_id, named) in voters {
+            let Some(voter) = self.board.activation(*activation_id) else {
                 continue;
             };
             let height = voter.height;
@@ -334,10 +334,10 @@ impl Brain {
         self.pending_weak = inference
             .iter()
             .map(|o| {
-                let nid = self.find_base_neuron(o.neuron_dimension, o.bucket);
+                let neuron_id = self.find_base_neuron(o.neuron_dimension, o.bucket);
                 let activation_dimensions = self.neuron_dimension_activation_dimensions(o.neuron_dimension);
                 let held = self.board.to_board_pos(&o.pos, ahead, activation_dimensions);
-                (nid, held)
+                (neuron_id, held)
             })
             .collect();
     }

@@ -26,7 +26,7 @@ pub(super) struct BrainDump {
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct ContextDump {
-    pub(super) next_act_id: ActivationId,
+    pub(super) next_activation_id: ActivationId,
     pub(super) next_edge_id: EdgeId,
     pub(super) activations: Vec<Activation>,
     pub(super) frames: Vec<Frame>,

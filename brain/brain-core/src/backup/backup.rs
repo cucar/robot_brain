@@ -122,7 +122,7 @@ impl Brain {
                 .thalamus
                 .export_all_neurons()
                 .iter()
-                .map(NeuronDump::from_neuron)
+                .map(NeuronDump::from_neuron_id)
                 .collect(),
             ledger: self.ledger.clone(),
         };
@@ -188,7 +188,7 @@ impl Brain {
         let folder = make_folder(&root, label)?;
         let b = &self.board;
         let dump = ContextDump {
-            next_act_id: b.next_act_id,
+            next_activation_id: b.next_activation_id,
             next_edge_id: b.next_edge_id,
             activations: b.activations.values().cloned().collect(),
             frames: b.frames.iter().cloned().collect(),
@@ -216,20 +216,20 @@ impl Brain {
 
         let mut board = Board::new(self.board.size.clone(), self.policy.clone());
         board.origin = Position::make(board.size.len(), |d| Some(dump.origin[d]));
-        board.next_act_id = dump.next_act_id;
+        board.next_activation_id = dump.next_activation_id;
         board.next_edge_id = dump.next_edge_id;
         board.frames = VecDeque::from(dump.frames);
-        for act in dump.activations {
-            board.activations.insert(act.id, act);
+        for activation in dump.activations {
+            board.activations.insert(activation.id, activation);
         }
-        let mut edges_by_act: FxHashMap<ActivationId, Vec<EdgeId>> = FxHashMap::default();
+        let mut edges_by_activation: FxHashMap<ActivationId, Vec<EdgeId>> = FxHashMap::default();
         for edge in dump.edges {
-            let eid = edge.id;
-            edges_by_act.entry(edge.top_a().activation_id).or_default().push(eid);
-            edges_by_act.entry(edge.top_b().activation_id).or_default().push(eid);
-            board.edges.insert(eid, edge);
+            let edge_id = edge.id;
+            edges_by_activation.entry(edge.top_a().activation_id).or_default().push(edge_id);
+            edges_by_activation.entry(edge.top_b().activation_id).or_default().push(edge_id);
+            board.edges.insert(edge_id, edge);
         }
-        board.edges_by_activation = edges_by_act;
+        board.edges_by_activation = edges_by_activation;
         // Rebuild `position_indexes` from restored base activations
         board.rebuild_position_indexes();
         self.board = board;

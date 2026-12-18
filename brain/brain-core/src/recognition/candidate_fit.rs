@@ -3,7 +3,7 @@ use crate::types::*;
 /// One candidate fit scored on the active board.
 #[derive(Clone, Debug)]
 pub struct CandidateFit {
-    pub inter: NeuronId,
+    pub interneuron_id: NeuronId,
     /// `Some(call_id)` when extending an existing live Call in place via Self-Stripping.
     pub extend_call: Option<ActivationId>,
     /// Ordered child `(ActId, PhaseId, lap)` slots to cover (or append to `extend_call`).
@@ -32,7 +32,7 @@ impl CandidateFit {
         self.matches > self.misses + 1e-6 && !self.matched_edges.is_empty()
     }
 
-    pub fn min_act_id(&self) -> ActivationId {
+    pub fn min_activation_id(&self) -> ActivationId {
         self.slots.iter().map(|&(a, _, _)| a).min().unwrap_or(ActivationId::MAX)
     }
 

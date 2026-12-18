@@ -129,15 +129,15 @@ fn strip_lower_stack_neuron(def: &mut FuncDef, dead: NeuronId) {
 
 impl Brain {
     /// Queue an interneuron whose definitions have emptied for decommissioning.
-    pub(crate) fn queue_decommission(&mut self, inter: NeuronId) {
-        if !self.ledger.contains(&inter) {
-            self.ledger.push(inter);
+    pub(crate) fn queue_decommission(&mut self, interneuron_id: NeuronId) {
+        if !self.ledger.contains(&interneuron_id) {
+            self.ledger.push(interneuron_id);
         }
     }
 
-    /// Whether any activation of `neuron` currently stands on the board.
-    fn board_has_neuron(&self, neuron: NeuronId) -> bool {
-        self.board.activations.values().any(|a| a.neuron_id == neuron)
+    /// Whether any activation of `neuron_id` currently stands on the board.
+    fn board_has_neuron(&self, neuron_id: NeuronId) -> bool {
+        self.board.activations.values().any(|a| a.neuron_id == neuron_id)
     }
 
     /// Scrub dead neuron `dead` from `parent_id`'s definition (both top-level and lower-stack frames)

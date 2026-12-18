@@ -43,8 +43,6 @@ pub struct Brain {
     pub frame_no: FrameNumber,
     pub(crate) pending_weak: Vec<(NeuronId, Position)>,
     pub(crate) ledger: Vec<NeuronId>,
-    /// Interneurons whose function changed during this frame's learning; the next frame's recognition probes their live Calls.
-    pub(crate) mutated_defs: Vec<NeuronId>,
     pub last_stats: FrameStats,
     pub last_inference: Vec<Output>,
 }
@@ -86,7 +84,6 @@ impl Brain {
             frame_no: 0,
             pending_weak: Vec::new(),
             ledger: Vec::new(),
-            mutated_defs: Vec::new(),
             last_stats: FrameStats::default(),
             last_inference: Vec::new(),
         }
@@ -191,7 +188,6 @@ impl Brain {
     pub fn reset_context(&mut self) {
         self.board.clear();
         self.pending_weak.clear();
-        self.mutated_defs.clear();
     }
 
     // ───────────────────────────── Process Frame ─────────────────────────────
@@ -275,15 +271,15 @@ impl Brain {
             }
 
             // Look up the base neuron, its kind (event or action), and the spatial axes its channel spans.
-            let nid = neuron_dim.first + inp.bucket;
-            let kind = self.thalamus.registry[nid].kind;
+            let neuron_id = neuron_dim.first + inp.bucket;
+            let kind = self.thalamus.registry[neuron_id].kind;
             let activation_dimensions = self.channels[neuron_dim.channel as usize].activation_dimensions.clone();
 
             // Translate window coordinates and activate on the board.
-            if let Some(act_id) =
-                self.board.activate_input(nid, inp.neuron_dimension, kind, activation_dimensions, &inp.pos)
+            if let Some(activation_id) =
+                self.board.activate_input(neuron_id, inp.neuron_dimension, kind, activation_dimensions, &inp.pos)
             {
-                admitted.push(act_id);
+                admitted.push(activation_id);
             }
         }
     }
@@ -294,10 +290,10 @@ impl Brain {
         // Take ownership of last frame's stashed predictions (already stored in board coordinates) so `pending_weak` starts empty.
         let weak = std::mem::take(&mut self.pending_weak);
 
-        for (nid, pos) in weak {
+        for (neuron_id, pos) in weak {
 
             // Look up the predicted neuron's registry metadata; skip if the neuron no longer exists.
-            let Some(facts) = self.thalamus.registry.get(nid).cloned() else {
+            let Some(facts) = self.thalamus.registry.get(neuron_id).cloned() else {
                 continue;
             };
 
@@ -310,66 +306,78 @@ impl Brain {
             let activation_dimensions = self.neuron_dimension_activation_dimensions(dim_id).clone();
 
             // Activate as weak (`strong = false`) if inside the window and unclaimed.
-            if let Some(act_id) = self.board.activate_base(nid, dim_id, facts.kind, activation_dimensions, pos, false) {
-                admitted.push(act_id);
+            if let Some(activation_id) = self.board.activate_base(neuron_id, dim_id, facts.kind, activation_dimensions, pos, false) {
+                admitted.push(activation_id);
             }
         }
     }
 
-    /// Let newly admitted base activations and their live prior-frame neighbor stacks observe
+    /// Let newly admitted base activations and their prior-frame neighbor stacks observe
     /// each other in a single parallel batch through `Thalamus`.
     /// Returns an empty `FrameActivity` without touching neurons when `self.learning` is false.
     fn observe_base_activations(&mut self, admitted: &[ActivationId]) -> FrameActivity {
         let mut activity = FrameActivity::default();
+
+        // Skip neuron observation work completely during inference-only runs or empty frames.
         if !self.learning || admitted.is_empty() {
             return activity;
         }
 
+        // Queue new observations first and prior-frame neighbor edge updates second, then dispatch together.
         let mut observations = Vec::new();
         self.collect_self_observations(admitted, &mut observations, &mut activity);
         self.collect_neighbor_observations(admitted, &mut observations, &mut activity);
 
-        for (act_id, obs_id) in self.thalamus.observe(observations) {
-            if let Some(act) = self.board.act_mut(act_id) {
-                act.observation_id = Some(obs_id);
+        // Dispatch all observations through Thalamus and attach each returned `ObservationId` on the board.
+        for (activation_id, obs_id) in self.thalamus.observe(observations) {
+            if let Some(activation) = self.board.activation_mut(activation_id) {
+                activation.observation_id = Some(obs_id);
             }
         }
         activity
     }
 
-    /// Queue observations for newly admitted base activations (`observation_id = None`) and record them in `activity`.
+    /// Queue new observations (`observation_id = None`) for each newly admitted base activation
+    /// and record those base neurons in `activity` so learning checks their `used_by` parents.
     fn collect_self_observations(
         &self,
         admitted: &[ActivationId],
         observations: &mut Vec<(NeuronId, (Option<ObservationId>, ActivationId, PhaseId, Vec<EdgeSnapshot>))>,
         activity: &mut FrameActivity,
     ) {
-        for &act_id in admitted {
-            let Some(act) = self.board.act(act_id) else {
+        for &activation_id in admitted {
+            let Some(activation) = self.board.activation(activation_id) else {
                 continue;
             };
-            activity.record(act.neuron_id, act.kind);
-            let edges = self.board.get_activation_edges(act_id);
-            observations.push((act.neuron_id, (None, act_id, act.phase_id, edges)));
+
+            // Mark this base neuron as active on the current frame.
+            activity.record(activation.neuron_id, activation.kind);
+
+            // Snapshot all edges currently touching `activation_id` (both prior-frame and same-frame) and queue observation.
+            let edges = self.board.get_activation_edges(activation_id);
+            observations.push((activation.neuron_id, (None, activation_id, activation.phase_id, edges)));
         }
     }
 
-    /// Queue observations for live prior-frame neighbor stacks touching `admitted`,
-    /// and record uncovered neighbor activations in `activity`.
+    /// Queue edge updates for prior-frame neighbor stacks touching `admitted`, and record
+    /// uncovered neighbor neurons in `activity` so learning can consider joining onto the new edge.
     fn collect_neighbor_observations(
         &self,
         admitted: &[ActivationId],
         observations: &mut Vec<(NeuronId, (Option<ObservationId>, ActivationId, PhaseId, Vec<EdgeSnapshot>))>,
         activity: &mut FrameActivity,
     ) {
-        for &act_id in admitted {
-            for (peer_id, edge) in self.board.get_neighbor_edges(act_id) {
-                let Some(peer) = self.board.act(peer_id) else {
+        for &activation_id in admitted {
+            for (peer_id, edge) in self.board.get_neighbor_edges(activation_id) {
+                let Some(peer) = self.board.activation(peer_id) else {
                     continue;
                 };
+
+                // Only uncovered apex neighbors enter `activity` (covered children cannot initiate learning updates).
                 if peer.covered_by.is_none() {
                     activity.record(peer.neuron_id, peer.kind);
                 }
+
                 // Only prior-frame activations already hold an `observation_id`; same-frame peers
                 // already received this edge inside `collect_self_observations`.
                 if let Some(obs_id) = peer.observation_id {
@@ -419,13 +427,13 @@ impl Brain {
     pub fn get_dictionary_entries(&self) -> Vec<DictionaryEntry> {
         let activation_dim_count = self.activation_dimensions.len();
         let mut out = Vec::new();
-        for inter in self.thalamus.living_interneurons() {
-            let Some(def) = self.thalamus.def_of(inter) else {
+        for interneuron_id in self.thalamus.living_interneurons() {
+            let Some(def) = self.thalamus.def_of(interneuron_id) else {
                 continue;
             };
-            let description = def.describe(inter, activation_dim_count);
+            let description = def.describe(interneuron_id, activation_dim_count);
             out.push(DictionaryEntry {
-                inter,
+                interneuron_id,
                 def: def.clone(),
                 description,
             });
@@ -433,16 +441,16 @@ impl Brain {
         out
     }
 
-    /// The `FuncDef` owned by `interneuron`.
-    pub fn def_of(&self, interneuron: NeuronId) -> Option<&FuncDef> {
-        self.thalamus.def_of(interneuron)
+    /// The `FuncDef` owned by `interneuron_id`.
+    pub fn def_of(&self, interneuron_id: NeuronId) -> Option<&FuncDef> {
+        self.thalamus.def_of(interneuron_id)
     }
 
-    /// Find all interneurons holding an exact relation matching `(from_neuron, to_neuron, offset)`.
-    pub fn find_holder(&self, from_neuron: NeuronId, to_neuron: NeuronId, offset: &Offset) -> Option<NeuronId> {
-        let n = self.thalamus.neuron(from_neuron)?;
+    /// Find all interneurons holding an exact relation matching `(from_neuron_id, to_neuron_id, offset)`.
+    pub fn find_holder(&self, from_neuron_id: NeuronId, to_neuron_id: NeuronId, offset: &Offset) -> Option<NeuronId> {
+        let n = self.thalamus.neuron(from_neuron_id)?;
         n.listeners
-            .get(&(to_neuron, offset.clone()))
+            .get(&(to_neuron_id, offset.clone()))
             .and_then(|v| v.first().copied())
     }
 

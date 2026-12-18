@@ -85,16 +85,16 @@ impl Neuron {
 
     // ── Listener & used_by registration ─────────────────────────────────────
 
-    pub fn add_listener(&mut self, neighbor: NeuronId, offset: Offset, inter: NeuronId) {
+    pub fn add_listener(&mut self, neighbor: NeuronId, offset: Offset, interneuron_id: NeuronId) {
         let entry = self.listeners.entry((neighbor, offset)).or_default();
-        if !entry.contains(&inter) {
-            entry.push(inter);
+        if !entry.contains(&interneuron_id) {
+            entry.push(interneuron_id);
         }
     }
 
-    pub fn remove_listener_inter(&mut self, inter: NeuronId) {
+    pub fn remove_listener_interneuron(&mut self, interneuron_id: NeuronId) {
         self.listeners.retain(|_, list| {
-            list.retain(|&id| id != inter);
+            list.retain(|&id| id != interneuron_id);
             !list.is_empty()
         });
     }
@@ -142,7 +142,7 @@ impl Neuron {
     pub fn observe(
         &mut self,
         observation_id: Option<ObservationId>,
-        act: ActivationId,
+        activation_id: ActivationId,
         phase: PhaseId,
         edges: Vec<EdgeSnapshot>,
         absorbed: Vec<EdgeSnapshot>,
@@ -163,7 +163,7 @@ impl Neuron {
         self.next_observation_id += 1;
         let obs = Observation {
             id,
-            act,
+            activation_id,
             phase,
             covered_by: None,
             edges,
@@ -279,17 +279,17 @@ impl Neuron {
         id: ObservationId,
         new_inner: &[(RelId, f32)],
         new_absorbed: &[EdgeSnapshot],
-        consumed_edges: &[EdgeId],
+        consumed_edge_ids: &[EdgeId],
     ) {
         let mut stale_keys: Vec<(NeuronId, Offset)> = Vec::new();
         {
             let Some(obs) = self.find_observation_mut(id) else {
                 return;
             };
-            if !consumed_edges.is_empty() {
+            if !consumed_edge_ids.is_empty() {
                 let mut removed_keys: Vec<(NeuronId, Offset)> = Vec::new();
                 obs.edges.retain(|e| {
-                    if consumed_edges.contains(&e.edge_id) {
+                    if consumed_edge_ids.contains(&e.edge_id) {
                         if let Some(tb) = e.top_b() {
                             removed_keys.push((tb.neuron_id, e.offset.clone()));
                         }
@@ -541,7 +541,7 @@ impl Neuron {
     ///   stack positions (`[W, HBar, SubShape] -> [W, SubShape]`).
     /// - Clears `covered_by` if it was `Some(dead_id)`.
     pub fn forget_neuron(&mut self, dead_id: NeuronId) {
-        self.remove_listener_inter(dead_id);
+        self.remove_listener_interneuron(dead_id);
         self.listeners.retain(|(nb, _), _| *nb != dead_id);
         self.remove_used_by(dead_id);
         let mut changed = false;
@@ -578,11 +578,11 @@ impl Neuron {
     }
 
     /// Rewrite stack frames across `self.history` for `Cut-Split`:
-    /// replaces every frame `(old_neuron, old_phase)` in `phase_map` with `(new_neuron, new_phase)`.
+    /// replaces every frame `(old_neuron_id, old_phase)` in `phase_map` with `(new_neuron_id, new_phase)`.
     pub fn rewrite_cut_split(
         &mut self,
-        old_neuron: NeuronId,
-        new_neuron: NeuronId,
+        old_neuron_id: NeuronId,
+        new_neuron_id: NeuronId,
         phase_map: &FxHashMap<PhaseId, PhaseId>,
     ) {
         let mut hist_changed = false;
@@ -591,9 +591,9 @@ impl Neuron {
                 for snap in list.iter_mut() {
                     for stack in [&mut snap.end_a, &mut snap.end_b] {
                         for frame in stack.iter_mut() {
-                            if frame.neuron_id == old_neuron {
+                            if frame.neuron_id == old_neuron_id {
                                 if let Some(&new_p) = phase_map.get(&frame.phase_id) {
-                                    frame.neuron_id = new_neuron;
+                                    frame.neuron_id = new_neuron_id;
                                     frame.phase_id = new_p;
                                     hist_changed = true;
                                 }

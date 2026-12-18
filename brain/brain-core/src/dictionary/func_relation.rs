@@ -58,13 +58,13 @@ impl FuncRelation {
         }
     }
 
-    /// Whether `self` mentions `neuron` anywhere in `end_a` or `end_b` (returning the lowest stack depth from top: `0` = top).
-    pub fn stack_depths_of(&self, neuron: NeuronId) -> Vec<u32> {
+    /// Whether `self` mentions `neuron_id` anywhere in `end_a` or `end_b` (returning the lowest stack depth from top: `0` = top).
+    pub fn stack_depths_of(&self, neuron_id: NeuronId) -> Vec<u32> {
         let mut depths = Vec::new();
         for stack in [&self.end_a, &self.end_b] {
             let n = stack.len();
             for (idx, frame) in stack.iter().enumerate() {
-                if frame.neuron_id == neuron {
+                if frame.neuron_id == neuron_id {
                     let depth = (n - 1 - idx) as u32;
                     if !depths.contains(&depth) {
                         depths.push(depth);

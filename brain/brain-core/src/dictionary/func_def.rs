@@ -165,7 +165,7 @@ impl FuncDef {
     }
 
     /// Human-readable description of this function (for reports & benchmarks).
-    pub fn describe(&self, inter_id: NeuronId, activation_dim_count: usize) -> String {
+    pub fn describe(&self, interneuron_id: NeuronId, activation_dim_count: usize) -> String {
         let mut parts = Vec::with_capacity(self.rels.len());
         for (i, r) in self.rels.iter().enumerate() {
             let (pa, pb) = self.rel_phases(i);
@@ -186,6 +186,6 @@ impl FuncDef {
             ));
         }
         let kind = if self.is_cycle { "cycle" } else { "thread" };
-        format!("#{}({}): {}", inter_id, kind, parts.join(" ; "))
+        format!("#{}({}): {}", interneuron_id, kind, parts.join(" ; "))
     }
 }

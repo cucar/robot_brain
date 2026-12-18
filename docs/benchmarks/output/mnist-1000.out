@@ -219,7 +219,7 @@ CHANGE episode 1 image 120 | started 1 | left 0 | changed 0
     + f63 #63(thread): #12@p0(l0)→#14@p1(l0)[+0,+1,-1]
 LASTEP image 121 (digit 0) | calls on the apex 6 | bare pixels on the apex 0 | levels 3
 LASTEP image 122 (digit 2) | calls on the apex 5 | bare pixels on the apex 0 | levels 3
-LASTEP image 123 (digit 7) | calls on the apex 2 | bare pixels on the apex 0 | levels 4
+LASTEP image 123 (digit 7) | calls on the apex 1 | bare pixels on the apex 0 | levels 4
 CHANGE episode 1 image 123 | started 0 | left 0 | changed 1
     ~ f58 #58(thread): #15@p2(l0)→#1@p0(l0)[+0,+0,+1] ; #1@p0(l0)→#47@p1(l0)[+0,+0,+1]
 LASTEP image 124 (digit 1) | calls on the apex 2 | bare pixels on the apex 0 | levels 2
@@ -718,7 +718,7 @@ CHANGE episode 1 image 444 | started 1 | left 0 | changed 0
     + f153 #153(thread): #1@p0(l0)→#13@p1(l3)[+0,+1,-1]
 LASTEP image 445 (digit 8) | calls on the apex 4 | bare pixels on the apex 1 | levels 4
 LASTEP image 446 (digit 7) | calls on the apex 3 | bare pixels on the apex 0 | levels 3
-LASTEP image 447 (digit 1) | calls on the apex 2 | bare pixels on the apex 0 | levels 5
+LASTEP image 447 (digit 1) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 CHANGE episode 1 image 447 | started 0 | left 0 | changed 1
     ~ f128 #128(thread): #23@p2(l0)→#40@p0(l0)[+0,+1,+1] ; #40@p0(l0)→#65@p1(l0)[+0,+0,+1]
 LASTEP image 448 (digit 2) | calls on the apex 4 | bare pixels on the apex 0 | levels 3
@@ -823,12 +823,12 @@ LASTEP image 510 (digit 1) | calls on the apex 1 | bare pixels on the apex 0 | l
 CHANGE episode 1 image 510 | started 1 | left 0 | changed 0
     + f174 #174(thread): #90@p0(l0)→#13@p1(l2)[+0,+1,-1]
 LASTEP image 511 (digit 7) | calls on the apex 2 | bare pixels on the apex 0 | levels 3
-LASTEP image 512 (digit 5) | calls on the apex 3 | bare pixels on the apex 2 | levels 4
+LASTEP image 512 (digit 5) | calls on the apex 2 | bare pixels on the apex 2 | levels 4
 CHANGE episode 1 image 512 | started 0 | left 0 | changed 1
     ~ f156 #156(thread): #1@p0(l0)→#43@p1(l1)[+0,+1,+0] ; #43@p1(l0)→#14@p2(l0)[+0,+1,-1]
 LASTEP image 513 (digit 5) | calls on the apex 4 | bare pixels on the apex 0 | levels 3
 LASTEP image 514 (digit 5) | calls on the apex 3 | bare pixels on the apex 1 | levels 3
-LASTEP image 515 (digit 2) | calls on the apex 4 | bare pixels on the apex 0 | levels 5
+LASTEP image 515 (digit 2) | calls on the apex 3 | bare pixels on the apex 0 | levels 5
 CHANGE episode 1 image 515 | started 0 | left 0 | changed 1
     ~ f148 #148(cycle): #12@p0(l0)→#63@p1(l0)[+0,+0,+1] ; #63@p1(l0)→#12@p0(l0)[+0,+1,+1]
 LASTEP image 516 (digit 5) | calls on the apex 7 | bare pixels on the apex 1 | levels 3
@@ -1521,9 +1521,9 @@ LASTEP image 996 (digit 6) | calls on the apex 3 | bare pixels on the apex 0 | l
 LASTEP image 997 (digit 0) | calls on the apex 4 | bare pixels on the apex 0 | levels 4
 LASTEP image 998 (digit 3) | calls on the apex 4 | bare pixels on the apex 0 | levels 4
 LASTEP image 999 (digit 6) | calls on the apex 4 | bare pixels on the apex 0 | levels 3
-EPISODE 1 | dictionary changed | functions 265 | right 230/1000 | calls on the apex per image 3.8
+EPISODE 1 | dictionary changed | functions 265 | right 229/1000 | calls on the apex per image 3.8
 NEVERCALLED 0 of 265
-  train: 1000 images | spoke 999 | right 230 (23.0% of all, 23.0% of spoken) | lessons 1000 | apex/image 4.2 | neurons 277 functions 265
+  train: 1000 images | spoke 999 | right 229 (22.9% of all, 22.9% of spoken) | lessons 1000 | apex/image 4.2 | neurons 277 functions 265
   dictionary by (relations, nodes, cycle, has interneuron): {(1, 1, true, true): 14, (1, 2, false, true): 247, (2, 2, true, true): 1, (2, 3, false, true): 3}
     #58(thread): #15@p2(l0)→#1@p0(l0)[+0,+0,+1] ; #1@p0(l0)→#47@p1(l0)[+0,+0,+1]
     #128(thread): #23@p2(l0)→#40@p0(l0)[+0,+1,+1] ; #40@p0(l0)→#65@p1(l0)[+0,+0,+1]

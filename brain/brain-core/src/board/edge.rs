@@ -39,18 +39,18 @@ impl Edge {
         }
     }
 
-    /// Snapshot oriented outward from `act`, slicing `act`'s end at `act`'s own stack level so
+    /// Snapshot oriented outward from `activation_id`, slicing its end at its own stack level so
     /// covered activations see the edge without covering parents above them.
-    /// Returns `None` if neither stack contains `act`.
-    pub fn snapshot_from(&self, act: ActivationId) -> Option<EdgeSnapshot> {
-        if let Some(i) = self.a_stack.iter().position(|f| f.activation_id == act) {
+    /// Returns `None` if neither stack contains `activation_id`.
+    pub fn snapshot_from(&self, activation_id: ActivationId) -> Option<EdgeSnapshot> {
+        if let Some(i) = self.a_stack.iter().position(|f| f.activation_id == activation_id) {
             Some(EdgeSnapshot {
                 edge_id: self.id,
                 offset: self.offset.clone(),
                 end_a: self.a_stack[..=i].iter().map(ActivationState::to_neuron_state).collect(),
                 end_b: self.b_stack.iter().map(ActivationState::to_neuron_state).collect(),
             })
-        } else if let Some(i) = self.b_stack.iter().position(|f| f.activation_id == act) {
+        } else if let Some(i) = self.b_stack.iter().position(|f| f.activation_id == activation_id) {
             Some(EdgeSnapshot {
                 edge_id: self.id,
                 offset: self.offset.negated(),

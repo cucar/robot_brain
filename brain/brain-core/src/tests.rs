@@ -4,7 +4,7 @@ use crate::dictionary::{match_oriented, FuncRelation};
 use crate::storage::OutcomeTarget;
 use crate::types::*;
 
-fn act_dims(t: i32, spatial: &[(&str, i32)]) -> Vec<ActivationDimension> {
+fn activation_dimensions(t: i32, spatial: &[(&str, i32)]) -> Vec<ActivationDimension> {
     let mut dims = vec![ActivationDimension { name: "time".into(), radius: 1, size: t }];
     for &(name, size) in spatial {
         dims.push(ActivationDimension { name: name.into(), radius: 1, size });
@@ -21,7 +21,7 @@ fn letter_brain(h: usize) -> (Brain, NeuronDimensionId) {
 }
 
 fn letter_brain_with_t(h: usize, t: i32) -> (Brain, NeuronDimensionId) {
-    let mut b = Brain::new(h, Policy::all_on(), 1, 1, true, act_dims(t, &[]));
+    let mut b = Brain::new(h, Policy::all_on(), 1, 1, true, activation_dimensions(t, &[]));
     let ch = b.declare_channel("letters", Some(("letter", 26)), None, &[]);
     let dim = b.channels[ch as usize].event.unwrap();
     (b, dim)
@@ -39,7 +39,7 @@ fn pixel_brain(h: usize, width: i32, height: i32) -> (Brain, NeuronDimensionId) 
         1,
         1,
         true,
-        act_dims(crate::brain::DEFAULT_T, &[("x", width), ("y", height)]),
+        activation_dimensions(crate::brain::DEFAULT_T, &[("x", width), ("y", height)]),
     );
     let ch = b.declare_channel("image", Some(("pixel", 2)), None, &[1, 2]);
     let dim = b.channels[ch as usize].event.unwrap();
@@ -161,26 +161,26 @@ fn test_xy_alternation_full_lifecycle() {
     brain.reset_context();
     brain.process_frame(&[Input { neuron_dimension: dim, bucket: x, pos: Position::zero() }], Vec::new());
     brain.process_frame(&[Input { neuron_dimension: dim, bucket: y, pos: Position::zero() }], Vec::new());
-    let inters_at_2 = brain
+    let interneurons_at_2 = brain
         .get_board()
         .activations
         .values()
         .filter(|a| a.kind == NeuronKind::Inter)
         .count();
     assert_eq!(
-        inters_at_2, 0,
+        interneurons_at_2, 0,
         "Strict D54: after break, x->y alone is 1 vs 1 (not >), so 2-rel cycle XY must wait!"
     );
 
     brain.process_frame(&[Input { neuron_dimension: dim, bucket: x, pos: Position::zero() }], Vec::new());
-    let inters_at_3 = brain
+    let interneurons_at_3 = brain
         .get_board()
         .activations
         .values()
         .filter(|a| a.kind == NeuronKind::Inter && a.on_apex())
         .count();
     assert_eq!(
-        inters_at_3, 1,
+        interneurons_at_3, 1,
         "On letter 3 (x->y->x = 2 matches > 0 misses), XY fires immediately!"
     );
 
@@ -240,7 +240,7 @@ fn test_hollow_square_absorbs_and_closes_then_opens_on_break() {
     //   6  .  .  3
     //   .  5  4  .
     // Check L_inf distances: EVERY symbol touches ONLY its 2 ring neighbors! ZERO cross-chords!
-    let mut brain = Brain::new(14, Policy::all_on(), 1, 1, true, act_dims(crate::brain::DEFAULT_T, &[("x", 4), ("y", 4)]));
+    let mut brain = Brain::new(14, Policy::all_on(), 1, 1, true, activation_dimensions(crate::brain::DEFAULT_T, &[("x", 4), ("y", 4)]));
     let ch = brain.declare_channel("ring", Some(("sym", 8)), None, &[1, 2]);
     let dim = brain.channels[ch as usize].event.unwrap();
 
@@ -492,7 +492,7 @@ fn test_call_lives_while_one_covered_position_is_inside_the_window() {
 
 #[test]
 fn test_coordinate_shift_scrolls_space_like_time() {
-    let mut brain = Brain::new(64, Policy::all_on(), 1, 1, true, act_dims(crate::brain::DEFAULT_T, &[("x", 3), ("y", 1)]));
+    let mut brain = Brain::new(64, Policy::all_on(), 1, 1, true, activation_dimensions(crate::brain::DEFAULT_T, &[("x", 3), ("y", 1)]));
     let ch = brain.declare_channel("image", Some(("pixel", 2)), None, &[1, 2]);
     let dim = brain.channels[ch as usize].event.unwrap();
     let row = |buckets: [u32; 3]| -> Vec<Input> {
@@ -539,7 +539,7 @@ fn reward_brain(action: ActionPolicy) -> (Brain, ChannelId, NeuronDimensionId, N
     let mut policy = Policy::events_to_actions();
     policy.past = [[false; 3]; 3];
     policy.action = action;
-    let mut b = Brain::new(64, policy, 1, 1, true, act_dims(1, &[]));
+    let mut b = Brain::new(64, policy, 1, 1, true, activation_dimensions(1, &[]));
     let cha = b.declare_channel("a", Some(("a", 4)), Some(("act", 3)), &[]);
     let chb = b.declare_channel("b", Some(("b", 4)), None, &[]);
     let ea = b.channels[cha as usize].event.unwrap();
@@ -630,7 +630,7 @@ fn test_votes_normalize_by_mean_magnitude_and_weigh_by_evidence() {
 
 #[test]
 fn test_a_call_weighs_its_height_against_a_base_voter() {
-    let mut brain = Brain::new(64, Policy::events_to_actions(), 1, 1, true, act_dims(2, &[("x", 6)]));
+    let mut brain = Brain::new(64, Policy::events_to_actions(), 1, 1, true, activation_dimensions(2, &[("x", 6)]));
     let letters = brain.declare_channel("letters", Some(("letter", 26)), None, &[1]);
     let motor = brain.declare_channel("motor", None, Some(("act", 2)), &[]);
     let dim = brain.channels[letters as usize].event.unwrap();
@@ -748,7 +748,7 @@ fn test_all_negative_tries_the_untried_action_and_writes_no_observation() {
 fn test_outcomes_record_across_the_window_and_unscoped_rewards_span_t() {
     let mut policy = Policy::events_to_actions();
     policy.past = [[false; 3]; 3];
-    let mut brain = Brain::new(64, policy, 1, 1, true, act_dims(3, &[]));
+    let mut brain = Brain::new(64, policy, 1, 1, true, activation_dimensions(3, &[]));
     let ch = brain.declare_channel("a", Some(("a", 4)), Some(("act", 3)), &[]);
     let ea = brain.channels[ch as usize].event.unwrap();
     let act = brain.channels[ch as usize].action.unwrap();
@@ -781,7 +781,7 @@ fn test_outcomes_record_across_the_window_and_unscoped_rewards_span_t() {
 fn test_an_older_voter_bridges_an_unseen_frame_and_weighs_less_than_one_covering_the_frame() {
     let mut policy = Policy::events_to_actions();
     policy.past = [[false; 3]; 3];
-    let mut brain = Brain::new(64, policy, 1, 1, true, act_dims(2, &[]));
+    let mut brain = Brain::new(64, policy, 1, 1, true, activation_dimensions(2, &[]));
     let cha = brain.declare_channel("a", Some(("a", 4)), Some(("act", 2)), &[]);
     let chb = brain.declare_channel("b", Some(("b", 4)), None, &[]);
     let ea = brain.channels[cha as usize].event.unwrap();
@@ -845,8 +845,8 @@ fn test_inline_merge_rewrites_history_board_and_reward_phases() {
         );
     };
     let fillers = |lap: u32| [4 + lap % 22, 4 + (lap * 5 + 7) % 22];
-    let name_beads = |brain: &Brain, inter: NeuronId| -> Vec<NeuronId> {
-        let def = brain.def_of(inter).unwrap();
+    let name_beads = |brain: &Brain, interneuron_id: NeuronId| -> Vec<NeuronId> {
+        let def = brain.def_of(interneuron_id).unwrap();
         (0..def.bead_count()).map(|i| def.bead_neuron(i)).collect()
     };
 
@@ -861,8 +861,8 @@ fn test_inline_merge_rewrites_history_board_and_reward_phases() {
     let dictionary = brain.get_dictionary_entries();
     assert_eq!(dictionary.len(), 2);
     assert!(dictionary.iter().all(|e| !e.def.is_cycle));
-    let first = dictionary.iter().find(|e| e.def.bead_neuron(0) == c).unwrap().inter;
-    let second = dictionary.iter().find(|e| e.def.bead_neuron(0) == a).unwrap().inter;
+    let first = dictionary.iter().find(|e| e.def.bead_neuron(0) == c).unwrap().interneuron_id;
+    let second = dictionary.iter().find(|e| e.def.bead_neuron(0) == a).unwrap().interneuron_id;
     assert_eq!(name_beads(&brain, first), vec![c, d]);
     assert_eq!(name_beads(&brain, second), vec![a, b]);
 
@@ -878,16 +878,16 @@ fn test_inline_merge_rewrites_history_board_and_reward_phases() {
                 merged = true;
                 break 'laps;
             }
-            let third = brain.get_dictionary_entries().into_iter().find(|e| e.inter != first && e.inter != second);
+            let third = brain.get_dictionary_entries().into_iter().find(|e| e.interneuron_id != first && e.interneuron_id != second);
             let Some(third) = third else {
                 continue;
             };
-            assert_eq!(name_beads(&brain, third.inter), vec![first, second]);
-            over = Some(third.inter);
+            assert_eq!(name_beads(&brain, third.interneuron_id), vec![first, second]);
+            over = Some(third.interneuron_id);
             second_bead = third.def.phases[1];
 
             // Until the merge, a call of the third thread stands at the bead of the second, and records there.
-            let n = brain.thalamus.neuron(third.inter).unwrap();
+            let n = brain.thalamus.neuron(third.interneuron_id).unwrap();
             assert!(n.history.iter().all(|o| o.rewards.iter().all(|r| r.holder_phase == second_bead)));
             recorded_before = n.history.iter().map(|o| o.rewards.len()).sum();
         }
@@ -899,7 +899,7 @@ fn test_inline_merge_rewrites_history_board_and_reward_phases() {
     // The dictionary: one thread c → d → a → b, holding the relations of all three.
     let dictionary = brain.get_dictionary_entries();
     assert_eq!(dictionary.len(), 1);
-    assert_eq!(dictionary[0].inter, over);
+    assert_eq!(dictionary[0].interneuron_id, over);
     let def = &dictionary[0].def;
     assert!(!def.is_cycle);
     assert_eq!(name_beads(&brain, over), vec![c, d, a, b]);
@@ -985,8 +985,8 @@ fn test_covered_advancing_cycle_extends_under_its_cover() {
     let dictionary = brain.get_dictionary_entries();
     assert_eq!(dictionary.len(), 2);
     assert!(dictionary.iter().all(|e| e.def.is_cycle));
-    let inner = dictionary.iter().find(|e| e.def.bead_neuron(0) < 26).unwrap().inter;
-    let outer = dictionary.iter().find(|e| e.inter != inner).unwrap().inter;
+    let inner = dictionary.iter().find(|e| e.def.bead_neuron(0) < 26).unwrap().interneuron_id;
+    let outer = dictionary.iter().find(|e| e.interneuron_id != inner).unwrap().interneuron_id;
 
     // One more lap: z, x, y, x.
     // At the second x the alternation's Call stands at its first relation and the outer Call covers it there.
@@ -1069,8 +1069,8 @@ fn test_covered_advancing_cycle_survives_past_h_under_cover() {
     }
     let dictionary = brain.get_dictionary_entries();
     assert_eq!(dictionary.len(), 2);
-    let inner = dictionary.iter().find(|e| e.def.bead_neuron(0) < 26).unwrap().inter;
-    let outer = dictionary.iter().find(|e| e.inter != inner).unwrap().inter;
+    let inner = dictionary.iter().find(|e| e.def.bead_neuron(0) < 26).unwrap().interneuron_id;
+    let outer = dictionary.iter().find(|e| e.interneuron_id != inner).unwrap().interneuron_id;
 
     // Enter a lap (`z, x, y, x`) so `outer` covers `inner`.
     for &c in &pattern[..4] {
@@ -1123,8 +1123,8 @@ fn teach_covered_laps(laps: usize) -> (Brain, NeuronDimensionId, NeuronDimension
     }
     let dictionary = brain.get_dictionary_entries();
     assert_eq!(dictionary.len(), 2);
-    let inner = dictionary.iter().find(|e| e.def.bead_neuron(0) < 26).unwrap().inter;
-    let outer = dictionary.iter().find(|e| e.inter != inner).unwrap().inter;
+    let inner = dictionary.iter().find(|e| e.def.bead_neuron(0) < 26).unwrap().interneuron_id;
+    let outer = dictionary.iter().find(|e| e.interneuron_id != inner).unwrap().interneuron_id;
     (brain, dim, act, ch, inner, outer)
 }
 
@@ -1235,7 +1235,7 @@ fn test_silence_is_recorded_and_outvotes_a_stale_action_only_under_the_nothing_p
         let mut policy = Policy::events_to_actions();
         policy.past = [[false; 3]; 3];
         policy.action = action;
-        let mut brain = Brain::new(64, policy, 1, 1, true, act_dims(2, &[]));
+        let mut brain = Brain::new(64, policy, 1, 1, true, activation_dimensions(2, &[]));
         let ch = brain.declare_channel("cue", Some(("cue", 2)), Some(("act", 2)), &[]);
         let cue = brain.channels[ch as usize].event.unwrap();
         let act = brain.channels[ch as usize].action.unwrap();
@@ -1302,7 +1302,7 @@ fn test_silence_is_recorded_and_outvotes_a_stale_action_only_under_the_nothing_p
 fn test_a_call_that_expects_silence_silences_the_activations_under_it() {
     let mut policy = Policy::events_to_actions();
     policy.action = ActionPolicy::Nothing;
-    let mut brain = Brain::new(64, policy, 1, 1, true, act_dims(2, &[]));
+    let mut brain = Brain::new(64, policy, 1, 1, true, activation_dimensions(2, &[]));
     let ch = brain.declare_channel("letters", Some(("letter", 26)), Some(("act", 2)), &[]);
     let dim = brain.channels[ch as usize].event.unwrap();
     let act = brain.channels[ch as usize].action.unwrap();
@@ -1345,7 +1345,7 @@ fn test_a_call_that_expects_silence_silences_the_activations_under_it() {
         }
     }
     assert_eq!(covered_laps, 4);
-    let function = brain.get_dictionary_entries()[0].inter;
+    let function = brain.get_dictionary_entries()[0].interneuron_id;
 
     // "ab" once more: the Call over it covers the b, and holds only silence for the frame after.
     show_letter(&mut brain, 'a');
@@ -1419,14 +1419,14 @@ fn test_six_bar_lap_closes_its_cycle_without_a_wrapper() {
     for e in &dictionary {
         for r in e.def.rels.iter() {
             assert!(
-                !(r.top_a().neuron_id == lap_function.inter && r.top_b().neuron_id == lap_function.inter),
+                !(r.top_a().neuron_id == lap_function.interneuron_id && r.top_b().neuron_id == lap_function.interneuron_id),
                 "a function of the lap following itself: {}",
                 e.description
             );
         }
     }
     let board = brain.get_board();
-    assert_eq!(board.activations.values().filter(|x| x.neuron_id == lap_function.inter).count(), 1);
+    assert_eq!(board.activations.values().filter(|x| x.neuron_id == lap_function.interneuron_id).count(), 1);
     assert_eq!(board.activations.values().filter(|x| x.covered_by.is_none() && x.kind == NeuronKind::Inter).count(), 1);
     assert_eq!(right_in_last_ten_laps, 60, "every bar of the last ten laps is right");
 }
@@ -1443,26 +1443,26 @@ fn test_calls_at_different_laps_do_not_seal_a_one_relation_cycle() {
             brain.process_frame(&[Input { neuron_dimension: dim, bucket: letter_bucket(c), pos: Position::zero() }], Vec::new());
             if one_relation.is_none() {
                 let entry = brain.get_dictionary_entries().into_iter().find(|e| e.def.bead_neuron(0) >= 26);
-                one_relation = entry.filter(|e| e.def.rels.len() == 1).map(|e| (e.inter, e.def.is_cycle));
+                one_relation = entry.filter(|e| e.def.rels.len() == 1).map(|e| (e.interneuron_id, e.def.is_cycle));
             }
         }
     }
     let dictionary = brain.get_dictionary_entries();
     assert_eq!(dictionary.len(), 2, "{:?}", dictionary.iter().map(|e| e.description.clone()).collect::<Vec<_>>());
     let alternation = dictionary.iter().find(|e| e.def.bead_neuron(0) < 26).unwrap();
-    let over = dictionary.iter().find(|e| e.inter != alternation.inter).unwrap();
+    let over = dictionary.iter().find(|e| e.interneuron_id != alternation.interneuron_id).unwrap();
 
     // The relation from one stretch's Call to the next joins Calls at different laps: it is born a thread.
     let (first, born_cycle) = one_relation.expect("the function over the alternation starts with one relation");
-    assert_eq!(first, over.inter);
+    assert_eq!(first, over.interneuron_id);
     assert!(!born_cycle, "ends at different laps are not the same end");
 
     // The other transition joins it, and the two close the whole twelve-frame lap as one cycle.
     assert!(over.def.is_cycle);
     assert_eq!(over.def.rels.len(), 2);
     for r in over.def.rels.iter() {
-        assert_eq!(r.top_a().neuron_id, alternation.inter);
-        assert_eq!(r.top_b().neuron_id, alternation.inter);
+        assert_eq!(r.top_a().neuron_id, alternation.interneuron_id);
+        assert_eq!(r.top_b().neuron_id, alternation.interneuron_id);
         assert_ne!(r.end_a, r.end_b);
     }
     let laps: Vec<u32> = over.def.rels.iter().map(|r| r.top_a().lap).collect();
@@ -1479,7 +1479,7 @@ fn test_position_index_handles_full_half_partial_and_time_only_neighbors() {
         1,
         1,
         false,
-        act_dims(crate::brain::DEFAULT_T, &[("x", 4), ("y", 4)]),
+        activation_dimensions(crate::brain::DEFAULT_T, &[("x", 4), ("y", 4)]),
     );
     let ch_2d = brain.declare_channel("image", Some(("px", 2)), None, &[1, 2]);
     let ch_1d = brain.declare_channel("strip", Some(("col", 2)), None, &[1]);
@@ -1506,16 +1506,16 @@ fn test_position_index_handles_full_half_partial_and_time_only_neighbors() {
     );
 
     let board = brain.get_board();
-    let strip_act = board.frames.back().unwrap().events[0];
+    let strip_activation_id = board.frames.back().unwrap().events[0];
     let strip_neighbors: Vec<Position> = board
         .edges_by_activation
-        .get(&strip_act)
-        .map(|eids| {
-            eids.iter()
-                .map(|eid| {
-                    let e = board.edge(*eid).unwrap();
-                    let other = if e.a_base_activation_id == strip_act { e.b_base_activation_id } else { e.a_base_activation_id };
-                    board.act(other).unwrap().pos.clone()
+        .get(&strip_activation_id)
+        .map(|edge_ids| {
+            edge_ids.iter()
+                .map(|edge_id| {
+                    let e = board.edge(*edge_id).unwrap();
+                    let other = if e.a_base_activation_id == strip_activation_id { e.b_base_activation_id } else { e.a_base_activation_id };
+                    board.activation(other).unwrap().pos.clone()
                 })
                 .collect()
         })
@@ -1549,7 +1549,7 @@ fn test_offset_shared_dimensions_and_coordinate_invariant_orientation() {
         1,
         1,
         false,
-        act_dims(crate::brain::DEFAULT_T, &[("x", 8), ("y", 8)]),
+        activation_dimensions(crate::brain::DEFAULT_T, &[("x", 8), ("y", 8)]),
     );
     let ch_img = brain.declare_channel("image", Some(("px", 2)), None, &[1, 2]);
     let ch_cue = brain.declare_channel("cue", Some(("tag", 2)), None, &[]);
@@ -1584,15 +1584,15 @@ fn test_offset_shared_dimensions_and_coordinate_invariant_orientation() {
         .edges
         .values()
         .filter(|e| {
-            let na = board.act(e.a_base_activation_id).unwrap().neuron_id;
-            let nb = board.act(e.b_base_activation_id).unwrap().neuron_id;
+            let na = board.activation(e.a_base_activation_id).unwrap().neuron_id;
+            let nb = board.activation(e.b_base_activation_id).unwrap().neuron_id;
             e.offset[0] == 0 && ((na == px_neuron && nb == cue_neuron) || (na == cue_neuron && nb == px_neuron))
         })
         .collect();
     assert_eq!(same_frame_px_cue.len(), 3, "expected 3 same-frame pixel-cue edges across (0,0), (3,2), (-2,-1)");
     for e in same_frame_px_cue {
-        let a = board.act(e.a_base_activation_id).unwrap();
-        let b = board.act(e.b_base_activation_id).unwrap();
+        let a = board.activation(e.a_base_activation_id).unwrap();
+        let b = board.activation(e.b_base_activation_id).unwrap();
         assert_eq!(
             (a.neuron_id, b.neuron_id),
             (px_neuron, cue_neuron),

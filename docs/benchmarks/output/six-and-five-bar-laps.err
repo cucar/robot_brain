@@ -1,14 +1,14 @@
 CHURN lap 1 | stood at the start 0 | still the same 0 (0.00%) | changed 0 | gone 0 | started in the lap 14 | removed in the lap 8 | stand at the end 6
-CHURN lap 2 | stood at the start 6 | still the same 5 (83.33%) | changed 1 | gone 0 | started in the lap 4 | removed in the lap 0 | stand at the end 10
-CHURN lap 3 | stood at the start 10 | still the same 10 (100.00%) | changed 0 | gone 0 | started in the lap 2 | removed in the lap 0 | stand at the end 12
-CHURN lap 4 | stood at the start 12 | still the same 9 (75.00%) | changed 3 | gone 0 | started in the lap 5 | removed in the lap 0 | stand at the end 17
-CHURN lap 5 | stood at the start 17 | still the same 12 (70.59%) | changed 5 | gone 0 | started in the lap 4 | removed in the lap 1 | stand at the end 20
-CHURN lap 6 | stood at the start 20 | still the same 18 (90.00%) | changed 2 | gone 0 | started in the lap 2 | removed in the lap 0 | stand at the end 22
-CHURN lap 7 | stood at the start 22 | still the same 19 (86.36%) | changed 3 | gone 0 | started in the lap 0 | removed in the lap 0 | stand at the end 22
-CHURN lap 8 | stood at the start 22 | still the same 21 (95.45%) | changed 1 | gone 0 | started in the lap 6 | removed in the lap 1 | stand at the end 27
-CHURN lap 9 | stood at the start 27 | still the same 22 (81.48%) | changed 5 | gone 0 | started in the lap 0 | removed in the lap 0 | stand at the end 27
-CHURN lap 10 | stood at the start 27 | still the same 27 (100.00%) | changed 0 | gone 0 | started in the lap 3 | removed in the lap 0 | stand at the end 30
-CHURN lap 11 | stood at the start 30 | still the same 27 (90.00%) | changed 3 | gone 0 | started in the lap 0 | removed in the lap 0 | stand at the end 30
-CHURN lap 12 | stood at the start 30 | still the same 30 (100.00%) | changed 0 | gone 0 | started in the lap 3 | removed in the lap 1 | stand at the end 32
+CHURN lap 2 | stood at the start 6 | still the same 5 (83.33%) | changed 1 | gone 0 | started in the lap 3 | removed in the lap 0 | stand at the end 9
+CHURN lap 3 | stood at the start 9 | still the same 8 (88.89%) | changed 1 | gone 0 | started in the lap 3 | removed in the lap 1 | stand at the end 11
+CHURN lap 4 | stood at the start 11 | still the same 9 (81.82%) | changed 2 | gone 0 | started in the lap 6 | removed in the lap 1 | stand at the end 16
+CHURN lap 5 | stood at the start 16 | still the same 15 (93.75%) | changed 1 | gone 0 | started in the lap 4 | removed in the lap 0 | stand at the end 20
+CHURN lap 6 | stood at the start 20 | still the same 16 (80.00%) | changed 4 | gone 0 | started in the lap 0 | removed in the lap 0 | stand at the end 20
+CHURN lap 7 | stood at the start 20 | still the same 18 (90.00%) | changed 2 | gone 0 | started in the lap 4 | removed in the lap 2 | stand at the end 22
+CHURN lap 8 | stood at the start 22 | still the same 19 (86.36%) | changed 3 | gone 0 | started in the lap 2 | removed in the lap 0 | stand at the end 24
+CHURN lap 9 | stood at the start 24 | still the same 19 (79.17%) | changed 5 | gone 0 | started in the lap 1 | removed in the lap 0 | stand at the end 25
+CHURN lap 10 | stood at the start 25 | still the same 24 (96.00%) | changed 1 | gone 0 | started in the lap 3 | removed in the lap 0 | stand at the end 28
+CHURN lap 11 | stood at the start 28 | still the same 25 (89.29%) | changed 3 | gone 0 | started in the lap 2 | removed in the lap 0 | stand at the end 30
+CHURN lap 12 | stood at the start 30 | still the same 29 (96.67%) | changed 1 | gone 0 | started in the lap 1 | removed in the lap 0 | stand at the end 31
 
 ⏱️  Total Execution Time: 

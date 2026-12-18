@@ -199,6 +199,72 @@ export class LapTrader {
 	}
 
 	/**
+	 * Per-frame portfolio summary tail: held positions (`SYMBOL:shares@$price`), Cash, Equity, and P&L.
+	 */
+	readSummaryTail(prices) {
+		const held = [];
+		this.symbols.forEach((symbol, i) => {
+			if (this.shares[i] > 0) held.push(`${symbol}:${this.shares[i]}@$${prices[i].toFixed(2)}`);
+		});
+		const state = held.length > 0 ? held.join(', ') : 'None';
+		const equity = this.readValue(prices);
+		const profit = equity - this.initialCapital;
+		const sign = profit >= 0 ? '+' : '';
+		return `State: ${state} | Cash:$${this.cash.toFixed(0)} | Equity:$${equity.toFixed(2)} | P&L:${sign}$${profit.toFixed(2)}`;
+	}
+
+	/**
+	 * Calendar year-by-year breakdown over the lap's recorded bar values (`dates[i]` matches `this.values[i]`).
+	 */
+	summarizeByYear(dates) {
+		if (!dates || dates.length < 2 || this.values.length < 2) return [];
+		const years = [];
+		let curYear = null;
+		let startIdx = 0;
+		const finish = (year, from, to) => {
+			const startEquity = this.values[from];
+			const endEquity = this.values[to];
+			const profit = endEquity - startEquity;
+			const roi = startEquity > 0 ? (profit / startEquity) * 100 : 0;
+			let peak = startEquity;
+			let maxDd = 0;
+			const logRets = [];
+			for (let i = from + 1; i <= to; i++) {
+				const v = this.values[i];
+				if (v > peak) peak = v;
+				if (peak > 0) {
+					const dd = (v - peak) / peak * 100;
+					if (dd < maxDd) maxDd = dd;
+				}
+				if (this.values[i - 1] > 0 && v > 0) logRets.push(Math.log(v / this.values[i - 1]));
+			}
+			let sharpe = null;
+			if (logRets.length >= 2) {
+				const mean = logRets.reduce((s, r) => s + r, 0) / logRets.length;
+				const variance = logRets.reduce((s, r) => s + (r - mean) ** 2, 0) / (logRets.length - 1);
+				const spread = Math.sqrt(variance);
+				if (spread > 0) sharpe = (mean * BARS_PER_YEAR - RISK_FREE_RATE) / (spread * Math.sqrt(BARS_PER_YEAR));
+			}
+			years.push({ year, startEquity, endEquity, profit, roi, sharpe, maxDrawdown: maxDd, bars: to - from });
+		};
+		const limit = Math.min(this.values.length - 1, dates.length - 1);
+		for (let i = 1; i <= limit; i++) {
+			const year = dates[i]?.slice(0, 4);
+			if (!year) continue;
+			if (curYear === null) {
+				curYear = year;
+				startIdx = i - 1;
+			} else if (year !== curYear) {
+				finish(curYear, startIdx, i - 1);
+				curYear = year;
+				startIdx = i - 1;
+			}
+		}
+		if (curYear !== null && limit > startIdx) finish(curYear, startIdx, limit);
+		return years;
+	}
+
+	/**
 	 * The log return of each bar, from the value before it to the value after; a bar after a value of nothing is left out.
 	 */
 	listLogReturns() {

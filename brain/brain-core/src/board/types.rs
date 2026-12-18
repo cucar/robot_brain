@@ -16,7 +16,7 @@ pub struct LiveExtension {
     pub absorbed: Vec<EdgeSnapshot>,
     /// Edges now inside a Call covering the extended Call, each with the Call that absorbed it.
     pub ancestor_absorbed: Vec<(ActivationId, EdgeSnapshot)>,
-    /// Already-activated `(edge_id, act_id)` pairs whose live observations must take the lifted edge.
+    /// Already-activated `(edge_id, activation_id)` pairs whose live observations must take the lifted edge.
     pub lifted_peers: Vec<(EdgeId, ActivationId)>,
 }
 

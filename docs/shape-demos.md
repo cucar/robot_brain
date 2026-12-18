@@ -29,8 +29,8 @@ node apps/shapes/jobs/shapes.js hollow 30
 
 | image | said 0 | functions | the dictionary last changed | on the apex at the end |
 |---|---|---|---|---|
-| a white horizontal line of 5 pixels in the middle row of a black 7×5 image | 29 of 30 showings | 5 | showing 5 | 1 call |
-| a white vertical line of 5 pixels in the middle column of a black 5×7 image | 29 of 30 showings | 5 | showing 5 | 1 call |
+| a white horizontal line of 5 pixels in the middle row of a black 7×5 image | 29 of 30 showings | 5 | showing 6 | 1 call |
+| a white vertical line of 5 pixels in the middle column of a black 5×7 image | 29 of 30 showings | 5 | showing 6 | 1 call |
 | a 5×5 image, a black border around a white 3×3 middle | 29 of 30 showings | 6 | showing 5 | 1 call |
 | a 5×5 black border whose 3×3 middle reports nothing | 29 of 30 showings | 4 | showing 5 | 1 call |
 
@@ -39,9 +39,9 @@ and at the end one call stands on the apex.
 
 **Expected output** (the horizontal line, the end of its showings):
 ```
-  hline showing 30: said 0 | levels 5 | on the apex 1 | functions 5 | dictionary same
+  hline showing 30: said 0 | levels 4 | on the apex 1 | functions 5 | dictionary same
   on the apex: 1 calls, 0 bare pixels
-  hline: the dictionary last changed at showing 5 (unchanged over the last 25 showings)
+  hline: the dictionary last changed at showing 6 (unchanged over the last 24 showings)
 ```
 
 ---
@@ -61,8 +61,8 @@ node apps/shapes/jobs/shapes.js teach23 30
 | the 3 said 3 | 28 of 30 rounds |
 | with learning off, the 2 without its digit | says 2 |
 | with learning off, the 3 without its digit | says 3 |
-| functions at the end | 13 |
-| edges at the end | 20 |
+| functions at the end | 14 |
+| edges at the end | 23 |
 | the dictionary last changed | round 7 |
 
 Each of these runs in under a second. They are the `hline`, `vline`, `filled-square`, `hollow-square` and
