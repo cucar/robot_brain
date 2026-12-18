@@ -6,8 +6,8 @@ use rustc_hash::FxHashSet;
 
 use super::candidate_fit::CandidateFit;
 use super::fitter::{find_and_fit, fit_extend_live_call};
+use super::frame_activity::FrameActivity;
 use super::ranked_fit::RankedFit;
-use super::types::ElectedCall;
 use crate::board::Board;
 use crate::storage::Thalamus;
 use crate::types::*;
@@ -23,7 +23,6 @@ fn fit_dedup_key(fit: &CandidateFit) -> FitKey {
 
 /// Whether live Call `call_id` may still extend in place: uncovered, or an advancing cycle under its cover.
 fn can_extend_call(thalamus: &Thalamus, board: &Board, call_id: ActivationId) -> bool {
-
     let Some(call) = board.act(call_id) else {
         return false;
     };
@@ -92,62 +91,134 @@ fn requeue_trimmed_fit(
     }
 }
 
-/// Apply one winning fit onto the board (creating or extending a Call) and return its `ElectedCall`.
-fn commit_elected_fit(board: &mut Board, fit: CandidateFit, frame_no: FrameNumber) -> ElectedCall {
-    // Collect child `(neuron, row_seq)` pairs before covering so `covered_by` updates on their live observations.
-    let covered_children: Vec<(NeuronId, RowSeq)> = fit
+/// Mark `covered_by = Some(covering_inter)` on each covered child's live observation.
+fn sync_covered_children(
+    thalamus: &mut Thalamus,
+    covered_children: &[(NeuronId, ObservationId)],
+    covering_inter: NeuronId,
+) {
+    for &(child_n, child_obs_id) in covered_children {
+        if let Some(n) = thalamus.neuron_mut(child_n) {
+            n.set_covered_by(child_obs_id, covering_inter);
+        }
+    }
+}
+
+/// Update each peer activation's live observation with its lifted edge and collect touched peer
+/// activation IDs so `elect_fits` can record still-uncovered peer interneurons into `FrameActivity`
+/// once the whole election round has finished covering.
+fn sync_lifted_peers(
+    thalamus: &mut Thalamus,
+    board: &Board,
+    lifted_peers: &[(EdgeId, ActivationId)],
+    touched_peers: &mut Vec<ActivationId>,
+) {
+    for &(eid, peer_act) in lifted_peers {
+        let Some(snap) = board.edge(eid).and_then(|edge| edge.snapshot_from(peer_act)) else {
+            continue;
+        };
+        let Some((pn, pkind, pphase, pobs_id)) = board
+            .act(peer_act)
+            .and_then(|a| Some((a.neuron_id, a.kind, a.phase_id, a.observation_id?)))
+        else {
+            continue;
+        };
+        if let Some(n) = thalamus.neuron_mut(pn) {
+            n.observe(Some(pobs_id), peer_act, pphase, vec![snap], Vec::new(), Vec::new());
+        }
+        if pkind == NeuronKind::Inter {
+            touched_peers.push(peer_act);
+        }
+    }
+}
+
+/// Apply one winning fit onto the board (creating or extending a Call), and when learning,
+/// let its neuron observe it and sync covered children and lifted peer observations.
+/// Returns its apex `ActivationId`.
+fn commit_elected_fit(
+    thalamus: &mut Thalamus,
+    board: &mut Board,
+    fit: CandidateFit,
+    frame_no: FrameNumber,
+    learning: bool,
+    mut activity: Option<&mut FrameActivity>,
+    touched_peers: &mut Vec<ActivationId>,
+) -> ActivationId {
+    // Collect child `(neuron, observation_id)` pairs before covering so `covered_by` updates on their live observations.
+    let covered_children: Vec<(NeuronId, ObservationId)> = fit
         .slots
         .iter()
         .filter_map(|&(aid, _, _)| {
             let a = board.act(aid)?;
-            Some((a.neuron_id, a.row_seq?))
+            Some((a.neuron_id, a.observation_id?))
         })
         .collect();
 
     let edge_ids: Vec<EdgeId> = fit.matched_edges.iter().map(|&(e, _, _)| e).collect();
     let inner = fit.build_inner();
+    let inter = fit.inter;
+
+    if let Some(ref mut act_log) = activity {
+        act_log.record_inter(inter);
+    }
 
     // Extend an existing live Call in place, recording all consumed (matched + absorbed) edges.
     if let Some(call_id) = fit.extend_call {
         let extension = board.extend_live_call(call_id, frame_no, &fit.slots, &edge_ids);
-        let mut consumed_edges = edge_ids;
-        consumed_edges.extend(extension.absorbed.iter().map(|s| s.edge_id));
-        consumed_edges.extend(extension.ancestor_absorbed.iter().map(|(_, s)| s.edge_id));
-        return ElectedCall {
-            call_id,
-            neuron: fit.inter,
-            is_extension: true,
-            apex: extension.apex,
-            covering: extension.covering,
-            ancestor_absorbed: extension.ancestor_absorbed,
-            inner,
-            absorbed: extension.absorbed,
-            consumed_edges,
-            covered_children,
-            lifted_peers: extension.lifted_peers,
-        };
+        if learning {
+            sync_covered_children(thalamus, &covered_children, inter);
+            sync_lifted_peers(thalamus, board, &extension.lifted_peers, touched_peers);
+
+            let mut consumed_edges = edge_ids;
+            consumed_edges.extend(extension.absorbed.iter().map(|s| s.edge_id));
+            consumed_edges.extend(extension.ancestor_absorbed.iter().map(|(_, s)| s.edge_id));
+
+            if let Some(obs_id) = board.act(call_id).and_then(|a| a.observation_id) {
+                if let Some(n) = thalamus.neuron_mut(inter) {
+                    n.record_live_extension(obs_id, &inner, &extension.absorbed, &consumed_edges);
+                }
+            }
+
+            // Each Call covering the extended one drops the consumed edges from its live
+            // observation and takes the edges that are now inside it.
+            for &ancestor in &extension.covering {
+                let Some((an, aobs_id)) = board.act(ancestor).and_then(|a| Some((a.neuron_id, a.observation_id?)))
+                else {
+                    continue;
+                };
+                let absorbed: Vec<_> = extension
+                    .ancestor_absorbed
+                    .iter()
+                    .filter(|(by, _)| *by == ancestor)
+                    .map(|(_, snap)| snap.clone())
+                    .collect();
+                if let Some(n) = thalamus.neuron_mut(an) {
+                    n.record_live_extension(aobs_id, &[], &absorbed, &consumed_edges);
+                }
+                if let Some(ref mut act_log) = activity {
+                    act_log.record_inter(an);
+                }
+            }
+        }
+        return extension.apex;
     }
 
-    // Otherwise cover a brand-new Call on the board.
-    let (call_id, absorbed, lifted_peers) = board.cover_new_call(
-        fit.inter,
-        frame_no,
-        &fit.slots,
-        &edge_ids,
-    );
-    ElectedCall {
-        call_id,
-        neuron: fit.inter,
-        is_extension: false,
-        apex: call_id,
-        covering: Vec::new(),
-        ancestor_absorbed: Vec::new(),
-        inner,
-        absorbed,
-        consumed_edges: Vec::new(),
-        covered_children,
-        lifted_peers,
+    // Otherwise cover a brand-new Call on the board and, when learning, let its neuron observe it.
+    let (call_id, absorbed, lifted_peers) = board.cover_new_call(inter, frame_no, &fit.slots, &edge_ids);
+    if learning {
+        let phase_id = board.act(call_id).map_or(0, |a| a.phase_id);
+        let edges = board.get_activation_edges(call_id);
+        let obs_id = thalamus
+            .neuron_mut(inter)
+            .map(|n| n.observe(None, call_id, phase_id, edges, absorbed, inner));
+        if let Some(call) = board.act_mut(call_id) {
+            call.observation_id = obs_id;
+        }
+        sync_covered_children(thalamus, &covered_children, inter);
+        sync_lifted_peers(thalamus, board, &lifted_peers, touched_peers);
     }
+
+    call_id
 }
 
 /// Greedy Cover Election over `fits` with **lazy trimming**:
@@ -155,13 +226,18 @@ fn commit_elected_fit(board: &mut Board, fit: CandidateFit, frame_no: FrameNumbe
 /// the corners of a hollow square), the invalidated candidate trims itself onto its remaining
 /// uncovered edges (`HBar` of 3 middle pixels) and re-enters the priority queue at its smaller
 /// score — achieving exact sequential greedy cover without re-running Finding over the board.
+///
+/// Each winning Call is placed on the board (and its observation recorded when learning);
+/// returns the apex `ActivationId`s of all newly created or extended Calls for the next wave.
 pub fn elect_fits(
-    thalamus: &Thalamus,
+    thalamus: &mut Thalamus,
     board: &mut Board,
     fits: Vec<CandidateFit>,
     frame_no: FrameNumber,
+    learning: bool,
     same_channel_tiebreak: bool,
-) -> Vec<ElectedCall> {
+    mut activity: Option<&mut FrameActivity>,
+) -> Vec<ActivationId> {
     // Seed the max-heap with every eligible candidate fit, deduplicated by `(inter, def, extend, activations)`.
     let mut heap: BinaryHeap<RankedFit> = BinaryHeap::with_capacity(fits.len());
     let mut seen_keys: FxHashSet<FitKey> = FxHashSet::default();
@@ -174,12 +250,32 @@ pub fn elect_fits(
 
     // Greedily pop the highest-ranked fit: commit if still valid, otherwise lazy-trim and re-queue.
     let mut elected = Vec::new();
+    let mut touched_peers = Vec::new();
     while let Some(RankedFit { fit, .. }) = heap.pop() {
         if !fit_is_still_valid(thalamus, board, &fit) {
             requeue_trimmed_fit(thalamus, board, &fit, same_channel_tiebreak, &mut seen_keys, &mut heap);
             continue;
         }
-        elected.push(commit_elected_fit(board, fit, frame_no));
+        elected.push(commit_elected_fit(
+            thalamus,
+            board,
+            fit,
+            frame_no,
+            learning,
+            activity.as_deref_mut(),
+            &mut touched_peers,
+        ));
+    }
+
+    // Only peer interneurons that remain uncovered once the whole round finishes enter learning activity.
+    if let Some(act_log) = activity {
+        for peer_act in touched_peers {
+            if let Some(a) = board.act(peer_act) {
+                if a.covered_by.is_none() {
+                    act_log.record_inter(a.neuron_id);
+                }
+            }
+        }
     }
 
     elected

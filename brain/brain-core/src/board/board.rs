@@ -13,7 +13,7 @@ use crate::types::*;
 /// - `activations`: base leaves and covering interneuron Calls (a forest of trees whose roots are the apex).
 /// - `edges`: active radius-1 links between adjacent base leaves sitting under different apex trees.
 ///
-/// Everything below (`frames`, `edges_by_activation`, `unactivated`, `position_indexes`) is an index.
+/// Everything below (`frames`, `edges_by_activation`, `position_indexes`, `frame_slots`) is an index.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Board {
     // ── Window geometry & policy ─────────────────────────────────────────────
@@ -42,8 +42,6 @@ pub struct Board {
     pub frames: VecDeque<Frame>,
     /// Active edges indexed by the top-of-stack `ActivationId` on each end.
     pub edges_by_activation: FxHashMap<ActivationId, Vec<EdgeId>>,
-    /// Newly created activations awaiting wave batch activation into their neurons' histories.
-    pub unactivated: Vec<ActivationId>,
     /// Per-frame spatial trie indexing base activations by position for radius-1 neighbor lookup.
     position_indexes: FxHashMap<FrameNumber, PositionIndex>,
     /// `(neuron_dimension, board_position)` slots already claimed on the current frame (at most one base activation per slot).
@@ -71,7 +69,6 @@ impl Board {
             edges: FxHashMap::default(),
             frames: VecDeque::new(),
             edges_by_activation: FxHashMap::default(),
-            unactivated: Vec::new(),
             position_indexes: FxHashMap::default(),
             frame_slots: FxHashSet::default(),
         }
@@ -157,8 +154,8 @@ impl Board {
     /// Translate a strong world input's window-relative position into board coordinates for the current
     /// frame and admit it onto the board.
     ///
-    /// Returns `false` if the position falls outside the board window or its `(neuron_dimension, pos)`
-    /// slot was already claimed on this frame.
+    /// Returns `None` if the position falls outside the board window or its `(neuron_dimension, pos)`
+    /// slot was already claimed on this frame; otherwise returns `Some(activation_id)`.
     pub fn activate_input(
         &mut self,
         neuron: NeuronId,
@@ -166,7 +163,7 @@ impl Board {
         kind: NeuronKind,
         activation_dimensions: ActivationDimensions,
         window_pos: &Position,
-    ) -> bool {
+    ) -> Option<ActivationId> {
         let pos = self.to_board_pos(window_pos, self.frame_no(), &activation_dimensions);
         self.activate_base(neuron, neuron_dimension, kind, activation_dimensions, pos, true)
     }
@@ -174,8 +171,8 @@ impl Board {
     /// Add a base activation at board-coordinate `pos` on the current (latest) frame and wire its
     /// radius-1 edges to existing neighbors on frames `t - 1` and `t`.
     ///
-    /// Returns `false` if `pos` falls outside the board or its `(neuron_dimension, pos)` slot was
-    /// already claimed on this frame; otherwise inserts the activation and returns `true`.
+    /// Returns `None` if `pos` falls outside the board or its `(neuron_dimension, pos)` slot was
+    /// already claimed on this frame; otherwise inserts the activation and returns `Some(activation_id)`.
     pub fn activate_base(
         &mut self,
         neuron: NeuronId,
@@ -184,22 +181,22 @@ impl Board {
         activation_dimensions: ActivationDimensions,
         pos: Position,
         strong: bool,
-    ) -> bool {
+    ) -> Option<ActivationId> {
         debug_assert!(kind != NeuronKind::Inter, "activate_base expects Event or Action");
         let frame_no = self.frame_no();
         let pos = pos.with(0, frame_no as i32);
 
         // Reject activations that fall outside the current sliding board window.
         if !self.is_inside(&activation_dimensions, &pos, &pos) {
-            return false;
+            return None;
         }
 
         // Enforce at most one base activation per `(neuron_dimension, position)` on the current frame.
         if !self.frame_slots.insert((neuron_dimension, pos.clone())) {
-            return false;
+            return None;
         }
 
-        // Allocate a leaf activation: single point (`lo == hi == pos`), height 0, uncovered, not yet logged to history.
+        // Allocate a leaf activation: single point (`lo == hi == pos`), height 0, uncovered.
         let id = self.next_act_id;
         self.next_act_id += 1;
         let act = Activation {
@@ -222,13 +219,11 @@ impl Board {
             covered_by: None,
             covered_at: None,
             covered_frame: None,
-            row_seq: None,
-            activated: false,
+            observation_id: None,
         };
 
-        // Store in primary board state and queue for recognition wave batch activation.
+        // Store in primary board state.
         self.activations.insert(id, act);
-        self.unactivated.push(id);
 
         // File into the current frame's bucket by kind (event/action) and strength (reported vs inferred).
         let fr = self.frames.back_mut().expect("current frame must exist");
@@ -249,7 +244,7 @@ impl Board {
             .get_mut(&frame_no)
             .expect("position_index missing")
             .insert(&pos, dim_count, id);
-        true
+        Some(id)
     }
 
     /// Whether the bounds `lo..=hi` of an activation still meet the board.
@@ -326,7 +321,7 @@ impl Board {
 
         // Create the new stack for the edge.
         let new_act = &self.activations[&new_activation_id];
-        debug_assert!(new_act.covered_by.is_none() && !new_act.activated);
+        debug_assert!(new_act.covered_by.is_none());
         let new_stack = vec![ActivationState {
             activation_id: new_activation_id,
             neuron_id: new_act.neuron_id,
@@ -493,11 +488,9 @@ impl Board {
             covered_by: None,
             covered_at: None,
             covered_frame: None,
-            row_seq: None,
-            activated: false,
+            observation_id: None,
         };
         self.activations.insert(call_id, call_act);
-        self.unactivated.push(call_id);
         if let Some(fr) = self.frames.iter_mut().rev().find(|f| f.no == tip_frame) {
             fr.calls.push(call_id);
         } else if let Some(fr) = self.frames.back_mut() {
@@ -558,21 +551,17 @@ impl Board {
                 (Some(sa), None) => {
                     edge.a_stack.push(sa);
                     self.edges_by_activation.entry(call_id).or_default().push(eid);
-                    // Update every already-activated level on the opposite stack at its own height.
+                    // Update every level on the opposite stack at its own height.
                     for frame in &edge.b_stack {
-                        if self.activations.get(&frame.activation_id).map_or(false, |a| a.activated) {
-                            lifted_peers.push((eid, frame.activation_id));
-                        }
+                        lifted_peers.push((eid, frame.activation_id));
                     }
                 }
                 (None, Some(sb)) => {
                     edge.b_stack.push(sb);
                     self.edges_by_activation.entry(call_id).or_default().push(eid);
-                    // Update every already-activated level on the opposite stack at its own height.
+                    // Update every level on the opposite stack at its own height.
                     for frame in &edge.a_stack {
-                        if self.activations.get(&frame.activation_id).map_or(false, |a| a.activated) {
-                            lifted_peers.push((eid, frame.activation_id));
-                        }
+                        lifted_peers.push((eid, frame.activation_id));
                     }
                 }
                 (None, None) => {}
@@ -756,19 +745,15 @@ impl Board {
                 continue;
             }
 
-            // An outside edge now stands on the apex Call of the chain; update every already-activated
-            // level on the opposite stack and along the extended chain at its own height.
+            // An outside edge now stands on the apex Call of the chain; update every level on the
+            // opposite stack and along the extended chain at its own height.
             self.edges_by_activation.entry(apex).or_default().push(eid);
             let other_stack = if a_new.is_some() { &edge.b_stack } else { &edge.a_stack };
             for frame in other_stack {
-                if self.activations.get(&frame.activation_id).map_or(false, |a| a.activated) {
-                    extension.lifted_peers.push((eid, frame.activation_id));
-                }
+                extension.lifted_peers.push((eid, frame.activation_id));
             }
             for &cid in &chain {
-                if self.activations.get(&cid).map_or(false, |a| a.activated) {
-                    extension.lifted_peers.push((eid, cid));
-                }
+                extension.lifted_peers.push((eid, cid));
             }
         }
         extension
@@ -865,7 +850,7 @@ impl Board {
                 return;
             };
             call.neuron_id = parent;
-            call.row_seq = None;
+            call.observation_id = None;
             call.phase_id = child_to_parent_phase.get(&call.phase_id).copied().unwrap_or(call.phase_id);
             for tip in call.past_tips.iter_mut() {
                 tip.1 = child_to_parent_phase.get(&tip.1).copied().unwrap_or(tip.1);
@@ -966,7 +951,6 @@ impl Board {
         // The child Call leaves the board.
         self.activations.remove(&call.id);
         self.edges_by_activation.remove(&call.id);
-        self.unactivated.retain(|&id| id != call.id);
         for fr in self.frames.iter_mut() {
             fr.calls.retain(|&id| id != call.id);
         }
@@ -989,6 +973,44 @@ impl Board {
     #[inline]
     pub fn edge(&self, id: EdgeId) -> Option<&Edge> {
         self.edges.get(&id)
+    }
+
+    /// Active edges touching `act_id`, oriented outward from `act_id` for `Neuron::observe`.
+    pub fn get_activation_edges(&self, act_id: ActivationId) -> Vec<EdgeSnapshot> {
+        let mut edges = Vec::new();
+        if let Some(eids) = self.edges_by_activation.get(&act_id) {
+            for &eid in eids {
+                if let Some(snap) = self.edge(eid).and_then(|e| e.snapshot_from(act_id)) {
+                    edges.push(snap);
+                }
+            }
+        }
+        edges
+    }
+
+    /// For every active edge touching `act_id`, return each activation on the opposite stack
+    /// paired with that edge oriented outward from that neighbor.
+    pub fn get_neighbor_edges(&self, act_id: ActivationId) -> Vec<(ActivationId, EdgeSnapshot)> {
+        let mut neighbors = Vec::new();
+        let Some(eids) = self.edges_by_activation.get(&act_id) else {
+            return neighbors;
+        };
+        for &eid in eids {
+            let Some(edge) = self.edge(eid) else {
+                continue;
+            };
+            let other_stack = if edge.a_stack.iter().any(|f| f.activation_id == act_id) {
+                &edge.b_stack
+            } else {
+                &edge.a_stack
+            };
+            for frame in other_stack {
+                if let Some(snap) = edge.snapshot_from(frame.activation_id) {
+                    neighbors.push((frame.activation_id, snap));
+                }
+            }
+        }
+        neighbors
     }
 
     /// Uncovered apex activations whose tip stands on `frame_no`.
@@ -1107,7 +1129,6 @@ impl Board {
             self.activations.remove(aid);
             self.edges_by_activation.remove(aid);
         }
-        self.unactivated.retain(|aid| !dead_activations.contains(aid));
 
         // Trim pruned child IDs and aged-off past tips on surviving live Calls
         for act in self.activations.values_mut() {
@@ -1130,7 +1151,6 @@ impl Board {
         self.frames.clear();
         self.edges.clear();
         self.edges_by_activation.clear();
-        self.unactivated.clear();
         self.position_indexes.clear();
         self.frame_slots.clear();
     }

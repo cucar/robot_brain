@@ -117,7 +117,7 @@ impl Brain {
     fn collect_outcome_writes(
         &self,
         a: &Activation,
-        seq: RowSeq,
+        observation_id: ObservationId,
         window: i64,
         apex: &[ApexEntry],
         rewards: &[Reward],
@@ -145,7 +145,7 @@ impl Brain {
                     continue;
                 }
                 writes.push(OutcomeWrite::Record {
-                    seq,
+                    observation_id,
                     outcome: RewardOutcome {
                         holder_phase: stance_phase,
                         target: OutcomeTarget::Neuron(b.neuron, b.phase),
@@ -166,7 +166,7 @@ impl Brain {
             if self.policy.future[a.kind as usize][NeuronKind::Action as usize] {
                 for &dim in silent_dims {
                     writes.push(OutcomeWrite::Record {
-                        seq,
+                        observation_id,
                         outcome: RewardOutcome {
                             holder_phase: stance_phase,
                             target: OutcomeTarget::Silent(dim),
@@ -187,7 +187,7 @@ impl Brain {
                     let offset_t = (age - d) as i32;
                     if rw.channels.is_empty() {
                         writes.push(OutcomeWrite::Share {
-                            seq,
+                            observation_id,
                             holder_phase: stance_phase,
                             offset_t,
                             frame,
@@ -202,7 +202,7 @@ impl Brain {
                     for &(channel, action) in ran {
                         if rw.channels.contains(&channel) {
                             writes.push(OutcomeWrite::Share {
-                                seq,
+                                observation_id,
                                 holder_phase: stance_phase,
                                 offset_t,
                                 frame,
@@ -241,13 +241,13 @@ impl Brain {
         let mut by_holder: FxHashMap<NeuronId, Vec<OutcomeWrite>> = FxHashMap::default();
         let mut order: Vec<NeuronId> = Vec::new();
         for a in self.board.activations.values() {
-            let Some(seq) = a.row_seq else {
+            let Some(observation_id) = a.observation_id else {
                 continue;
             };
             if !a.strong || a.covered_frame.map_or(false, |covered| covered < self.frame_no) {
                 continue;
             }
-            let writes = self.collect_outcome_writes(a, seq, window, &apex, &rewards, &silent_dims, &ran_at);
+            let writes = self.collect_outcome_writes(a, observation_id, window, &apex, &rewards, &silent_dims, &ran_at);
             if writes.is_empty() {
                 continue;
             }

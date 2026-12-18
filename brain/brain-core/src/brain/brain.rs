@@ -17,8 +17,9 @@ use rustc_hash::FxHashMap;
 
 use crate::board::Board;
 use crate::brain::{DictionaryEntry, FrameStats, Output};
-use crate::core::{ActivationDimensions, Offset, Policy, Position};
+use crate::core::{ActivationDimensions, EdgeSnapshot, Offset, Policy, Position};
 use crate::dictionary::FuncDef;
+use crate::recognition::FrameActivity;
 use crate::storage::{NeuronFacts, OutcomeTarget, Registry, Thalamus};
 use crate::types::*;
 
@@ -207,11 +208,11 @@ impl Brain {
         self.frame_no += 1;
         self.last_stats = FrameStats { frame: self.frame_no, ..Default::default() };
 
-        // Advance the board's time origin and admit reported inputs plus unconfirmed weak predictions.
-        self.start_frame(inputs, rewards);
+        // Advance the board's time origin and activate reported inputs and weak predictions on the board.
+        let (base_activations, activity) = self.start_frame(inputs, rewards);
 
         // Recognition: recognize known functions on the board to a fixed point (no definition changes).
-        let activity = self.recognize_frame();
+        let activity = self.recognize_frame(base_activations, activity);
 
         if self.learning {
             // Learning: update active functions and create new functions from remaining standing edges.
@@ -237,26 +238,32 @@ impl Brain {
         inference
     }
 
-    /// Open the current frame on the board and admit strong world inputs plus any pending weak predictions.
-    fn start_frame(&mut self, inputs: &[Input], rewards: Vec<Reward>) {
+    /// Open the current frame on the board, activate strong world inputs plus any pending weak
+    /// predictions, and (when learning) let those base activations and their prior-frame neighbors
+    /// observe each other in one batch through `Thalamus`.
+    fn start_frame(&mut self, inputs: &[Input], rewards: Vec<Reward>) -> (Vec<ActivationId>, FrameActivity) {
 
         // Advance the board's time origin to `frame_no`, open a new frame record, and reset per-frame slot tracking.
         self.board.start_frame(self.frame_no, rewards);
 
-        // Admit reported world inputs first so strong activations claim their `(neuron_dimension, pos)` slots before predictions.
-        let strong_count = self.admit_inputs(inputs);
+        let mut admitted = Vec::new();
 
-        // Admit last frame's inferred predictions as weak activations in any slots left unclaimed by strong inputs.
-        let weak_count = self.admit_pending_weak();
+        // Activate reported world inputs first so strong activations claim their `(neuron_dimension, pos)` slots before predictions.
+        self.admit_inputs(inputs, &mut admitted);
+
+        // Activate last frame's inferred predictions as weak activations in any slots left unclaimed by strong inputs.
+        self.admit_pending_weak(&mut admitted);
+
+        // Let the admitted base activations and their live prior-frame neighbors observe each other.
+        let activity = self.observe_base_activations(&admitted);
 
         // Record total base activations admitted on this frame for per-frame stats.
-        self.last_stats.base_activations = strong_count + weak_count;
+        self.last_stats.base_activations = admitted.len();
+        (admitted, activity)
     }
 
-    /// Admit strong world inputs for the current frame onto the board.
-    fn admit_inputs(&mut self, inputs: &[Input]) -> usize {
-        let mut count = 0usize;
-
+    /// Activate strong world inputs on the board for the current frame.
+    fn admit_inputs(&mut self, inputs: &[Input], admitted: &mut Vec<ActivationId>) {
         for inp in inputs {
 
             // Skip undeclared neuron dimensions or out-of-range buckets that do not correspond to any base neuron.
@@ -272,20 +279,20 @@ impl Brain {
             let kind = self.thalamus.registry[nid].kind;
             let activation_dimensions = self.channels[neuron_dim.channel as usize].activation_dimensions.clone();
 
-            // Translate window coordinates and admit the strong activation onto the board (dropping out-of-window or duplicate slots).
-            if self.board.activate_input(nid, inp.neuron_dimension, kind, activation_dimensions, &inp.pos) {
-                count += 1;
+            // Translate window coordinates and activate on the board.
+            if let Some(act_id) =
+                self.board.activate_input(nid, inp.neuron_dimension, kind, activation_dimensions, &inp.pos)
+            {
+                admitted.push(act_id);
             }
         }
-        count
     }
 
-    /// Admit last frame's inferred predictions as weak base activations wherever no strong input claimed the slot.
-    fn admit_pending_weak(&mut self) -> usize {
+    /// Activate last frame's inferred predictions on the board wherever no strong input claimed the slot.
+    fn admit_pending_weak(&mut self, admitted: &mut Vec<ActivationId>) {
 
         // Take ownership of last frame's stashed predictions (already stored in board coordinates) so `pending_weak` starts empty.
         let weak = std::mem::take(&mut self.pending_weak);
-        let mut count = 0usize;
 
         for (nid, pos) in weak {
 
@@ -302,12 +309,74 @@ impl Brain {
             // Fetch the spatial activation dimensions declared on the channel that owns this neuron dimension.
             let activation_dimensions = self.neuron_dimension_activation_dimensions(dim_id).clone();
 
-            // Admit as weak (`strong = false`) only if `pos` is still inside the board window and no strong input claimed the slot.
-            if self.board.activate_base(nid, dim_id, facts.kind, activation_dimensions, pos, false) {
-                count += 1;
+            // Activate as weak (`strong = false`) if inside the window and unclaimed.
+            if let Some(act_id) = self.board.activate_base(nid, dim_id, facts.kind, activation_dimensions, pos, false) {
+                admitted.push(act_id);
             }
         }
-        count
+    }
+
+    /// Let newly admitted base activations and their live prior-frame neighbor stacks observe
+    /// each other in a single parallel batch through `Thalamus`.
+    /// Returns an empty `FrameActivity` without touching neurons when `self.learning` is false.
+    fn observe_base_activations(&mut self, admitted: &[ActivationId]) -> FrameActivity {
+        let mut activity = FrameActivity::default();
+        if !self.learning || admitted.is_empty() {
+            return activity;
+        }
+
+        let mut observations = Vec::new();
+        self.collect_self_observations(admitted, &mut observations, &mut activity);
+        self.collect_neighbor_observations(admitted, &mut observations, &mut activity);
+
+        for (act_id, obs_id) in self.thalamus.observe(observations) {
+            if let Some(act) = self.board.act_mut(act_id) {
+                act.observation_id = Some(obs_id);
+            }
+        }
+        activity
+    }
+
+    /// Queue observations for newly admitted base activations (`observation_id = None`) and record them in `activity`.
+    fn collect_self_observations(
+        &self,
+        admitted: &[ActivationId],
+        observations: &mut Vec<(NeuronId, (Option<ObservationId>, ActivationId, PhaseId, Vec<EdgeSnapshot>))>,
+        activity: &mut FrameActivity,
+    ) {
+        for &act_id in admitted {
+            let Some(act) = self.board.act(act_id) else {
+                continue;
+            };
+            activity.record(act.neuron_id, act.kind);
+            let edges = self.board.get_activation_edges(act_id);
+            observations.push((act.neuron_id, (None, act_id, act.phase_id, edges)));
+        }
+    }
+
+    /// Queue observations for live prior-frame neighbor stacks touching `admitted`,
+    /// and record uncovered neighbor activations in `activity`.
+    fn collect_neighbor_observations(
+        &self,
+        admitted: &[ActivationId],
+        observations: &mut Vec<(NeuronId, (Option<ObservationId>, ActivationId, PhaseId, Vec<EdgeSnapshot>))>,
+        activity: &mut FrameActivity,
+    ) {
+        for &act_id in admitted {
+            for (peer_id, edge) in self.board.get_neighbor_edges(act_id) {
+                let Some(peer) = self.board.act(peer_id) else {
+                    continue;
+                };
+                if peer.covered_by.is_none() {
+                    activity.record(peer.neuron_id, peer.kind);
+                }
+                // Only prior-frame activations already hold an `observation_id`; same-frame peers
+                // already received this edge inside `collect_self_observations`.
+                if let Some(obs_id) = peer.observation_id {
+                    observations.push((peer.neuron_id, (Some(obs_id), peer_id, peer.phase_id, vec![edge])));
+                }
+            }
+        }
     }
 
     /// Snapshot end-of-frame statistics, record elapsed time, and store the inference.

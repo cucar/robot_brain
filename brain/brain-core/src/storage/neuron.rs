@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::{EdgeSnapshot, Offset};
 use crate::dictionary::{match_oriented, match_snap_either, FuncDef, FuncRelation};
-use crate::storage::{ActivateItem, Observation, OutcomeTally, OutcomeTarget, OutcomeWrite};
+use crate::storage::{Observation, OutcomeTally, OutcomeTarget, OutcomeWrite};
 use crate::types::*;
 
 /// Durable neuron state owned inside a `Column`.
@@ -35,11 +35,11 @@ pub struct Neuron {
     pub used_by: Vec<(NeuronId, u32)>,
     /// Bounded ring buffer of the last `H` observations (oldest first): neighborhoods and rewards.
     pub history: VecDeque<Observation>,
-    pub next_row_seq: RowSeq,
-    /// Outside edge index `(neighbor_top_neuron, offset) -> Vec<RowSeq>`.
-    pub hist_index: FxHashMap<(NeuronId, Offset), Vec<RowSeq>>,
-    /// Calls only: inside relation hit/miss index `RelId -> Vec<(RowSeq, f32)>`.
-    pub inner_index: FxHashMap<RelId, Vec<(RowSeq, f32)>>,
+    pub next_observation_id: ObservationId,
+    /// Outside edge index `(neighbor_top_neuron, offset) -> Vec<ObservationId>`.
+    pub hist_index: FxHashMap<(NeuronId, Offset), Vec<ObservationId>>,
+    /// Calls only: inside relation hit/miss index `RelId -> Vec<(ObservationId, f32)>`.
+    pub inner_index: FxHashMap<RelId, Vec<(ObservationId, f32)>>,
 }
 
 impl Neuron {
@@ -54,7 +54,7 @@ impl Neuron {
             listeners: FxHashMap::default(),
             used_by: Vec::new(),
             history: VecDeque::with_capacity(h.min(256)),
-            next_row_seq: 1,
+            next_observation_id: 1,
             hist_index: FxHashMap::default(),
             inner_index: FxHashMap::default(),
         }
@@ -115,79 +115,90 @@ impl Neuron {
 
     // ── History & index management ──────────────────────────────────────────
 
-    fn find_row_mut(&mut self, seq: RowSeq) -> Option<&mut Observation> {
-        let first = self.history.front()?.seq;
-        if seq < first {
+    fn find_observation_mut(&mut self, id: ObservationId) -> Option<&mut Observation> {
+        let first = self.history.front()?.id;
+        if id < first {
             return None;
         }
-        let idx = (seq - first) as usize;
-        self.history.get_mut(idx).filter(|r| r.seq == seq)
+        let idx = (id - first) as usize;
+        self.history.get_mut(idx).filter(|o| o.id == id)
     }
 
-    pub fn find_row(&self, seq: RowSeq) -> Option<&Observation> {
-        let first = self.history.front()?.seq;
-        if seq < first {
+    pub fn find_observation(&self, id: ObservationId) -> Option<&Observation> {
+        let first = self.history.front()?.id;
+        if id < first {
             return None;
         }
-        let idx = (seq - first) as usize;
-        self.history.get(idx).filter(|r| r.seq == seq)
+        let idx = (id - first) as usize;
+        self.history.get(idx).filter(|o| o.id == id)
     }
 
-    /// Admit a batch of newly activated items (evicting oldest rows if `len > H`),
-    /// returning each item's assigned `(ActId, RowSeq)`.
-    pub fn activate_batch(&mut self, items: Vec<ActivateItem>, learning: bool) -> Vec<(ActivationId, RowSeq)> {
-        let mut out = Vec::with_capacity(items.len());
-        if !learning {
-            return out;
-        }
-        for item in items {
-            if self.history.len() >= self.h {
-                if let Some(evicted) = self.history.pop_front() {
-                    self.unindex_row(&evicted);
-                }
+    /// Observe an activation and its edges in this neuron's `H`-bounded history.
+    ///
+    /// - When `observation_id` is `None`: creates a new `Observation` (evicting the oldest if
+    ///   `len >= H`) and returns its assigned `ObservationId`.
+    /// - When `observation_id` is `Some(id)`: merges `edges` into that existing live `Observation`
+    ///   (appending new edges or replacing lifted edges in place) and returns `id`.
+    pub fn observe(
+        &mut self,
+        observation_id: Option<ObservationId>,
+        act: ActivationId,
+        phase: PhaseId,
+        edges: Vec<EdgeSnapshot>,
+        absorbed: Vec<EdgeSnapshot>,
+        inner: Vec<(RelId, f32)>,
+    ) -> ObservationId {
+        if let Some(id) = observation_id {
+            for snap in edges {
+                self.merge_edge(id, snap);
             }
-            let seq = self.next_row_seq;
-            self.next_row_seq += 1;
-            let row = Observation {
-                seq,
-                act: item.act,
-                phase: item.phase,
-                covered_by: None,
-                edges: item.edges,
-                absorbed: item.absorbed,
-                inner: item.inner,
-                rewards: Vec::new(),
-            };
-            self.index_row(&row);
-            self.history.push_back(row);
-            out.push((item.act, seq));
+            return id;
         }
-        out
+        if self.history.len() >= self.h {
+            if let Some(evicted) = self.history.pop_front() {
+                self.unindex_observation(&evicted);
+            }
+        }
+        let id = self.next_observation_id;
+        self.next_observation_id += 1;
+        let obs = Observation {
+            id,
+            act,
+            phase,
+            covered_by: None,
+            edges,
+            absorbed,
+            inner,
+            rewards: Vec::new(),
+        };
+        self.index_observation(&obs);
+        self.history.push_back(obs);
+        id
     }
 
-    fn index_row(&mut self, row: &Observation) {
+    fn index_observation(&mut self, obs: &Observation) {
         let mut seen_keys: FxHashSet<(NeuronId, Offset)> = FxHashSet::default();
-        for snap in &row.edges {
+        for snap in &obs.edges {
             if let Some(tb) = snap.top_b() {
                 let key = (tb.neuron_id, snap.offset.clone());
                 if seen_keys.insert(key.clone()) {
-                    self.hist_index.entry(key).or_default().push(row.seq);
+                    self.hist_index.entry(key).or_default().push(obs.id);
                 }
             }
         }
-        for &(rel_id, score) in &row.inner {
-            self.inner_index.entry(rel_id).or_default().push((row.seq, score));
+        for &(rel_id, score) in &obs.inner {
+            self.inner_index.entry(rel_id).or_default().push((obs.id, score));
         }
     }
 
-    fn unindex_row(&mut self, row: &Observation) {
+    fn unindex_observation(&mut self, obs: &Observation) {
         let mut seen_keys: FxHashSet<(NeuronId, Offset)> = FxHashSet::default();
-        for snap in &row.edges {
+        for snap in &obs.edges {
             if let Some(tb) = snap.top_b() {
                 let key = (tb.neuron_id, snap.offset.clone());
                 if seen_keys.insert(key.clone()) {
                     if let Some(list) = self.hist_index.get_mut(&key) {
-                        list.retain(|&s| s != row.seq);
+                        list.retain(|&s| s != obs.id);
                         if list.is_empty() {
                             self.hist_index.remove(&key);
                         }
@@ -196,10 +207,10 @@ impl Neuron {
             }
         }
         let mut seen_rels: FxHashSet<RelId> = FxHashSet::default();
-        for &(rel_id, _) in &row.inner {
+        for &(rel_id, _) in &obs.inner {
             if seen_rels.insert(rel_id) {
                 if let Some(list) = self.inner_index.get_mut(&rel_id) {
-                    list.retain(|(s, _)| *s != row.seq);
+                    list.retain(|(s, _)| *s != obs.id);
                     if list.is_empty() {
                         self.inner_index.remove(&rel_id);
                     }
@@ -213,26 +224,26 @@ impl Neuron {
         self.hist_index.clear();
         self.inner_index.clear();
         let rows: Vec<Observation> = self.history.iter().cloned().collect();
-        for row in &rows {
-            self.index_row(row);
+        for obs in &rows {
+            self.index_observation(obs);
         }
     }
 
-    /// Live causal update (Edge Case 2): append a newly arrived outside edge or replace a lifted
-    /// edge in place on an activation's existing `Observation`, keeping `hist_index` exact.
-    pub fn append_live_edge(&mut self, seq: RowSeq, snap: EdgeSnapshot) {
+    /// Append a newly arrived outside edge or replace a lifted edge in place on an existing
+    /// `Observation`, keeping `hist_index` exact.
+    fn merge_edge(&mut self, id: ObservationId, snap: EdgeSnapshot) {
         let new_key = snap.top_b().map(|tb| (tb.neuron_id, snap.offset.clone()));
         let mut stale_old_key: Option<(NeuronId, Offset)> = None;
         {
-            let Some(row) = self.find_row_mut(seq) else {
+            let Some(obs) = self.find_observation_mut(id) else {
                 return;
             };
-            if let Some(existing) = row.edges.iter_mut().find(|e| e.edge_id == snap.edge_id) {
+            if let Some(existing) = obs.edges.iter_mut().find(|e| e.edge_id == snap.edge_id) {
                 let old_key = existing.top_b().map(|tb| (tb.neuron_id, existing.offset.clone()));
                 *existing = snap;
                 if old_key != new_key {
                     if let Some(ok) = old_key {
-                        let still_has = row.edges.iter().any(|e| {
+                        let still_has = obs.edges.iter().any(|e| {
                             e.top_b().map(|tb| (tb.neuron_id, e.offset.clone())).as_ref() == Some(&ok)
                         });
                         if !still_has {
@@ -241,12 +252,12 @@ impl Neuron {
                     }
                 }
             } else {
-                row.edges.push(snap);
+                obs.edges.push(snap);
             }
         }
         if let Some(ok) = stale_old_key {
             if let Some(list) = self.hist_index.get_mut(&ok) {
-                list.retain(|&s| s != seq);
+                list.retain(|&s| s != id);
                 if list.is_empty() {
                     self.hist_index.remove(&ok);
                 }
@@ -254,30 +265,30 @@ impl Neuron {
         }
         if let Some(k) = new_key {
             let list = self.hist_index.entry(k).or_default();
-            if !list.contains(&seq) {
-                list.push(seq);
+            if !list.contains(&id) {
+                list.push(id);
             }
         }
     }
 
     /// Live causal update (Edge Case 2): append newly matched inner hits and absorbed edges when a live Call extends,
-    /// and drop consumed (matched or absorbed) edges from `row.edges` / `hist_index` so they no longer linger
+    /// and drop consumed (matched or absorbed) edges from `obs.edges` / `hist_index` so they no longer linger
     /// as phantom outside neighbors.
     pub fn record_live_extension(
         &mut self,
-        seq: RowSeq,
+        id: ObservationId,
         new_inner: &[(RelId, f32)],
         new_absorbed: &[EdgeSnapshot],
         consumed_edges: &[EdgeId],
     ) {
         let mut stale_keys: Vec<(NeuronId, Offset)> = Vec::new();
         {
-            let Some(row) = self.find_row_mut(seq) else {
+            let Some(obs) = self.find_observation_mut(id) else {
                 return;
             };
             if !consumed_edges.is_empty() {
                 let mut removed_keys: Vec<(NeuronId, Offset)> = Vec::new();
-                row.edges.retain(|e| {
+                obs.edges.retain(|e| {
                     if consumed_edges.contains(&e.edge_id) {
                         if let Some(tb) = e.top_b() {
                             removed_keys.push((tb.neuron_id, e.offset.clone()));
@@ -288,7 +299,7 @@ impl Neuron {
                     }
                 });
                 for key in removed_keys {
-                    let still_has = row
+                    let still_has = obs
                         .edges
                         .iter()
                         .any(|e| e.top_b().map(|tb| (tb.neuron_id, e.offset.clone())).as_ref() == Some(&key));
@@ -299,19 +310,19 @@ impl Neuron {
             }
             for &(rel_id, score) in new_inner {
                 // If an earlier 0.0 miss placeholder existed for `rel_id` (e.g., partial unfolding thread), replace it
-                if let Some(slot) = row.inner.iter_mut().find(|(id, s)| *id == rel_id && *s == 0.0) {
+                if let Some(slot) = obs.inner.iter_mut().find(|(rid, s)| *rid == rel_id && *s == 0.0) {
                     slot.1 = score;
                 } else {
-                    row.inner.push((rel_id, score));
+                    obs.inner.push((rel_id, score));
                 }
             }
             for abs in new_absorbed {
-                row.absorbed.push(abs.clone());
+                obs.absorbed.push(abs.clone());
             }
         }
         for key in stale_keys {
             if let Some(list) = self.hist_index.get_mut(&key) {
-                list.retain(|&s| s != seq);
+                list.retain(|&s| s != id);
                 if list.is_empty() {
                     self.hist_index.remove(&key);
                 }
@@ -320,54 +331,54 @@ impl Neuron {
         // Keep `inner_index` synchronized for updated `rel_id`s
         for &(rel_id, score) in new_inner {
             let list = self.inner_index.entry(rel_id).or_default();
-            if let Some(slot) = list.iter_mut().find(|(s, v)| *s == seq && *v == 0.0) {
+            if let Some(slot) = list.iter_mut().find(|(s, v)| *s == id && *v == 0.0) {
                 slot.1 = score;
             } else {
-                list.push((seq, score));
+                list.push((id, score));
             }
         }
     }
 
     /// Mark an activation's `Observation.covered_by` once a parent Call covers it.
-    pub fn set_covered_by(&mut self, seq: RowSeq, parent: NeuronId) {
-        if let Some(row) = self.find_row_mut(seq) {
-            row.covered_by = Some(parent);
+    pub fn set_covered_by(&mut self, id: ObservationId, parent: NeuronId) {
+        if let Some(obs) = self.find_observation_mut(id) {
+            obs.covered_by = Some(parent);
         }
     }
 
     // ── Strength & worth queries ────────────────────────────────────────────
 
     /// Count raw strength of oriented relation `rel` (`end_a.top.neuron == self.id`) across this neuron's
-    /// `H` rows, respecting `covered_by` (`None` or `Some(for_func)`).
+    /// `H` observations, respecting `covered_by` (`None` or `Some(for_func)`).
     /// When `for_func == Some(f)`, applies the Self-Stripping Rule to `snap.end_b` if `f`
     /// already lifted the far endpoint (so relations newly joined onto `f` or advancing cycles of `f`
     /// see their real endpoint history without thrashing, while still dropping cleanly to `0` once
-    /// those rows flush out of `H`!).
-    /// Each row contributes `1.0 - best_error` for its best matching edge (`error < 0.5`).
+    /// those observations flush out of `H`!).
+    /// Each observation contributes `1.0 - best_error` for its best matching edge (`error < 0.5`).
     pub fn raw_strength_for(&self, rel: &FuncRelation, for_func: Option<NeuronId>) -> f32 {
-        let mut seqs: Vec<RowSeq> = Vec::new();
+        let mut obs_ids: Vec<ObservationId> = Vec::new();
         let key_direct = (rel.top_b().neuron_id, rel.offset.clone());
         if let Some(list) = self.hist_index.get(&key_direct) {
-            seqs.extend(list.iter().copied());
+            obs_ids.extend(list.iter().copied());
         }
         if let Some(f_id) = for_func {
             if f_id != rel.top_b().neuron_id {
                 let key_lifted = (f_id, rel.offset.clone());
                 if let Some(list) = self.hist_index.get(&key_lifted) {
                     for &s in list {
-                        if !seqs.contains(&s) {
-                            seqs.push(s);
+                        if !obs_ids.contains(&s) {
+                            obs_ids.push(s);
                         }
                     }
                 }
             }
         }
-        if seqs.is_empty() {
+        if obs_ids.is_empty() {
             return 0.0;
         }
         let mut total = 0.0f32;
-        for seq in seqs {
-            let Some(row) = self.find_row(seq) else {
+        for id in obs_ids {
+            let Some(row) = self.find_observation(id) else {
                 continue;
             };
             let allowed = match (row.covered_by, for_func) {
@@ -664,18 +675,18 @@ impl Neuron {
             match write {
 
                 // A new occurrence is appended with the share of the frame it stood in.
-                OutcomeWrite::Record { seq, outcome } => {
-                    if let Some(row) = self.find_row_mut(seq) {
-                        row.rewards.push(outcome);
+                OutcomeWrite::Record { observation_id, outcome } => {
+                    if let Some(obs) = self.find_observation_mut(observation_id) {
+                        obs.rewards.push(outcome);
                     }
                 }
 
                 // An earlier-frame share adds into what that stance recorded for that frame.
-                OutcomeWrite::Share { seq, holder_phase, offset_t, frame, target, reward } => {
-                    let Some(row) = self.find_row_mut(seq) else {
+                OutcomeWrite::Share { observation_id, holder_phase, offset_t, frame, target, reward } => {
+                    let Some(obs) = self.find_observation_mut(observation_id) else {
                         continue;
                     };
-                    for o in row.rewards.iter_mut() {
+                    for o in obs.rewards.iter_mut() {
                         let recorded = o.frame == frame && o.holder_phase == holder_phase && o.offset[0] == offset_t;
                         let Some(named) = o.target.read_neuron() else {
                             continue;

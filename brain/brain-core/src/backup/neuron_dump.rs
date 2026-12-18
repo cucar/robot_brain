@@ -20,7 +20,8 @@ pub(super) struct NeuronDump {
     listeners: Vec<((NeuronId, Offset), Vec<NeuronId>)>,
     used_by: Vec<(NeuronId, u32)>,
     history: Vec<Observation>,
-    next_row_seq: RowSeq,
+    #[serde(alias = "next_row_seq")]
+    next_observation_id: ObservationId,
 }
 
 impl NeuronDump {
@@ -35,7 +36,7 @@ impl NeuronDump {
             listeners: n.listeners.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
             used_by: n.used_by.clone(),
             history: n.history.iter().cloned().collect(),
-            next_row_seq: n.next_row_seq,
+            next_observation_id: n.next_observation_id,
         }
     }
 
@@ -48,7 +49,7 @@ impl NeuronDump {
         n.listeners = self.listeners.into_iter().collect();
         n.used_by = self.used_by;
         n.history = VecDeque::from(self.history);
-        n.next_row_seq = self.next_row_seq;
+        n.next_observation_id = self.next_observation_id;
         n.rebuild_indexes();
         n
     }

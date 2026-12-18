@@ -8,9 +8,9 @@
 use rayon::prelude::*;
 
 use super::region::Region;
-use crate::core::Offset;
+use crate::core::{EdgeSnapshot, Offset};
 use crate::dictionary::FuncDef;
-use crate::storage::{ActivateItem, Neuron, NeuronFacts, OutcomeTally, OutcomeWrite, Registry};
+use crate::storage::{Neuron, NeuronFacts, OutcomeTally, OutcomeWrite, Registry};
 use crate::types::*;
 
 pub struct Thalamus {
@@ -20,8 +20,9 @@ pub struct Thalamus {
 
 impl Thalamus {
     pub fn new(regions: usize, columns: usize) -> Self {
+        let region_count = regions.max(1);
         Thalamus {
-            regions: (0..regions.max(1)).map(|_| Region::new(columns)).collect(),
+            regions: (0..region_count).map(|_| Region::new(columns, region_count)).collect(),
             registry: Registry::default(),
         }
     }
@@ -150,6 +151,30 @@ impl Thalamus {
         if count == 0 {
             return Vec::new();
         }
+        if self.regions.len() == 1 {
+            if self.regions[0].column_count() == 1 {
+                return tasks
+                    .into_iter()
+                    .map(|(id, task)| {
+                        let neuron = self.regions[0]
+                            .get_mut(id)
+                            .unwrap_or_else(|| panic!("Thalamus.dispatch: neuron {} not found", id));
+                        op(neuron, task)
+                    })
+                    .collect();
+            }
+            let indexed: Vec<(usize, NeuronId, T)> = tasks
+                .into_iter()
+                .enumerate()
+                .map(|(at, (id, task))| (at, id, task))
+                .collect();
+            let results = self.regions[0].run(indexed, &op);
+            let mut slots: Vec<Option<R>> = (0..count).map(|_| None).collect();
+            for (at, r) in results {
+                slots[at] = Some(r);
+            }
+            return slots.into_iter().map(|r| r.expect("every task returns")).collect();
+        }
         let mut per_region: Vec<Vec<(usize, NeuronId, T)>> =
             (0..self.regions.len()).map(|_| Vec::new()).collect();
         for (at, (id, task)) in tasks.into_iter().enumerate() {
@@ -170,18 +195,25 @@ impl Thalamus {
     }
 
     pub fn dispatch_living<R: Send>(&mut self, op: impl Fn(&mut Neuron) -> R + Sync) -> Vec<R> {
+        if self.regions.len() == 1 {
+            return self.regions[0].run_living(&op);
+        }
         let nested: Vec<Vec<R>> = self.regions.par_iter_mut().map(|r| r.run_living(&op)).collect();
         nested.into_iter().flatten().collect()
     }
 
     // ── Batch operations ────────────────────────────────────────────────────
 
-    pub fn activate_batch(
+    /// Hand a batch of observations `(neuron_id, (observation_id, act_id, phase, edges))` to
+    /// their owning neurons in parallel, returning `(act_id, ObservationId)` for each one.
+    pub fn observe(
         &mut self,
-        tasks: Vec<(NeuronId, Vec<ActivateItem>)>,
-        learning: bool,
-    ) -> Vec<Vec<(ActivationId, RowSeq)>> {
-        self.dispatch(tasks, |n, items| n.activate_batch(items, learning))
+        observations: Vec<(NeuronId, (Option<ObservationId>, ActivationId, PhaseId, Vec<EdgeSnapshot>))>,
+    ) -> Vec<(ActivationId, ObservationId)> {
+        self.dispatch(observations, |n, (observation_id, act_id, phase, edges)| {
+            let id = n.observe(observation_id, act_id, phase, edges, Vec::new(), Vec::new());
+            (act_id, id)
+        })
     }
 
     /// Hand each neuron the outcome updates of its live observations.

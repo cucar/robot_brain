@@ -42,7 +42,8 @@ pub struct RewardOutcome {
 /// One observation of a neuron's `H`-bounded history ring: strictly 1 per activation/Call.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Observation {
-    pub seq: RowSeq,
+    #[serde(alias = "seq")]
+    pub id: ObservationId,
     pub act: ActivationId,
     pub phase: PhaseId,
     /// Parent interneuron that covered this activation (`None` if standalone).
@@ -63,11 +64,11 @@ pub struct Observation {
 #[derive(Clone, Debug)]
 pub enum OutcomeWrite {
     /// A new occurrence, carrying the reward share of the frame the target stood in.
-    Record { seq: RowSeq, outcome: RewardOutcome },
+    Record { observation_id: ObservationId, outcome: RewardOutcome },
     /// An earlier-frame reward share, added into what the stance already recorded for `frame`.
     /// `target` of `None` pays every outcome recorded there that names a neuron.
     Share {
-        seq: RowSeq,
+        observation_id: ObservationId,
         holder_phase: PhaseId,
         offset_t: i32,
         frame: FrameNumber,
@@ -100,16 +101,6 @@ impl OutcomeTally {
             self.total / self.count as f64
         }
     }
-}
-
-/// Payload for admitting one newly activated node into its neuron's history.
-#[derive(Clone, Debug)]
-pub struct ActivateItem {
-    pub act: ActivationId,
-    pub phase: PhaseId,
-    pub edges: Vec<EdgeSnapshot>,
-    pub absorbed: Vec<EdgeSnapshot>,
-    pub inner: Vec<(RelId, f32)>,
 }
 
 /// Fixed neuron metadata (`alive` flips to `false` on decommissioning).

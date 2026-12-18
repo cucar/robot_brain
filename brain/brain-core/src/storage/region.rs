@@ -8,16 +8,28 @@ use crate::types::NeuronId;
 
 pub struct Region {
     columns: Vec<Column>,
+    /// Number of regions in the owning `Thalamus`, used as the stride so `id % regions`
+    /// and `(id / regions) % columns` distribute neurons evenly across every column even when
+    /// `regions` and `columns` share a common factor.
+    region_stride: usize,
 }
 
 impl Region {
-    pub fn new(columns: usize) -> Self {
-        Region { columns: (0..columns.max(1)).map(|_| Column::default()).collect() }
+    pub fn new(columns: usize, region_stride: usize) -> Self {
+        Region {
+            columns: (0..columns.max(1)).map(|_| Column::default()).collect(),
+            region_stride: region_stride.max(1),
+        }
+    }
+
+    #[inline]
+    pub fn column_count(&self) -> usize {
+        self.columns.len()
     }
 
     #[inline]
     pub fn route_neuron(&self, neuron_id: NeuronId) -> usize {
-        (neuron_id as usize) % self.columns.len()
+        ((neuron_id as usize) / self.region_stride) % self.columns.len()
     }
 
     pub fn insert_neuron(&mut self, neuron: Neuron) {
@@ -42,6 +54,9 @@ impl Region {
         tasks: Vec<(usize, NeuronId, T)>,
         op: &(impl Fn(&mut Neuron, T) -> R + Sync),
     ) -> Vec<(usize, R)> {
+        if self.columns.len() == 1 {
+            return self.columns[0].run(tasks, op);
+        }
         let mut per_column: Vec<Vec<(usize, NeuronId, T)>> =
             (0..self.columns.len()).map(|_| Vec::new()).collect();
         for task in tasks {
@@ -58,6 +73,9 @@ impl Region {
     }
 
     pub fn run_living<R: Send>(&mut self, op: &(impl Fn(&mut Neuron) -> R + Sync)) -> Vec<R> {
+        if self.columns.len() == 1 {
+            return self.columns[0].run_living(op);
+        }
         let nested: Vec<Vec<R>> = self.columns.par_iter_mut().map(|col| col.run_living(op)).collect();
         nested.into_iter().flatten().collect()
     }

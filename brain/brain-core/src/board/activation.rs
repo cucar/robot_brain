@@ -40,9 +40,8 @@ pub struct Activation {
     /// Frame in which this activation was covered (`None` until covered).
     #[serde(default)]
     pub covered_frame: Option<FrameNumber>,
-    /// `RowSeq` of this activation's `Observation` on its neuron (`None` until activated).
-    pub row_seq: Option<RowSeq>,
-    pub activated: bool,
+    /// `ObservationId` of this activation's `Observation` on its neuron (`None` when `learning == false`).
+    pub observation_id: Option<ObservationId>,
 }
 
 impl Activation {

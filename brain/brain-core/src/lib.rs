@@ -29,7 +29,7 @@ pub use crate::brain::{Brain, DictionaryEntry, FrameStats, Output};
 pub use crate::core::{ActivationDimensions, EdgeSnapshot, Offset, Policy, Position};
 pub use crate::dictionary::{match_oriented, match_snap_either, FuncDef, FuncRelation};
 pub use crate::storage::{
-    ActivateItem, Neuron, NeuronFacts, Observation, OutcomeTally, OutcomeTarget, OutcomeWrite, Registry, RewardOutcome,
+    Neuron, NeuronFacts, Observation, OutcomeTally, OutcomeTarget, OutcomeWrite, Registry, RewardOutcome,
     Thalamus,
 };
 pub use crate::types::*;

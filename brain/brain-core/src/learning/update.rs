@@ -401,7 +401,7 @@ impl Brain {
                             .collect();
                         let tip_p = *phase_map.values().next().unwrap_or(&0);
                         Observation {
-                            seq: (idx + 1) as RowSeq,
+                            id: (idx + 1) as ObservationId,
                             act: r.act,
                             phase: tip_p,
                             covered_by: None,
@@ -416,7 +416,7 @@ impl Brain {
             .unwrap_or_default();
         {
             let n2 = self.thalamus.neuron_mut(f2).unwrap();
-            n2.next_row_seq = (carried_rows.len() + 1) as RowSeq;
+            n2.next_observation_id = (carried_rows.len() + 1) as ObservationId;
             n2.history = carried_rows.into_iter().collect();
             n2.rebuild_indexes();
         }

@@ -1,32 +1,32 @@
 /// Learning `Create` waves and interneuron slot allocation.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::types::Group;
 use crate::brain::Brain;
 use crate::core::Offset;
 use crate::dictionary::{FuncDef, FuncRelation};
-use crate::recognition::{elect_fits, find_and_fit, PendingCallData};
+use crate::recognition::{elect_fits, find_and_fit};
 use crate::storage::NeuronFacts;
 use crate::types::*;
 
 impl Brain {
     // ────────────────────────── Learning: Create Waves ───────────────────────
 
-    /// Create new interneurons ONE AT A TIME and immediately Fit & Elect each one,
-    /// activating each wave's newly created Calls together in batch, and repeating only for
-    /// new higher functions whose standing edges now reach strength `>= 3`.
-    pub(super) fn create_functions(&mut self, pending: &mut FxHashMap<ActivationId, PendingCallData>) -> usize {
+    /// Create new interneurons ONE AT A TIME and immediately Fit and Elect each one,
+    /// keeping peer creations within the current wave before repeating for higher functions whose
+    /// standing edges now reach strength `>= 3`.
+    pub(super) fn create_functions(&mut self) -> usize {
         let fno = self.frame_no;
         let mut waves_run = 0usize;
 
         for _wave in 0..MAX_WAVES {
-            let mut created_in_wave = false;
+            let mut created_in_wave: FxHashSet<ActivationId> = FxHashSet::default();
             loop {
                 if self.alive >= self.max_neurons {
                     break;
                 }
-                // Group standing active edges between already-activated uncovered nodes by exact structural relation
+                // Group standing active edges between uncovered nodes from earlier waves by exact structural relation
                 let mut groups: FxHashMap<(Offset, Vec<NeuronState>, Vec<NeuronState>), Group> =
                     FxHashMap::default();
 
@@ -38,7 +38,7 @@ impl Brain {
                     else {
                         continue;
                     };
-                    if !act_a.activated || !act_b.activated {
+                    if created_in_wave.contains(&act_a.id) || created_in_wave.contains(&act_b.id) {
                         continue;
                     }
                     if act_a.covered_by.is_some() || act_b.covered_by.is_some() {
@@ -120,10 +120,18 @@ impl Brain {
                 }
                 self.thalamus.register_interneuron_indexes(new_inter);
 
-                // Immediately Fit & Elect `new_inter` on the remaining active board!
+                // Immediately Fit and Elect `new_inter` on the remaining active board!
                 let all_eids: Vec<EdgeId> = self.board.edges.keys().copied().collect();
                 let fits = find_and_fit(&self.thalamus, &self.board, &all_eids, Some(new_inter));
-                let elected = elect_fits(&self.thalamus, &mut self.board, fits, fno, self.same_channel_tiebreak);
+                let elected = elect_fits(
+                    &mut self.thalamus,
+                    &mut self.board,
+                    fits,
+                    fno,
+                    self.learning,
+                    self.same_channel_tiebreak,
+                    None,
+                );
                 if elected.is_empty() {
                     // Safety net: never leave an unused interneuron!
                     let refs: Vec<NeuronId> = self
@@ -144,16 +152,13 @@ impl Brain {
                     break;
                 }
                 self.last_stats.added += 1;
-                created_in_wave = true;
-                self.apply_elected_calls(elected, pending);
+                created_in_wave.extend(elected);
             }
 
-            if !created_in_wave || self.board.unactivated.is_empty() {
+            if created_in_wave.is_empty() {
                 break;
             }
-            // Wave Activate: activate all newly created Calls of this wave together in batch
             waves_run += 1;
-            self.activate_unactivated_batch(pending);
         }
 
         waves_run
