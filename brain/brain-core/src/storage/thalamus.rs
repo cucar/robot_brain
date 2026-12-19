@@ -16,14 +16,19 @@ use crate::types::*;
 pub struct Thalamus {
     regions: Vec<Region>,
     pub registry: Registry,
+    base_neuron_count: NeuronId,
 }
 
 impl Thalamus {
+    /// Create a fresh `Thalamus` partitioned across `regions` × `columns` with an empty registry.
     pub fn new(regions: usize, columns: usize) -> Self {
+
+        // Clamp region count to at least 1 so routing modulo never divides by zero.
         let region_count = regions.max(1);
         Thalamus {
             regions: (0..region_count).map(|_| Region::new(columns, region_count)).collect(),
             registry: Registry::default(),
+            base_neuron_count: 0,
         }
     }
 
@@ -34,10 +39,19 @@ impl Thalamus {
 
     /// Allocate a brand-new neuron immediately in its owning column and register its facts.
     pub fn allocate_neuron(&mut self, facts: NeuronFacts, h: usize) -> NeuronId {
+
+        // Track the fixed base-neuron range (`0..base_neuron_count`) as base channels are declared.
         let id = self.registry.facts.len() as NeuronId;
+        if facts.kind != NeuronKind::Inter {
+            self.base_neuron_count = self.base_neuron_count.max(id + 1);
+        }
         self.registry.facts.push(facts);
+
+        // Insert the fresh neuron into its routed region and column.
         let r = self.route_neuron(id);
-        self.regions[r].insert_neuron(Neuron::new(id, h));
+        let mut neuron = Neuron::new(id, h);
+        neuron.set_base_neuron_count(self.base_neuron_count);
+        self.regions[r].insert_neuron(neuron);
         id
     }
 
@@ -366,7 +380,8 @@ impl Thalamus {
 
     /// Hand each neuron the outcome updates of its live observations.
     pub fn record_outcomes(&mut self, tasks: Vec<(NeuronId, Vec<OutcomeWrite>)>) {
-        self.dispatch(tasks, |n, writes| n.record_outcomes(writes));
+        let base_neuron_count = self.base_neuron_count;
+        self.dispatch(tasks, |n, writes| n.record_outcomes(writes, base_neuron_count));
     }
 
     /// Read, per `(neuron, holder_phase, offset_t)`, what that neuron's `H` observations hold.
@@ -378,9 +393,9 @@ impl Thalamus {
         self.dispatch(ids.into_iter().map(|id| (id, ())).collect(), |n, _| n.inspect())
     }
 
-    /// Reward outcomes held across every living neuron's observations.
-    pub fn count_outcomes(&mut self) -> usize {
-        self.dispatch_living(|n| n.count_outcomes()).into_iter().sum()
+    /// Reward outcomes held across every living neuron's observations (sequential O(living neurons) sum).
+    pub fn count_outcomes(&self) -> usize {
+        self.regions.iter().map(Region::count_outcomes).sum()
     }
 
     pub fn export_all_neurons(&self) -> Vec<Neuron> {
@@ -389,11 +404,25 @@ impl Thalamus {
             .collect()
     }
 
+    /// Restore all neurons and registry facts from a backup, rebuilding every neuron's indexes.
     pub fn import_all_neurons(&mut self, facts: Vec<NeuronFacts>, neurons: Vec<Neuron>) {
+
+        // Derive the fixed base-neuron range from restored facts before rebuilding neuron indexes.
+        self.base_neuron_count = facts
+            .iter()
+            .enumerate()
+            .filter(|(_, fact)| fact.kind != NeuronKind::Inter)
+            .map(|(index, _)| index as NeuronId + 1)
+            .max()
+            .unwrap_or(0);
         self.registry.facts = facts;
-        for n in neurons {
-            let r = self.route_neuron(n.id);
-            self.regions[r].insert_neuron(n);
+
+        // Rebuild each restored neuron's indexes with `base_neuron_count` and route it to its region.
+        for mut neuron in neurons {
+            neuron.set_base_neuron_count(self.base_neuron_count);
+            neuron.rebuild_indexes();
+            let region_index = self.route_neuron(neuron.id);
+            self.regions[region_index].insert_neuron(neuron);
         }
     }
 }

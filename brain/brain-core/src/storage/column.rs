@@ -54,6 +54,15 @@ impl Column {
             .collect()
     }
 
+    /// Sum maintained reward outcome counts across all living neurons in this column sequentially.
+    pub fn count_outcomes(&self) -> usize {
+        self.neurons
+            .values()
+            .filter(|neuron| neuron.alive)
+            .map(Neuron::count_outcomes)
+            .sum()
+    }
+
     /// Execute `op` on every living neuron in this column, fanning out with Rayon when large.
     pub fn run_living<R: Send>(&mut self, op: &(impl Fn(&mut Neuron) -> R + Sync)) -> Vec<R> {
 

@@ -72,6 +72,11 @@ impl Region {
         nested.into_iter().flatten().collect()
     }
 
+    /// Sum maintained reward outcome counts across all columns in this region sequentially.
+    pub fn count_outcomes(&self) -> usize {
+        self.columns.iter().map(Column::count_outcomes).sum()
+    }
+
     pub fn run_living<R: Send>(&mut self, op: &(impl Fn(&mut Neuron) -> R + Sync)) -> Vec<R> {
         if self.columns.len() == 1 {
             return self.columns[0].run_living(op);

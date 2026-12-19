@@ -51,7 +51,6 @@ impl NeuronDump {
         n.used_by = self.used_by;
         n.history = VecDeque::from(self.history);
         n.next_observation_id = self.next_observation_id;
-        n.rebuild_indexes();
         n
     }
 }
