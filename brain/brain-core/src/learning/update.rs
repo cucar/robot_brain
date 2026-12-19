@@ -98,144 +98,186 @@ impl Brain {
         }
     }
 
+    /// Collect the 1 or 2 relation IDs adjacent to `relation_index` in `definition` without heap allocation.
+    fn adjacent_relation_ids(definition: &FuncDef, relation_index: usize, k: usize) -> ([RelationId; 2], usize) {
+
+        // Cycles have two adjacent relations; open-thread ends each have one interior neighbor.
+        if definition.is_cycle {
+            let prev_id = definition.relations[(relation_index + k - 1) % k].relation_id;
+            let next_id = definition.relations[(relation_index + 1) % k].relation_id;
+            return ([prev_id, next_id], 2);
+        }
+        let neighbor_index = if relation_index == 0 { 1 } else { k - 2 };
+        ([definition.relations[neighbor_index].relation_id, 0], 1)
+    }
+
+    /// Evaluate whether `definition.relations[relation_index]` qualifies to leave (`worth <= 0` or `support < 2`),
+    /// returning `Some((worth, support))` when it should be considered for removal.
+    fn evaluate_leave_relation(
+        &self,
+        interneuron_id: NeuronId,
+        neuron: &Neuron,
+        definition: &FuncDef,
+        relation_index: usize,
+    ) -> Option<(f32, f32)> {
+
+        // Gather the relation, its endpoint phases, and its adjacent relation IDs without heap allocations.
+        let k = definition.relations.len();
+        let relation = &definition.relations[relation_index];
+        let (phase_a, phase_b) = definition.relation_phases(relation_index);
+        let (neighbor_buffer, neighbor_len) = Self::adjacent_relation_ids(definition, relation_index, k);
+
+        // Compute `inside + beside` worth over recorded calls (interneurons with zero calls never fail worth).
+        let (with, without) = if neuron.history.is_empty() {
+            (0.0, 0.0)
+        } else {
+            neuron.count_inside_beside(relation, phase_a, phase_b, &neighbor_buffer[..neighbor_len])
+        };
+        let worth = with - without - 1.0;
+        let fails_worth = !neuron.history.is_empty() && (with + without > 0.0) && worth <= FLOAT_EPS;
+
+        // Keep the relation if it passed worth and still holds at least `2.0` historical support.
+        if !fails_worth && self.thalamus.has_relation_support(relation, Some(interneuron_id), 2.0) {
+            return None;
+        }
+
+        // Exact support breaks ties among multiple relations that qualify to leave.
+        let support = self.thalamus.relation_support(relation, Some(interneuron_id));
+        Some((worth, support))
+    }
+
+    /// Find the single worst relation index eligible to leave a multi-relation (`k >= 2`) `definition`,
+    /// ranked by lowest worth, then lowest support, then earliest relation index.
+    fn find_worst_leaving_relation(
+        &self,
+        interneuron_id: NeuronId,
+        neuron: &Neuron,
+        definition: &FuncDef,
+    ) -> Option<usize> {
+
+        // Inspect all `k` relations on a cycle or only `[0, k - 1]` on an open thread without allocating.
+        let k = definition.relations.len();
+        let step_count = if definition.is_cycle { k } else { 2 };
+        let mut worst: Option<(usize, f32, f32)> = None;
+        for step in 0..step_count {
+            let relation_index = if definition.is_cycle {
+                step
+            } else if step == 0 {
+                0
+            } else {
+                k - 1
+            };
+            let Some((worth, support)) = self.evaluate_leave_relation(interneuron_id, neuron, definition, relation_index) else {
+                continue;
+            };
+            let is_worse = match worst {
+                None => true,
+                Some((best_index, best_worth, best_support)) => {
+                    worth < best_worth - FLOAT_EPS
+                        || ((worth - best_worth).abs() <= FLOAT_EPS
+                            && (support < best_support - FLOAT_EPS
+                                || ((support - best_support).abs() <= FLOAT_EPS && relation_index < best_index)))
+                }
+            };
+            if is_worse {
+                worst = Some((relation_index, worth, support));
+            }
+        }
+        worst.map(|(drop_index, _, _)| drop_index)
+    }
+
+    /// Remove `drop_index` from `definition` using loop-opening or front/back popping.
+    fn remove_leaving_relation(definition: &mut FuncDef, drop_index: usize) {
+
+        // Cycles open into linear threads at `drop_index`; open threads pop the matching end.
+        if definition.is_cycle {
+            definition.open_loop_at(drop_index);
+        } else if drop_index == 0 {
+            definition.pop_front_relation();
+        } else {
+            definition.pop_back_relation();
+        }
+    }
+
+    /// Repeatedly drop failing relations from a cloned `working_def` until it stabilizes or empties.
+    fn finish_leave_plan(
+        &self,
+        interneuron_id: NeuronId,
+        neuron: &Neuron,
+        mut working_def: FuncDef,
+        first_drop_index: usize,
+    ) -> Option<FuncDef> {
+
+        // Apply the first drop, then keep pruning while any remaining relation fails Leave.
+        Self::remove_leaving_relation(&mut working_def, first_drop_index);
+        loop {
+            if working_def.is_empty() {
+                return None;
+            }
+            if working_def.relations.len() == 1 {
+                let keeps_sole = self
+                    .thalamus
+                    .has_relation_support(&working_def.relations[0], Some(interneuron_id), 3.0);
+                return keeps_sole.then_some(working_def);
+            }
+            let Some(drop_index) = self.find_worst_leaving_relation(interneuron_id, neuron, &working_def) else {
+                return Some(working_def);
+            };
+            Self::remove_leaving_relation(&mut working_def, drop_index);
+        }
+    }
+
+    /// Plan **Prune (`Leave`)** for `interneuron_id` read-only (zero clones when unchanged):
+    /// - Returns `None` if `interneuron_id`'s definition is unchanged.
+    /// - Returns `Some(Some(new_def))` if one or more relations left with a surviving definition.
+    /// - Returns `Some(None)` if its definition emptied and should be queued for decommissioning.
+    fn plan_leave_interneuron(&self, interneuron_id: NeuronId) -> Option<Option<FuncDef>> {
+
+        // Require a living interneuron holding a non-empty definition.
+        if !self.thalamus.registry.is_alive(interneuron_id) {
+            return None;
+        }
+        let neuron = self.thalamus.neuron(interneuron_id)?;
+        let definition = neuron.def.as_ref()?;
+        if definition.is_empty() {
+            return None;
+        }
+
+        // Sole relation (`k == 1`): leaves when historical support falls below `3.0`.
+        if definition.relations.len() == 1 {
+            let keeps_sole = self
+                .thalamus
+                .has_relation_support(&definition.relations[0], Some(interneuron_id), 3.0);
+            return (!keeps_sole).then_some(None);
+        }
+
+        // Multi-relation (`k >= 2`): check borrowed `definition` first and clone only if a relation drops.
+        let drop_index = self.find_worst_leaving_relation(interneuron_id, neuron, definition)?;
+        Some(self.finish_leave_plan(interneuron_id, neuron, definition.clone(), drop_index))
+    }
+
     /// **Prune (`Leave`)** on interneuron `interneuron_id`:
     /// - Open thread (`K >= 2`): either end (`front` / `back`) leaves if `inside + beside` worth `<= 0`
-    ///   OR raw strength `< 2`.
+    ///   OR support `< 2`.
     /// - Loop (`K >= 2`): ANY relation leaves (lowest worth first), rotating cleanly without renumbering.
-    /// - Sole relation (`K == 1`): leaves if raw strength `< 3` -> empties `FuncDef` -> queues decommissioning.
+    /// - Sole relation (`K == 1`): leaves if support `< 3` -> empties `FuncDef` -> queues decommissioning.
     fn try_leave_interneuron(&mut self, interneuron_id: NeuronId) {
-        if !self.thalamus.registry.is_alive(interneuron_id) {
+
+        // Check read-only first so unchanged interneurons avoid cloning `old_refs` or `def`.
+        let Some(new_def) = self.plan_leave_interneuron(interneuron_id) else {
             return;
+        };
+
+        // Snapshot old referenced neurons before replacing `def` so `listeners` and `used_by` stay in sync.
+        let old_refs = self.thalamus.definition_references(interneuron_id);
+        let became_empty = new_def.is_none();
+        if let Some(neuron) = self.thalamus.neuron_mut(interneuron_id) {
+            neuron.def = new_def;
         }
-        if self.thalamus.def_of(interneuron_id).is_none() {
-            return;
-        }
-        let old_refs: Vec<NeuronId> = self
-            .thalamus
-            .neuron(interneuron_id)
-            .map(|n| {
-                n.def
-                    .iter()
-                    .flat_map(|d| d.referenced_neurons().into_iter().map(|(id, _)| id))
-                    .collect()
-            })
-            .unwrap_or_default();
-
-        let mut any_changed = false;
-        loop {
-            let (k, is_cycle, eligible_indices) = {
-                let Some(n) = self.thalamus.neuron(interneuron_id) else {
-                    break;
-                };
-                let Some(def) = n.def.as_ref() else {
-                    break;
-                };
-                if def.is_empty() {
-                    break;
-                }
-                let k = def.relations.len();
-                let eligible = if k == 1 {
-                    vec![0]
-                } else if def.is_cycle {
-                    (0..k).collect()
-                } else {
-                    vec![0, k - 1]
-                };
-                (k, def.is_cycle, eligible)
-            };
-
-            if k == 1 {
-                let relation = self.thalamus.neuron(interneuron_id).unwrap().def.as_ref().unwrap().relations[0].clone();
-
-                if !self.thalamus.has_relation_support(&relation, Some(interneuron_id), 3.0) {
-                    let def = self.thalamus.neuron_mut(interneuron_id).unwrap().def.as_mut().unwrap();
-                    if is_cycle {
-                        def.open_loop_at(0);
-                    } else {
-                        def.pop_back_relation();
-                    }
-                    any_changed = true;
-                }
-                break;
-            }
-
-            // Multi-relation (`k >= 2`): evaluate all eligible relations
-            let has_calls = self
-                .thalamus
-                .neuron(interneuron_id)
-                .map_or(false, |n| !n.history.is_empty());
-            let mut worst: Option<(usize, f32, f32)> = None; // (r_idx, worth, raw_str)
-            for r_idx in eligible_indices {
-                let (relation, pa, pb, neighbor_relation_ids) = {
-                    let def = self.thalamus.neuron(interneuron_id).unwrap().def.as_ref().unwrap();
-                    let (pa, pb) = def.relation_phases(r_idx);
-                    let mut nbs = Vec::with_capacity(2);
-                    if def.is_cycle {
-                        nbs.push(def.relations[(r_idx + k - 1) % k].relation_id);
-                        nbs.push(def.relations[(r_idx + 1) % k].relation_id);
-                    } else if r_idx == 0 {
-                        nbs.push(def.relations[1].relation_id);
-                    } else {
-                        nbs.push(def.relations[k - 2].relation_id);
-                    }
-                    (def.relations[r_idx].clone(), pa, pb, nbs)
-                };
-                let (with, without) = self
-                    .thalamus
-                    .neuron(interneuron_id)
-                    .unwrap()
-                    .count_inside_beside(&relation, pa, pb, &neighbor_relation_ids);
-                let worth = with - without - 1.0;
-                let fails_worth = has_calls && (with + without > 0.0) && worth <= FLOAT_EPS;
-                let support = if fails_worth {
-                    // Exact support is used as a tie-breaker when a relation fails `worth`.
-                    self.thalamus.relation_support(&relation, Some(interneuron_id))
-                } else if self.thalamus.has_relation_support(&relation, Some(interneuron_id), 2.0) {
-                    continue;
-                } else {
-                    self.thalamus.relation_support(&relation, Some(interneuron_id))
-                };
-                let pick = match worst {
-                    None => true,
-                    Some((bi, bw, bs)) => {
-                        worth < bw - FLOAT_EPS
-                            || ((worth - bw).abs() <= FLOAT_EPS
-                                && (support < bs - FLOAT_EPS
-                                    || ((support - bs).abs() <= FLOAT_EPS && r_idx < bi)))
-                    }
-                };
-                if pick {
-                    worst = Some((r_idx, worth, support));
-                }
-            }
-
-            let Some((drop_idx, _, _)) = worst else {
-                break;
-            };
-            let def = self.thalamus.neuron_mut(interneuron_id).unwrap().def.as_mut().unwrap();
-            if def.is_cycle {
-                def.open_loop_at(drop_idx);
-            } else if drop_idx == 0 {
-                def.pop_front_relation();
-            } else {
-                def.pop_back_relation();
-            }
-            any_changed = true;
-        }
-
-        if any_changed {
-            let became_empty = {
-                let n = self.thalamus.neuron_mut(interneuron_id).unwrap();
-                if n.def.as_ref().map_or(false, |d| d.is_empty()) {
-                    n.def = None;
-                }
-                n.def.is_none()
-            };
-            self.thalamus.sync_interneuron_indexes(interneuron_id, &old_refs);
-            if became_empty {
-                self.last_stats.retired += 1;
-                self.queue_decommission(interneuron_id);
-            }
+        self.thalamus.sync_interneuron_indexes(interneuron_id, &old_refs);
+        if became_empty {
+            self.last_stats.retired += 1;
+            self.queue_decommission(interneuron_id);
         }
     }
 

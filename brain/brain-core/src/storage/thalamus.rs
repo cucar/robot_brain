@@ -2,7 +2,7 @@
 ///
 /// Owns:
 /// - `Region[R]` tree (all `Neuron`s, each interneuron owning its `FuncDef`s, `listeners`, `used_by`,
-///   `history` of observations (neighborhoods and rewards), `edge_index`, and `inner_index`)
+///   `history` of observations (neighborhoods and rewards), `edge_index`, and `relation_index`)
 /// - `Registry`: fixed `NeuronFacts` (`kind`, `neuron_dimension`, `bucket`, `channel`, `alive`).
 
 use rayon::prelude::*;
@@ -144,6 +144,21 @@ impl Thalamus {
     pub fn used_by_parents(&self, neuron_id: NeuronId) -> Vec<NeuronId> {
         self.neuron(neuron_id)
             .map(|neuron| neuron.used_by.iter().map(|&(parent_id, _)| parent_id).collect())
+            .unwrap_or_default()
+    }
+
+    /// Return all `NeuronId`s currently referenced anywhere in `interneuron_id`'s `FuncDef`.
+    pub fn definition_references(&self, interneuron_id: NeuronId) -> Vec<NeuronId> {
+
+        // Flatten all neuron references from the interneuron's definition if present.
+        self.neuron(interneuron_id)
+            .map(|neuron| {
+                neuron
+                    .def
+                    .iter()
+                    .flat_map(|def| def.referenced_neurons().into_iter().map(|(id, _)| id))
+                    .collect()
+            })
             .unwrap_or_default()
     }
 

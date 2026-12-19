@@ -4,11 +4,13 @@ mod edge_index_data;
 mod neuron;
 mod region;
 mod registry;
+mod relation_index_data;
 mod thalamus;
 mod types;
 
 pub use edge_index_data::{EdgeIndexData, EdgeIndexKey};
 pub use neuron::{rewrite_stack_inline, Neuron};
 pub use registry::Registry;
+pub use relation_index_data::RelationIndexData;
 pub use thalamus::Thalamus;
 pub use types::{NeuronFacts, Observation, OutcomeTally, OutcomeTarget, OutcomeWrite, RewardOutcome};
