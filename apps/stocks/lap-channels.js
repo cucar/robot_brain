@@ -325,7 +325,10 @@ export class LapChannelsJob extends Job {
 		this.printHeader();
 		const total = this.cycle * this.cycles;
 		for (let k = 0; k < total; k++) {
-			if (k % this.cycle === 0) this.trader.startLap();
+			if (k % this.cycle === 0) {
+				this.lapStartedAt = Date.now();
+				this.trader.startLap();
+			}
 			if (this.random) {
 				this.runRandomBar(k);
 				continue;
@@ -519,7 +522,8 @@ export class LapChannelsJob extends Job {
 			const value = this.trader.readProfit(this.prices.map(p => p[(k % this.cycle) + 1]));
 			profit = ` | net profit $${formatFixed(value, 2)}, ROI ${formatFixed(value / this.trader.initialCapital * 100, 2)}% (${this.trader.trades} trades)`;
 		}
-		console.log(`CYCLE ${lap + 1} | neurons ${this.brain.countLivingNeurons()} | functions ${this.brain.countFunctions()} | highest call level in the cycle ${top} | the dictionary last changed at frame ${this.lastChange} | right ${shares.join(', ')}${profit}`);
+		const lapSeconds = this.lapStartedAt ? ` | ${((Date.now() - this.lapStartedAt) / 1000).toFixed(1)}s` : '';
+		console.log(`CYCLE ${lap + 1} | neurons ${this.brain.countLivingNeurons()} | functions ${this.brain.countFunctions()} | highest call level in the cycle ${top} | the dictionary last changed at frame ${this.lastChange} | right ${shares.join(', ')}${profit}${lapSeconds}`);
 		this.printChurn(lap);
 	}
 

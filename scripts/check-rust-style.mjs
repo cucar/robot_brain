@@ -3,12 +3,15 @@
 // Enforces:
 //   1. One struct per file (excluding types.rs)
 //   2. At least one `///` doc comment line above every `fn`
-//   3. At least one `//` line comment inside every `fn` body longer than 5 lines
+//   3. Logical code blocks (paragraphs) in functions > 5 lines:
+//      - Every top-level paragraph in the function body must start with a `//` comment
+//      - Leave a blank line after the function's opening `{` before the first `//` code block comment
+//      - Every `//` comment starting a new block must be preceded by a blank line
 //   4. At most one loop (`for` / `while` / `loop`) per `fn`
-//   5. Blank line before every code block (`for`/`while`/`loop`/`if`/`match`/comment-led block)
-//      when not the first statement inside its enclosing `{ ... }`
-//   6. No banned abbreviations (`act_id`, `acts`, `rel_id`, `rels`, `inter`, `inter_id`) or
-//      spec section codes (`D#`, `R#`, `§#`) in added lines.
+//   5. No nested `if` statements (`if` inside an `if` body)
+//   6. No scoped `{ ... }` / `let x = { ... };` blocks longer than 5 lines
+//   7. No banned abbreviations (`act_id`, `acts`, `rel_id`, `rels`, `inter`, `inter_id`, `cand`, `cands`)
+//      or spec section codes (`D#`, `R#`, `§#`) in added lines.
 //
 // Usage:
 //   node scripts/check-rust-style.mjs          # Check only files/functions touched in git diff
@@ -328,35 +331,14 @@ function hasDocCommentAbove(rawLines, sigLine) {
     return false;
 }
 
-/** Check whether a line is the start of a control-flow or standalone block that needs a preceding blank line. */
-function isCodeBlockStart(cleanTrimmed, prevCleanTrimmed) {
-    if (
-        /^for\b/.test(cleanTrimmed) ||
-        /^while\b/.test(cleanTrimmed) ||
-        /^loop\b/.test(cleanTrimmed) ||
-        /^if\b/.test(cleanTrimmed) ||
-        /^match\b/.test(cleanTrimmed)
-    ) {
-        return true;
+/** Count net `{` minus `}` brace delta on a comment/string-stripped line. */
+function braceDelta(cleanLine) {
+    let delta = 0;
+    for (let i = 0; i < cleanLine.length; i++) {
+        if (cleanLine[i] === '{') delta++;
+        else if (cleanLine[i] === '}') delta--;
     }
-
-    // A bare `{` line is only a standalone block when the previous line ended a statement/block,
-    // not when it is the opening brace of a multi-line `if` / `for` / `while` / `match` header.
-    if (cleanTrimmed === '{') {
-        return prevCleanTrimmed.endsWith(';') || prevCleanTrimmed.endsWith('}') || prevCleanTrimmed.endsWith('{');
-    }
-
-    return false;
-}
-
-/** Check whether a line is allowed to immediately precede a code block or comment block without a blank line. */
-function allowsImmediateFollowingBlock(prevRawTrimmed, prevCleanTrimmed) {
-    if (prevRawTrimmed === '') return true;
-    if (prevRawTrimmed.startsWith('//')) return true;
-    if (prevCleanTrimmed.endsWith('{')) return true;
-    if (prevCleanTrimmed.endsWith('(') || prevCleanTrimmed.endsWith('[')) return true;
-    if (prevRawTrimmed.startsWith('#[')) return true;
-    return false;
+    return delta;
 }
 
 /** Validate a single Rust file against all rules (filtered to changedLines when provided). */
@@ -431,13 +413,19 @@ function checkFile(relPath, changedInfo, checkAll) {
         let hasLineComment = false;
         let loopCount = 0;
         const loopLines = [];
+        let depth = 0; // Brace depth inside the function body (0 = top level of function body).
+        const ifDepths = []; // Brace depths at which active `if` bodies opened.
+        const scopedBlocks = []; // { startLine, openDepth } for standalone `{` / `let ... = {` blocks.
 
         for (let ln = bodyStart; ln <= bodyEnd; ln++) {
             const rawTrimmed = rawLines[ln - 1].trim();
             const cleanLine = cleanLines[ln - 1];
             const cleanTrimmed = cleanLine.trim();
+            const prevRawTrimmed = ln > bodyStart ? rawLines[ln - 2].trim() : '';
+            const prevCleanTrimmed = ln > bodyStart ? cleanLines[ln - 2].trim() : '';
 
-            if (rawTrimmed.startsWith('//') && !rawTrimmed.startsWith('///')) {
+            const isCommentLine = rawTrimmed.startsWith('//') && !rawTrimmed.startsWith('///');
+            if (isCommentLine) {
                 hasLineComment = true;
             }
 
@@ -448,38 +436,88 @@ function checkFile(relPath, changedInfo, checkAll) {
                 loopLines.push(ln);
             }
 
-            // Rule 5: Blank line before every code block (or comment starting a new block) when not first in `{`.
-            if (ln > bodyStart && lineWasChanged(ln)) {
-                const prevRawTrimmed = rawLines[ln - 2].trim();
-                const prevCleanTrimmed = cleanLines[ln - 2].trim();
+            // Rule 3a: In functions > 5 lines, every top-level logical block (first non-blank line
+            // of body or first line after a blank line at depth 0) must start with a `//` comment.
+            if (
+                bodySpan > 5 &&
+                depth === 0 &&
+                rawTrimmed !== '' &&
+                !isCommentLine &&
+                !rawTrimmed.startsWith('#[') &&
+                !cleanTrimmed.startsWith('}') &&
+                (ln === bodyStart || prevRawTrimmed === '') &&
+                lineWasChanged(ln)
+            ) {
+                violations.push(
+                    `${relPath}:${ln} [missing-block-comment] Logical block inside \`${fn.name}\` must start with a \`//\` comment.`
+                );
+            }
 
-                // Check standalone code block starts (skip `} else if` continuations).
-                if (
-                    isCodeBlockStart(cleanTrimmed, prevCleanTrimmed) &&
-                    !allowsImmediateFollowingBlock(prevRawTrimmed, prevCleanTrimmed)
-                ) {
+            // Rule 3b: Every `//` comment starting a top-level code block (including right after
+            // the function's opening `{`) must be preceded by a blank line. Inside nested `{ ... }`,
+            // a `//` comment right after `{` is allowed, but one after a code line still needs a blank line.
+            if (isCommentLine && lineWasChanged(ln)) {
+                if (ln === bodyStart) {
                     violations.push(
-                        `${relPath}:${ln} [blank-line-before-block] Code block inside \`${fn.name}\` must be preceded by a blank line.`
+                        `${relPath}:${ln} [blank-line-before-block] Leave a blank line after \`${fn.name}\`'s opening \`{\` before the first \`//\` code block comment.`
                     );
-                }
-
-                // Check comment-led logical blocks (comment line right after non-empty code line).
-                if (
-                    rawTrimmed.startsWith('//') &&
-                    !rawTrimmed.startsWith('///') &&
+                } else if (
                     prevRawTrimmed !== '' &&
                     !prevRawTrimmed.startsWith('//') &&
-                    !prevCleanTrimmed.endsWith('{') &&
-                    !prevCleanTrimmed.endsWith('(')
+                    (depth === 0 || (!prevCleanTrimmed.endsWith('{') && !prevCleanTrimmed.endsWith('(')))
                 ) {
                     violations.push(
                         `${relPath}:${ln} [blank-line-before-block] Comment block inside \`${fn.name}\` must be preceded by a blank line.`
                     );
                 }
             }
+
+            // Rule 5: No nested `if` statements (`if` inside an `if` body).
+            // Ignore `let x = if ...` expressions and `} else if` chains at the same level.
+            const startsIfStmt = /^if\b/.test(cleanTrimmed);
+            if (startsIfStmt && ifDepths.length > 0 && lineWasChanged(ln)) {
+                violations.push(
+                    `${relPath}:${ln} [no-nested-if] Nested \`if\` inside \`${fn.name}\`; flatten with early return/continue or extract a helper.`
+                );
+            }
+
+            // Track standalone scoped `{` or `let ... = {` blocks to catch oversized scoped blocks (> 5 lines).
+            const opensScopedBlock =
+                (cleanTrimmed === '{' &&
+                    (prevCleanTrimmed === '' ||
+                        prevCleanTrimmed.endsWith(';') ||
+                        prevCleanTrimmed.endsWith('}') ||
+                        prevCleanTrimmed.endsWith('{'))) ||
+                /^let\b.*=\s*\{$/.test(cleanTrimmed);
+            if (opensScopedBlock) {
+                scopedBlocks.push({ startLine: ln, openDepth: depth });
+            }
+
+            const delta = braceDelta(cleanLine);
+            const nextDepth = Math.max(0, depth + delta);
+
+            if (startsIfStmt && delta > 0) {
+                ifDepths.push(depth);
+            }
+
+            // Pop any `if` bodies or scoped blocks that closed on this line.
+            while (ifDepths.length > 0 && nextDepth <= ifDepths[ifDepths.length - 1]) {
+                ifDepths.pop();
+            }
+            while (scopedBlocks.length > 0 && nextDepth <= scopedBlocks[scopedBlocks.length - 1].openDepth) {
+                const block = scopedBlocks.pop();
+                const blockLines = Math.max(0, ln - block.startLine - 1);
+                if (blockLines > 5 && lineWasChanged(block.startLine)) {
+                    violations.push(
+                        `${relPath}:${block.startLine} [long-scoped-block] Scoped block inside \`${fn.name}\` is ${blockLines} lines (> 5); extract a helper function.`
+                    );
+                }
+            }
+
+            depth = nextDepth;
         }
 
-        // Rule 3: Functions longer than 5 lines must contain at least one `//` line comment in the body.
+        // Rule 3c: Functions longer than 5 lines must contain at least one `//` line comment in the body.
         if (bodySpan > 5 && !hasLineComment) {
             violations.push(
                 `${relPath}:${fn.sigLine} [missing-body-comments] Function \`${fn.name}\` is ${bodySpan} lines long (> 5) and has no \`//\` line comments in its body.`
@@ -505,10 +543,10 @@ function checkFile(relPath, changedInfo, checkAll) {
         const cleanLine = cleanLines[ln - 1];
 
         // Banned variable/identifier abbreviations in code (outside strings/comments/serde aliases).
-        const badIdent = /\b(act_id|acts|rel_id|rels|inter|inter_id)\b/.exec(cleanLine);
+        const badIdent = /\b(act_id|acts|rel_id|rels|inter|inter_id|cand|cands|raw_cands)\b/.exec(cleanLine);
         if (badIdent) {
             violations.push(
-                `${relPath}:${ln} [banned-abbrev] Avoid abbreviated identifier \`${badIdent[1]}\`; use full name (activation_id/activations/relation_id/relations/interneuron_id).`
+                `${relPath}:${ln} [banned-abbrev] Avoid abbreviated identifier \`${badIdent[1]}\`; use full name (activation_id/activations/relation_id/relations/interneuron_id/candidate/candidates).`
             );
         }
 

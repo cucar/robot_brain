@@ -110,7 +110,7 @@ CYCLE 1 | neurons 1099 | functions 1039 | highest call level in the cycle 4 | th
 **In one pass, the brain does not predict the next day's move.** Overall accuracy is `51.59%` (every active stock is
 around 49–56%; PLTR was not listed during 2005–2008). Net profit climbed to `+$29,334.06` at frame 900 before ending at
 `+$11,827.01` (ROI `+78.85%`, Sharpe `0.23`) through the 2008 crash in frames 900–1000. The 1,000-frame run takes about
-3 minutes (`188s`, down from `282s` before `Neuron::edge_index`).
+1½ minutes (`92s`, down from `282s` before `Neuron::edge_index`).
 
 The ride is rough. The portfolio holds three stocks on 84% of the bars, nearly always fully invested, with no cash
 cushion:
@@ -185,13 +185,15 @@ node apps/stocks/jobs/test.js --symbols KGC,GOLD,SPY --episodes 5 --volume
 | lap | right KGC | right GOLD | right SPY | Sharpe | functions |
 |---|---|---|---|---|---|
 | 1 | 52.42% | 50.74% | 52.81% | 0.67 | 773 |
+| 2 | 54.51% | 56.06% | 56.50% | 1.60 | 1,262 |
+| 3 | 58.33% | 62.52% | 60.43% | 3.40 | 1,714 |
+| 4 | 64.73% | 68.59% | 64.86% | 4.70 | 2,260 |
+| 5 | 70.28% | 74.60% | 69.61% | 6.01 | 2,798 |
 
-**Note (pending full 5-lap re-record after performance fixes):** `three-stocks-5-laps` changed under immediate Join
-covering (Lap 1: `773` functions, net profit `$15,890,214.79`, ROI `+105,934.77%`, Sharpe `0.67`, `5,515` trades; 20 of
-22 calendar years positive). Only Lap 1 was recorded here because the full 5-lap run (~50 minutes) was not completed;
-`docs/benchmarks/output/three-stocks-5-laps.out` still holds the previous build's 5-lap output and will be re-recorded
-together with the non-benchmark runs after the learning performance fixes in [performance.md](performance.md). GOLD is
-graded only on its real bars, 15,233 over the five laps, against 26,864 for KGC and SPY.
+All three stocks climb across the five laps to `70.28%` (KGC), `74.60%` (GOLD), and `69.61%` (SPY), reaching `2,798`
+functions (`highest call level 6`, Sharpe `6.01` in lap 5, every calendar year 2005–2026 positive in lap 5). The full
+5-lap run takes about 14¾ minutes (`885s`, down from ~50 minutes before `Neuron::edge_index`). GOLD is graded only on
+its real bars, 15,233 over the five laps, against 26,864 for KGC and SPY.
 
 Without `--volume` the fifth lap ends at 62.44%, 62.85% and 61.25%, with 1,210 functions, in about 9¼ minutes. The
 volume gives the brain more to tell one day from another, and it memorizes the history faster.

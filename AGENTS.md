@@ -41,17 +41,32 @@ All newly added or modified Rust code under `brain/` must satisfy these rules
 - **One struct per file** (except plain data-only `types.rs` files).
 - **Doc comment before every function**: at least one `///` line immediately
   above every `fn` (public or private).
-- **Line comments inside functions > 5 lines**: every function whose body is
-  longer than 5 lines must contain at least one `//` line comment explaining the
-  logic.
-- **Blank line before every code block**: precede every `for`, `while`, `loop`,
-  `if`, `match`, standalone `{` block, or commented logical block with a blank
-  line whenever it is not the first statement inside its enclosing `{ ... }`.
+- **Logical code blocks (paragraphs) inside functions > 5 lines**:
+  - Group tightly related statements (e.g., `let top_a = ...;` and its guard
+    `if ... { return None; }`) together into one logical block with **no blank
+    line** splitting them apart.
+  - Separate distinct logical blocks with **one blank line**.
+  - Put a `//` line comment **at the top of every logical block** explaining
+    what that block does.
+  - **Leave a blank line after the function's opening `{`** whenever the first
+    line of the body is a `//` code block comment (i.e., always in functions
+    > 5 lines, and in short functions that comment major calls).
+  - Never glue a new `//` comment block directly onto the preceding code line
+    or function `{` without a blank line in between.
+  - **Short functions (<= 5 lines)** may omit body comments unless they invoke
+    a major function (rule of thumb: > ~100 total lines including its callees),
+    in which case that call deserves its own commented logical block.
 - **At most one loop per function**: never put two loops (`for` / `while` /
   `loop`, sequential or nested) in the same function — extract a helper.
+- **No nested `if` statements**: never put an `if` inside another `if` — use
+  early returns / `continue`, combined conditions, or extract a helper.
+- **Keep scoped `{ ... }` blocks short (<= 5 lines)**: never write a large
+  scoped `{ ... }` or `let x = { ... };` block — extract a helper function
+  instead.
 - **Naming**:
   - Never abbreviate `interneuron` (`inter`), `activation` (`act`, `acts`,
-    `act_id`), or `relation` (`rel`, `rels`, `rid`, `rel_id`).
+    `act_id`), `relation` (`rel`, `rels`, `rid`, `rel_id`), or `candidate`
+    (`cand`, `cands`).
   - Use `neuron` / `edge` / `activation` for objects and `neuron_id` / `edge_id`
     / `activation_id` for IDs.
   - Never cite spec section codes (`D#`, `R#`, `§#`) in comments — describe the

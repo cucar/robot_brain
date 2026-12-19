@@ -14,7 +14,7 @@
 /// - `learn`: top-level `learn_frame` entry point
 /// - `update`: `Leave`, `Cut-Split`, `Inline-Merge`, and `Join`
 /// - `create`: `Create` waves and interneuron slot allocation
-/// - `types`: internal candidate structs (`JoinCand`, `Group`)
+/// - `types`: internal candidate structs (`JoinCandidate`, `JoinEligibility`, `Group`)
 mod create;
 mod learn;
 mod types;

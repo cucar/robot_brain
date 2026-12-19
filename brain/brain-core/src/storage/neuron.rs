@@ -740,6 +740,311 @@ impl Neuron {
         total
     }
 
+    // ── Outside-edge Join scoring via edge_index ────────────────────────────
+
+    /// Score a single outside `EdgeSnapshot` against a `Join` candidate relation, applying the
+    /// Self-Stripping Rule to `end_a` (and to `end_b` when closing an advancing cycle against `self.id`).
+    #[inline]
+    fn score_outside_join_snapshot(
+        &self,
+        snap: &EdgeSnapshot,
+        relation: &FuncRelation,
+        attach_phase: PhaseId,
+        other_phase: PhaseId,
+        at_back: bool,
+        closes_cycle: bool,
+    ) -> Option<f32> {
+
+        // Require `end_a` to be a lifted Call of `self.id` at `attach_phase`.
+        let top_a = snap.end_a.last()?;
+        if top_a.neuron_id != self.id || top_a.phase_id != attach_phase || snap.end_a.len() < 2 {
+            return None;
+        }
+
+        // Strip `self.id` off `end_a` and check whether `end_b` is an adjacent Call of `self.id`.
+        let stripped_a = &snap.end_a[..snap.end_a.len() - 1];
+        let top_b = snap.end_b.last();
+        let far_is_self = top_b.map_or(false, |frame| frame.neuron_id == self.id && snap.end_b.len() >= 2);
+        if far_is_self && (!closes_cycle || top_b.unwrap().phase_id != other_phase) {
+            return None;
+        }
+
+        // Strip `self.id` off `end_b` as well when matching a cycle-closing self-neighbor edge.
+        let stripped_b = if far_is_self {
+            &snap.end_b[..snap.end_b.len() - 1]
+        } else {
+            &snap.end_b[..]
+        };
+
+        // Match the stripped stacks in `relation`'s orientation and convert error to score.
+        let error = if at_back {
+            match_oriented(relation, stripped_a, stripped_b, &snap.offset)?
+        } else {
+            match_oriented(relation, stripped_b, stripped_a, &snap.offset.negated())?
+        };
+        Some(1.0 - error)
+    }
+
+    /// Score one indexed `(observation_id, edge_id)` outside edge for a `Join` candidate.
+    fn score_outside_join_edge(
+        &self,
+        observation_id: ObservationId,
+        edge_id: EdgeId,
+        relation: &FuncRelation,
+        attach_phase: PhaseId,
+        other_phase: PhaseId,
+        at_back: bool,
+        closes_cycle: bool,
+    ) -> Option<f32> {
+        let observation = self.find_observation(observation_id)?;
+        let snap = observation.edges.iter().find(|edge| edge.edge_id == edge_id)?;
+        self.score_outside_join_snapshot(snap, relation, attach_phase, other_phase, at_back, closes_cycle)
+    }
+
+    /// Commit a finished observation's best outside `Join` hit into `seen_edge_ids`, `with_sum`,
+    /// and `hit_count`.
+    #[inline]
+    fn commit_best_join_hit(
+        current_best: &mut Option<(f32, EdgeId)>,
+        seen_edge_ids: &mut FxHashSet<EdgeId>,
+        with_sum: &mut f32,
+        hit_count: &mut usize,
+    ) {
+
+        // Record the winning edge so later observations cannot reuse the same physical edge.
+        let Some((best_gain, best_edge_id)) = current_best.take() else {
+            return;
+        };
+        seen_edge_ids.insert(best_edge_id);
+        *with_sum += best_gain;
+        *hit_count += 1;
+    }
+
+    /// Score a non-absorbed `Join` candidate across a single `EdgeIndexData` partition in
+    /// chronological `ObservationId` order, returning `(with_sum, hit_observation_count)`.
+    fn score_single_join_index_data(
+        &self,
+        index_data: &EdgeIndexData,
+        relation: &FuncRelation,
+        attach_phase: PhaseId,
+        other_phase: PhaseId,
+        at_back: bool,
+        closes_cycle: bool,
+        eligible_uncovered: &FxHashSet<ObservationId>,
+    ) -> (f32, usize) {
+
+        // Track running hit totals, claimed edge IDs, and the best match for the current observation.
+        let mut with_sum = 0.0f32;
+        let mut hit_count = 0usize;
+        let mut seen_edge_ids: FxHashSet<EdgeId> = FxHashSet::default();
+        let mut current_observation_id: Option<ObservationId> = None;
+        let mut current_best: Option<(f32, EdgeId)> = None;
+
+        // Walk entries in non-decreasing `ObservationId` order to preserve exact `seen_edge_ids` order.
+        for &(observation_id, edge_id, _) in index_data.entries() {
+            if current_observation_id != Some(observation_id) {
+                Self::commit_best_join_hit(&mut current_best, &mut seen_edge_ids, &mut with_sum, &mut hit_count);
+                current_observation_id = Some(observation_id);
+            }
+
+            if !eligible_uncovered.contains(&observation_id) || seen_edge_ids.contains(&edge_id) {
+                continue;
+            }
+
+            let Some(gain) = self.score_outside_join_edge(
+                observation_id,
+                edge_id,
+                relation,
+                attach_phase,
+                other_phase,
+                at_back,
+                closes_cycle,
+            ) else {
+                continue;
+            };
+
+            if current_best.map_or(true, |(best_gain, _)| gain > best_gain) {
+                current_best = Some((gain, edge_id));
+            }
+        }
+
+        // Flush the final observation's best hit and return the accumulated totals.
+        Self::commit_best_join_hit(&mut current_best, &mut seen_edge_ids, &mut with_sum, &mut hit_count);
+        (with_sum, hit_count)
+    }
+
+    /// Append every eligible uncovered `ObservationId` appearing in `index_data` to `out`.
+    fn collect_eligible_join_observations(
+        index_data: &EdgeIndexData,
+        eligible_uncovered: &FxHashSet<ObservationId>,
+        out: &mut Vec<ObservationId>,
+    ) {
+        for &(observation_id, _, _) in index_data.entries() {
+            if eligible_uncovered.contains(&observation_id) {
+                out.push(observation_id);
+            }
+        }
+    }
+
+    /// Find the best matching outside edge in `observation.edges` for a `Join` candidate,
+    /// preserving `observation.edges` tie-breaking when both direct and self-stripped edges coexist.
+    fn best_outside_join_hit_in_observation(
+        &self,
+        observation: &Observation,
+        relation: &FuncRelation,
+        attach_phase: PhaseId,
+        other_phase: PhaseId,
+        at_back: bool,
+        closes_cycle: bool,
+        seen_edge_ids: &FxHashSet<EdgeId>,
+    ) -> Option<(f32, EdgeId)> {
+
+        // Evaluate each unclaimed outside edge in its original order to match exact tie-breaking.
+        let mut best_hit: Option<(f32, EdgeId)> = None;
+        for snap in &observation.edges {
+            if seen_edge_ids.contains(&snap.edge_id) {
+                continue;
+            }
+
+            let Some(gain) =
+                self.score_outside_join_snapshot(snap, relation, attach_phase, other_phase, at_back, closes_cycle)
+            else {
+                continue;
+            };
+
+            if best_hit.map_or(true, |(best_gain, _)| gain > best_gain) {
+                best_hit = Some((gain, snap.edge_id));
+            }
+        }
+        best_hit
+    }
+
+    /// Score a cycle-closing `Join` candidate across the sorted union of eligible observations from
+    /// both its direct and self-stripped `EdgeIndexData` partitions.
+    fn score_merged_join_observations(
+        &self,
+        observation_ids: &[ObservationId],
+        relation: &FuncRelation,
+        attach_phase: PhaseId,
+        other_phase: PhaseId,
+        at_back: bool,
+        closes_cycle: bool,
+    ) -> (f32, usize) {
+
+        // Track accumulated hit score, hit count, and claimed edge IDs in chronological order.
+        let mut with_sum = 0.0f32;
+        let mut hit_count = 0usize;
+        let mut seen_edge_ids: FxHashSet<EdgeId> = FxHashSet::default();
+
+        // Visit candidate observations in chronological order so `seen_edge_ids` claims match history order.
+        for &observation_id in observation_ids {
+            let Some(observation) = self.find_observation(observation_id) else {
+                continue;
+            };
+
+            let Some((gain, edge_id)) = self.best_outside_join_hit_in_observation(
+                observation,
+                relation,
+                attach_phase,
+                other_phase,
+                at_back,
+                closes_cycle,
+                &seen_edge_ids,
+            ) else {
+                continue;
+            };
+
+            seen_edge_ids.insert(edge_id);
+            with_sum += gain;
+            hit_count += 1;
+        }
+        (with_sum, hit_count)
+    }
+
+    /// Score a non-absorbed `Join` candidate directly through `self.edge_index` (`gain = with - without - 1.0`),
+    /// returning `None` if the gain does not exceed `FLOAT_EPS`.
+    ///
+    /// Applies an O(1) upper-bound check against indexed entry counts before opening any observations.
+    pub fn score_outside_join(
+        &self,
+        relation: &FuncRelation,
+        attach_phase: PhaseId,
+        other_phase: PhaseId,
+        at_back: bool,
+        closes_cycle: bool,
+        eligible_total: usize,
+        eligible_uncovered: &FxHashSet<ObservationId>,
+    ) -> Option<f32> {
+
+        // Compute the expected `(None, attach_phase, neighbor_id, expected_offset)` lookup keys.
+        let expected_offset = if at_back {
+            relation.offset.clone()
+        } else {
+            relation.offset.negated()
+        };
+        let direct_neighbor_id = if at_back {
+            relation.top_b().neuron_id
+        } else {
+            relation.top_a().neuron_id
+        };
+
+        // Fetch the direct neighbor partition and, when closing a cycle, the self-neighbor partition.
+        let direct_data = self
+            .edge_index
+            .get(&(None, attach_phase, direct_neighbor_id, expected_offset.clone()));
+        let self_data = if closes_cycle && self.id != direct_neighbor_id {
+            self.edge_index
+                .get(&(None, attach_phase, self.id, expected_offset))
+        } else {
+            None
+        };
+
+        // O(1) upper-bound prune: even if every indexed entry were a 1.0 hit on a distinct eligible
+        // observation, `with - without - 1 <= 2 * max_hits - eligible_total - 1`.
+        let total_entries = direct_data.map_or(0, |d| d.entries().len()) + self_data.map_or(0, |d| d.entries().len());
+        let max_hits = total_entries.min(eligible_uncovered.len());
+        if 2.0 * (max_hits as f32) - (eligible_total as f32) - 1.0 <= FLOAT_EPS {
+            return None;
+        }
+
+        // Evaluate only the matching partition(s) without scanning unrelated observations or edges.
+        let (with_sum, hit_count) = match (direct_data, self_data) {
+            (None, None) => return None,
+            (Some(index_data), None) | (None, Some(index_data)) => self.score_single_join_index_data(
+                index_data,
+                relation,
+                attach_phase,
+                other_phase,
+                at_back,
+                closes_cycle,
+                eligible_uncovered,
+            ),
+            (Some(direct), Some(lifted)) => {
+                let mut observation_ids = Vec::with_capacity(total_entries);
+                Self::collect_eligible_join_observations(direct, eligible_uncovered, &mut observation_ids);
+                Self::collect_eligible_join_observations(lifted, eligible_uncovered, &mut observation_ids);
+                observation_ids.sort_unstable();
+                observation_ids.dedup();
+                self.score_merged_join_observations(
+                    &observation_ids,
+                    relation,
+                    attach_phase,
+                    other_phase,
+                    at_back,
+                    closes_cycle,
+                )
+            }
+        };
+
+        // Compute net Join gain (`with - without - 1`) and reject non-positive candidates.
+        let without_count = eligible_total.saturating_sub(hit_count) as f32;
+        let gain = with_sum - without_count - 1.0;
+        if gain <= FLOAT_EPS {
+            return None;
+        }
+        Some(gain)
+    }
+
     /// Unified **`inside + beside`** `(with, without)` count over this interneuron's last `H` calls.
     ///
     /// For each Call row in `self.history`:
