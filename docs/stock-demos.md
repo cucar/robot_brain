@@ -166,8 +166,7 @@ node apps/stocks/jobs/test.js --symbols SO,VALE,STLD,GOOGL,MU,PLTR,UUUU,PFE,CRM,
 | 4 | 68.91% | 5.79 | +1.461% | 8,107 |
 | 5 | 76.21% | 7.29 | +1.966% | 8,016 |
 
-All ten stocks climb together: in lap 5 nine of them are right on 74–77% of their bars, and PLTR (since its listing in
-2020) on 85.6%. The trader's return per bar and its Sharpe ratio climb with them, and ahead of the share right: at
+All ten stocks climb together: in lap 5 nine of them are right on 74–77% of their bars, and PLTR (since its listing in 2020) on 85.6%. The trader's return per bar and its Sharpe ratio climb with them, and ahead of the share right: at
 54.35% right in lap 2 the Sharpe ratio is already 1.50. The first lap's profit is $126,408 (ROI +843%); from there the
 profit compounds within each lap past any real figure, so the per-frame return and the Sharpe ratio are the numbers to
 read. This is memorization of the history the brain trades on, not a forward return. The run takes about 4¾ hours
