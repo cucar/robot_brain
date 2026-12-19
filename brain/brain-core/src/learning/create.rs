@@ -133,38 +133,39 @@ impl Brain {
         groups.into_values().collect()
     }
 
-    /// Pick the single best candidate group whose uncovered historical strength is `>= 3`.
+    /// Pick the single best candidate group whose uncovered historical support is `>= 3`.
     ///
     /// Ranked by: (1) highest `standing_count` on the current board, (2) same-channel preference
-    /// when enabled, (3) highest uncovered `raw_strength` across `H` observations, and
+    /// when enabled, (3) highest uncovered `relation_support` across `H` observations, and
     /// (4) deterministic older-neuron tie-break.
     fn pick_strongest_group(&self, groups: Vec<Group>) -> Option<FuncRelation> {
         let mut best: Option<(FuncRelation, usize, f32, bool)> = None;
 
         for group in groups {
 
-            // Check historical uncovered evidence across the endpoint neurons' `H`-observation rings.
-            let raw_strength = self.relation_raw_strength(&group.relation, None);
-            if raw_strength < 3.0 - 1e-6 {
+            // Check historical uncovered support across the endpoint neurons' `H`-observation rings.
+            let support = self.thalamus.uncovered_relation_support(&group.relation);
+
+            if support < 3.0 - FLOAT_EPS {
                 continue;
             }
 
             let is_better = match &best {
                 None => true,
-                Some((best_relation, best_count, best_strength, best_same_channel)) => {
+                Some((best_relation, best_count, best_support, best_same_channel)) => {
                     if group.standing_count != *best_count {
                         group.standing_count > *best_count
                     } else if self.same_channel_tiebreak && group.same_channel != *best_same_channel {
                         group.same_channel
-                    } else if (raw_strength - *best_strength).abs() > 1e-6 {
-                        raw_strength > *best_strength
+                    } else if (support - *best_support).abs() > FLOAT_EPS {
+                        support > *best_support
                     } else {
                         Self::older_relation(&group.relation, best_relation)
                     }
                 }
             };
             if is_better {
-                best = Some((group.relation, group.standing_count, raw_strength, group.same_channel));
+                best = Some((group.relation, group.standing_count, support, group.same_channel));
             }
         }
 

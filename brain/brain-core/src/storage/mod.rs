@@ -1,11 +1,13 @@
 /// Durable neuron storage: `Thalamus -> Region[R] -> Column[C] -> Neuron`, plus the `Registry` of fixed neuron facts.
 mod column;
+mod edge_index_data;
 mod neuron;
 mod region;
 mod registry;
 mod thalamus;
 mod types;
 
+pub use edge_index_data::{EdgeIndexData, EdgeIndexKey};
 pub use neuron::{rewrite_stack_inline, Neuron};
 pub use registry::Registry;
 pub use thalamus::Thalamus;

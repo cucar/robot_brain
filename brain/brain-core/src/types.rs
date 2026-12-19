@@ -21,6 +21,9 @@ pub const MAX_LAPS: u32 = 4096;
 pub const MAX_CALL_DEPTH: usize = 256;
 pub const MAX_WAVES: usize = 512;
 
+/// Floating-point tolerance used when comparing accumulated match scores and support counts.
+pub const FLOAT_EPS: f32 = 1e-6;
+
 /// The three kinds the neighborhood policy distinguishes.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum NeuronKind {

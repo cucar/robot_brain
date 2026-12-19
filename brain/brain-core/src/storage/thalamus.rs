@@ -2,14 +2,14 @@
 ///
 /// Owns:
 /// - `Region[R]` tree (all `Neuron`s, each interneuron owning its `FuncDef`s, `listeners`, `used_by`,
-///   `history` of observations (neighborhoods and rewards), `hist_index`, and `inner_index`)
+///   `history` of observations (neighborhoods and rewards), `edge_index`, and `inner_index`)
 /// - `Registry`: fixed `NeuronFacts` (`kind`, `neuron_dimension`, `bucket`, `channel`, `alive`).
 
 use rayon::prelude::*;
 
 use super::region::Region;
 use crate::core::{EdgeSnapshot, Offset};
-use crate::dictionary::FuncDef;
+use crate::dictionary::{FuncDef, FuncRelation};
 use crate::storage::{Neuron, NeuronFacts, OutcomeTally, OutcomeWrite, Registry};
 use crate::types::*;
 
@@ -200,6 +200,55 @@ impl Thalamus {
         }
         let nested: Vec<Vec<R>> = self.regions.par_iter_mut().map(|r| r.run_living(&op)).collect();
         nested.into_iter().flatten().collect()
+    }
+
+    // ── Relation support queries ────────────────────────────────────────────
+
+    /// Historical support of `relation`: the larger support across its two endpoint neurons' `H`
+    /// observation histories (each neuron's bounded window can only miss occasions, never invent them).
+    /// Counts uncovered observations (`covered_by == None`) plus observations covered by `owner_id`.
+    pub fn relation_support(&self, relation: &FuncRelation, owner_id: Option<NeuronId>) -> f32 {
+        // Measure support from endpoint A in the forward orientation.
+        let neuron_a_id = relation.top_a().neuron_id;
+        let support_a = self
+            .neuron(neuron_a_id)
+            .map_or(0.0, |neuron| neuron.relation_support(relation, owner_id));
+
+        // Measure support from endpoint B in the reversed orientation and keep the larger count.
+        let neuron_b_id = relation.top_b().neuron_id;
+        let reversed_relation = relation.reversed();
+        let support_b = self
+            .neuron(neuron_b_id)
+            .map_or(0.0, |neuron| neuron.relation_support(&reversed_relation, owner_id));
+
+        support_a.max(support_b)
+    }
+
+    /// True iff either endpoint neuron holds at least `min_support` historical support for `relation`.
+    /// Stops scanning early once `min_support` is reached and skips endpoint B when endpoint A already qualifies.
+    pub fn has_relation_support(&self, relation: &FuncRelation, owner_id: Option<NeuronId>, min_support: f32) -> bool {
+        // Check endpoint A first so we can return immediately without touching endpoint B.
+        let neuron_a_id = relation.top_a().neuron_id;
+
+        if self
+            .neuron(neuron_a_id)
+            .map_or(false, |neuron| neuron.has_relation_support(relation, owner_id, min_support))
+        {
+            return true;
+        }
+
+        // Endpoint A was below `min_support`; check endpoint B in the reversed orientation.
+        let neuron_b_id = relation.top_b().neuron_id;
+        let reversed_relation = relation.reversed();
+
+        self.neuron(neuron_b_id).map_or(false, |neuron| {
+            neuron.has_relation_support(&reversed_relation, owner_id, min_support)
+        })
+    }
+
+    /// Historical support of `relation` across uncovered (`covered_by == None`) observations only.
+    pub fn uncovered_relation_support(&self, relation: &FuncRelation) -> f32 {
+        self.relation_support(relation, None)
     }
 
     // ── Batch operations ────────────────────────────────────────────────────

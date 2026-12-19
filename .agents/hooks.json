@@ -1,0 +1,11 @@
+{
+  "rust-style-guard": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ../scripts/check-rust-style.mjs --hook",
+        "timeout": 15
+      }
+    ]
+  }
+}

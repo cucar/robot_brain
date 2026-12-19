@@ -31,3 +31,34 @@ wait for my answer.
 
 Reading git state is fine: `git status`, `git diff`, `git log`, `git show`, and
 fetching are all fine without asking.
+
+## Rust Code Style (Enforced Going Forward)
+
+All newly added or modified Rust code under `brain/` must satisfy these rules
+(mechanically checked by `node scripts/check-rust-style.mjs` and the
+`.agents/hooks.json` `Stop` hook):
+
+- **One struct per file** (except plain data-only `types.rs` files).
+- **Doc comment before every function**: at least one `///` line immediately
+  above every `fn` (public or private).
+- **Line comments inside functions > 5 lines**: every function whose body is
+  longer than 5 lines must contain at least one `//` line comment explaining the
+  logic.
+- **Blank line before every code block**: precede every `for`, `while`, `loop`,
+  `if`, `match`, standalone `{` block, or commented logical block with a blank
+  line whenever it is not the first statement inside its enclosing `{ ... }`.
+- **At most one loop per function**: never put two loops (`for` / `while` /
+  `loop`, sequential or nested) in the same function — extract a helper.
+- **Naming**:
+  - Never abbreviate `interneuron` (`inter`), `activation` (`act`, `acts`,
+    `act_id`), or `relation` (`rel`, `rels`, `rid`, `rel_id`).
+  - Use `neuron` / `edge` / `activation` for objects and `neuron_id` / `edge_id`
+    / `activation_id` for IDs.
+  - Never cite spec section codes (`D#`, `R#`, `§#`) in comments — describe the
+    concept in plain words.
+
+## Long-Running Jobs & Benchmarks
+
+- **Always stream live progress output** (including daily `TRADER day ...` lines
+  on stock jobs) so status checks always show real-time progress. Never run a
+  long-running benchmark silently.

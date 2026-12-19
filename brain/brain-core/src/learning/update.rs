@@ -13,23 +13,6 @@ use crate::storage::{rewrite_stack_inline, Observation};
 use crate::types::*;
 
 impl Brain {
-    // ────────────────────────── Raw strength helpers ─────────────────────────
-
-    /// Raw strength of `relation` (max of its two top endpoints' `H` histories, respecting `covered_by`).
-    pub(crate) fn relation_raw_strength(&self, relation: &FuncRelation, for_func: Option<NeuronId>) -> f32 {
-        let a = relation.top_a().neuron_id;
-        let b = relation.top_b().neuron_id;
-        let sa = self
-            .thalamus
-            .neuron(a)
-            .map_or(0.0, |n| n.raw_strength_for(relation, for_func));
-        let rev = relation.reversed();
-        let sb = self
-            .thalamus
-            .neuron(b)
-            .map_or(0.0, |n| n.raw_strength_for(&rev, for_func));
-        sa.max(sb)
-    }
 
     /// True iff neuron `start` reaches `target` down through function definitions (prevents circular definitions).
     fn reaches_down_def(&self, start: NeuronId, target: NeuronId) -> bool {
@@ -148,8 +131,8 @@ impl Brain {
 
             if k == 1 {
                 let relation = self.thalamus.neuron(interneuron_id).unwrap().def.as_ref().unwrap().relations[0].clone();
-                let raw_str = self.relation_raw_strength(&relation, Some(interneuron_id));
-                if raw_str < 3.0 - 1e-6 {
+
+                if !self.thalamus.has_relation_support(&relation, Some(interneuron_id), 3.0) {
                     let def = self.thalamus.neuron_mut(interneuron_id).unwrap().def.as_mut().unwrap();
                     if is_cycle {
                         def.open_loop_at(0);
@@ -182,28 +165,32 @@ impl Brain {
                     }
                     (def.relations[r_idx].clone(), pa, pb, nbs)
                 };
-                let raw_str = self.relation_raw_strength(&relation, Some(interneuron_id));
                 let (with, without) = self
                     .thalamus
                     .neuron(interneuron_id)
                     .unwrap()
                     .count_inside_beside(&relation, pa, pb, &neighbor_relation_ids);
                 let worth = with - without - 1.0;
-                let fails = raw_str < 2.0 - 1e-6 || (has_calls && (with + without > 0.0) && worth <= 1e-6);
-                if !fails {
+                let fails_worth = has_calls && (with + without > 0.0) && worth <= FLOAT_EPS;
+                let support = if fails_worth {
+                    // Exact support is used as a tie-breaker when a relation fails `worth`.
+                    self.thalamus.relation_support(&relation, Some(interneuron_id))
+                } else if self.thalamus.has_relation_support(&relation, Some(interneuron_id), 2.0) {
                     continue;
-                }
+                } else {
+                    self.thalamus.relation_support(&relation, Some(interneuron_id))
+                };
                 let pick = match worst {
                     None => true,
                     Some((bi, bw, bs)) => {
-                        worth < bw - 1e-6
-                            || ((worth - bw).abs() <= 1e-6
-                                && (raw_str < bs - 1e-6
-                                    || ((raw_str - bs).abs() <= 1e-6 && r_idx < bi)))
+                        worth < bw - FLOAT_EPS
+                            || ((worth - bw).abs() <= FLOAT_EPS
+                                && (support < bs - FLOAT_EPS
+                                    || ((support - bs).abs() <= FLOAT_EPS && r_idx < bi)))
                     }
                 };
                 if pick {
-                    worst = Some((r_idx, worth, raw_str));
+                    worst = Some((r_idx, worth, support));
                 }
             }
 
@@ -256,8 +243,7 @@ impl Brain {
         let mut best_cut: Option<(usize, f32)> = None; // (r_idx, failure_cost)
         for r_idx in 1..(k - 1) {
             let r_mid = &def_snap.relations[r_idx];
-            let raw_str = self.relation_raw_strength(r_mid, Some(interneuron_id));
-            let is_dead = raw_str < 2.0 - 1e-6;
+            let is_dead = !self.thalamus.has_relation_support(r_mid, Some(interneuron_id), 2.0);
 
             // Compression failure cost = bare uncovered edges of left & right + misses paid by `interneuron_id` when `r_mid` missed
             let mut bare_edges = 0.0f32;
@@ -265,13 +251,7 @@ impl Brain {
                 if i == r_idx {
                     continue;
                 }
-                let r = &def_snap.relations[i];
-                let a = r.top_a().neuron_id;
-                let b = r.top_b().neuron_id;
-                let sa = self.thalamus.neuron(a).map_or(0.0, |n| n.uncovered_strength(r));
-                let rev = r.reversed();
-                let sb = self.thalamus.neuron(b).map_or(0.0, |n| n.uncovered_strength(&rev));
-                bare_edges += sa.max(sb);
+                bare_edges += self.thalamus.uncovered_relation_support(&def_snap.relations[i]);
             }
             let mut misses_paid = 0.0f32;
             if let Some(n) = self.thalamus.neuron(interneuron_id) {
@@ -317,11 +297,17 @@ impl Brain {
         let right_relations: VecDeque<FuncRelation> = old_def.relations.iter().skip(cut_idx + 1).cloned().collect();
         let right_phases: VecDeque<PhaseId> = old_def.phases.iter().skip(cut_idx + 1).copied().collect();
 
-        let left_str: f32 = left_relations.iter().map(|r| self.relation_raw_strength(r, Some(interneuron_id))).sum();
-        let right_str: f32 = right_relations.iter().map(|r| self.relation_raw_strength(r, Some(interneuron_id))).sum();
+        let left_support: f32 = left_relations
+            .iter()
+            .map(|r| self.thalamus.relation_support(r, Some(interneuron_id)))
+            .sum();
+        let right_support: f32 = right_relations
+            .iter()
+            .map(|r| self.thalamus.relation_support(r, Some(interneuron_id)))
+            .sum();
 
         let keep_left = left_relations.len() > right_relations.len()
-            || (left_relations.len() == right_relations.len() && left_str >= right_str - 1e-6);
+            || (left_relations.len() == right_relations.len() && left_support >= right_support - FLOAT_EPS);
 
         let (kept_relations, kept_phases, split_relations, split_phases) = if keep_left {
             (left_relations, left_phases, right_relations, right_phases)
@@ -341,11 +327,12 @@ impl Brain {
         }
         self.thalamus.sync_interneuron_indexes(interneuron_id, &old_refs);
 
-        // Check if the split-off half is alive (`raw_strength >= 3` for every relation in it)
+        // Check if the split-off half is alive (`relation_support >= 3` for every relation in it).
+        // `Some(interneuron_id)` already includes `covered_by == None` plus observations covered by `interneuron_id`.
         let split_alive = !split_relations.is_empty()
             && split_relations
                 .iter()
-                .all(|r| self.relation_raw_strength(r, None).max(self.relation_raw_strength(r, Some(interneuron_id))) >= 3.0 - 1e-6);
+                .all(|relation| self.thalamus.has_relation_support(relation, Some(interneuron_id), 3.0));
         if !split_alive || self.alive >= self.max_neurons {
             // Dead or no capacity: simply release (already removed from `interneuron_id`'s def & listeners!)
             return;

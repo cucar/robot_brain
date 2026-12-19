@@ -110,7 +110,7 @@ CYCLE 1 | neurons 1099 | functions 1039 | highest call level in the cycle 4 | th
 **In one pass, the brain does not predict the next day's move.** Overall accuracy is `51.59%` (every active stock is
 around 49–56%; PLTR was not listed during 2005–2008). Net profit climbed to `+$29,334.06` at frame 900 before ending at
 `+$11,827.01` (ROI `+78.85%`, Sharpe `0.23`) through the 2008 crash in frames 900–1000. The 1,000-frame run takes about
-4¾ minutes (`282s`).
+3 minutes (`188s`, down from `282s` before `Neuron::edge_index`).
 
 The ride is rough. The portfolio holds three stocks on 84% of the bars, nearly always fully invested, with no cash
 cushion:

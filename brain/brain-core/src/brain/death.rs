@@ -12,7 +12,7 @@
 ///    - Lower-stack references (`[W, HBar, SubShape] -> [W, SubShape]`): strips the dead
 ///      `NeuronId` frame from surviving relations so no ghost ID can linger.
 /// 3. Batch-forgets all decommissioned IDs across living neurons (`listeners`, `used_by`,
-///    `history.rewards`, `history.edges`, `history.absorbed`, `covered_by`, `hist_index`).
+///    `history.rewards`, `history.edges`, `history.absorbed`, `covered_by`, `edge_index`).
 
 use std::collections::VecDeque;
 
