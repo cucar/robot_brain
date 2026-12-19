@@ -2,10 +2,14 @@
 ///
 /// Columns never share mutable state, so a `Region` fans out over its columns in parallel with Rayon.
 
+use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use crate::storage::Neuron;
 use crate::types::NeuronId;
+
+/// Minimum neuron count in a column before `run_living` fans out across Rayon worker threads.
+const PARALLEL_LIVING_THRESHOLD: usize = 64;
 
 #[derive(Default)]
 pub struct Column {
@@ -13,25 +17,31 @@ pub struct Column {
 }
 
 impl Column {
+    /// Insert a newly allocated `neuron` into this column.
     pub fn insert_neuron(&mut self, neuron: Neuron) {
         self.neurons.insert(neuron.id, neuron);
     }
 
+    /// Borrow a neuron by `id` if it belongs to this column.
     #[inline]
     pub fn get(&self, id: NeuronId) -> Option<&Neuron> {
         self.neurons.get(&id)
     }
 
+    /// Mutably borrow a neuron by `id` if it belongs to this column.
     #[inline]
     pub fn get_mut(&mut self, id: NeuronId) -> Option<&mut Neuron> {
         self.neurons.get_mut(&id)
     }
 
+    /// Execute a batch of `(slot, neuron_id, task)` items sequentially on neurons in this column.
     pub fn run<T, R>(
         &mut self,
         tasks: Vec<(usize, NeuronId, T)>,
         op: &(impl Fn(&mut Neuron, T) -> R + Sync),
     ) -> Vec<(usize, R)> {
+
+        // Apply `op` to each targeted neuron and preserve the caller's slot index.
         tasks
             .into_iter()
             .map(|(at, id, task)| {
@@ -44,7 +54,19 @@ impl Column {
             .collect()
     }
 
-    pub fn run_living<R>(&mut self, op: &(impl Fn(&mut Neuron) -> R + Sync)) -> Vec<R> {
-        self.neurons.values_mut().filter(|n| n.alive).map(|n| op(n)).collect()
+    /// Execute `op` on every living neuron in this column, fanning out with Rayon when large.
+    pub fn run_living<R: Send>(&mut self, op: &(impl Fn(&mut Neuron) -> R + Sync)) -> Vec<R> {
+
+        // Keep small columns sequential so thread dispatch overhead never outweighs the work.
+        if self.neurons.len() < PARALLEL_LIVING_THRESHOLD {
+            return self.neurons.values_mut().filter(|neuron| neuron.alive).map(op).collect();
+        }
+
+        // Fan out over living neurons in parallel across Rayon workers.
+        self.neurons
+            .par_iter_mut()
+            .filter(|(_, neuron)| neuron.alive)
+            .map(|(_, neuron)| op(neuron))
+            .collect()
     }
 }

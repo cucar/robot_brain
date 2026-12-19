@@ -140,6 +140,13 @@ impl Thalamus {
         self.neuron(id).and_then(|n| n.def.as_ref())
     }
 
+    /// Return the parent `NeuronId`s recorded in `neuron_id`'s `used_by` index.
+    pub fn used_by_parents(&self, neuron_id: NeuronId) -> Vec<NeuronId> {
+        self.neuron(neuron_id)
+            .map(|neuron| neuron.used_by.iter().map(|&(parent_id, _)| parent_id).collect())
+            .unwrap_or_default()
+    }
+
     // ── Parallel Rayon batch dispatch ───────────────────────────────────────
 
     pub fn dispatch<T: Send, R: Send>(

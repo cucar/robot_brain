@@ -135,9 +135,9 @@ impl Brain {
         }
     }
 
-    /// Whether any activation of `neuron_id` currently stands on the board.
-    fn board_has_neuron(&self, neuron_id: NeuronId) -> bool {
-        self.board.activations.values().any(|a| a.neuron_id == neuron_id)
+    /// Collect the set of `NeuronId`s that currently have at least one standing activation on the board.
+    fn collect_board_neuron_ids(&self) -> FxHashSet<NeuronId> {
+        self.board.activations.values().map(|activation| activation.neuron_id).collect()
     }
 
     /// Scrub dead neuron `dead` from `parent_id`'s definition (both top-level and lower-stack frames)
@@ -180,63 +180,66 @@ impl Brain {
         became_empty
     }
 
+    /// Scrub `dead_id` from every parent in `parents` and queue any parent whose definition became empty.
+    fn cascade_decommission_to_parents(
+        &mut self,
+        dead_id: NeuronId,
+        parents: Vec<NeuronId>,
+        seen_pending: &mut FxHashSet<NeuronId>,
+        pending: &mut Vec<NeuronId>,
+    ) {
+
+        // Scrub `dead_id` from each parent definition and enqueue any parent that became empty.
+        for parent_id in parents {
+            if !self.scrub_dead_neuron_from_parent(parent_id, dead_id) {
+                continue;
+            }
+            self.last_stats.retired += 1;
+            if seen_pending.insert(parent_id) {
+                pending.push(parent_id);
+            }
+        }
+    }
+
     /// Decommission every interneuron on `self.ledger` that has no remaining `FuncDef` and no
     /// standing activation on the board, cascading parent scrubbing and lower-stack cleanup.
     pub(crate) fn decommission_neurons(&mut self) {
+
+        // Skip immediately when no interneurons are waiting for decommissioning.
         if self.ledger.is_empty() {
             return;
         }
-        let mut keep: Vec<NeuronId> = Vec::new();
+
+        // Snapshot standing board neuron IDs once so waiting checks are O(1) per ledger entry.
+        let active_neuron_ids = self.collect_board_neuron_ids();
         let mut pending: Vec<NeuronId> = std::mem::take(&mut self.ledger);
-        let mut newly_dead: Vec<NeuronId> = Vec::new();
+        let mut newly_dead: FxHashSet<NeuronId> = FxHashSet::default();
         let mut seen_pending: FxHashSet<NeuronId> = pending.iter().copied().collect();
 
-        while let Some(c) = pending.pop() {
-            if !self.thalamus.registry.is_alive(c) || self.thalamus.def_of(c).is_some() {
+        // Retire every empty interneuron with no standing activation and cascade into `used_by` parents.
+        while let Some(interneuron_id) = pending.pop() {
+            if !self.thalamus.registry.is_alive(interneuron_id) || self.thalamus.def_of(interneuron_id).is_some() {
                 continue;
             }
-            // Wait until every standing activation of `c` leaves the board before decommissioning it.
-            if self.board_has_neuron(c) {
-                if !keep.contains(&c) {
-                    keep.push(c);
-                }
+            if active_neuron_ids.contains(&interneuron_id) {
+                self.queue_decommission(interneuron_id);
                 continue;
             }
-
-            // Collect `used_by` parents before clearing `c`.
-            let parents: Vec<NeuronId> = self
-                .thalamus
-                .neuron(c)
-                .map(|n| n.used_by.iter().map(|&(p, _)| p).collect())
-                .unwrap_or_default();
-
-            self.thalamus.registry.mark_dead(c);
+            let parents = self.thalamus.used_by_parents(interneuron_id);
+            self.thalamus.registry.mark_dead(interneuron_id);
             self.alive = self.alive.saturating_sub(1);
-            if let Some(n) = self.thalamus.neuron_mut(c) {
-                n.clear();
+            if let Some(neuron) = self.thalamus.neuron_mut(interneuron_id) {
+                neuron.clear();
             }
-            newly_dead.push(c);
-
-            // Scrub `c` from every parent in `used_by` and cascade if any parent becomes empty.
-            for parent_id in parents {
-                if self.scrub_dead_neuron_from_parent(parent_id, c) {
-                    self.last_stats.retired += 1;
-                    if seen_pending.insert(parent_id) {
-                        pending.push(parent_id);
-                    }
-                }
-            }
+            newly_dead.insert(interneuron_id);
+            self.cascade_decommission_to_parents(interneuron_id, parents, &mut seen_pending, &mut pending);
         }
 
-        // Remove references to newly decommissioned neurons from all living neurons' histories.
+        // Batch-forget all newly decommissioned IDs across every living neuron in a single parallel pass.
         if !newly_dead.is_empty() {
-            self.thalamus.dispatch_living(|n| {
-                for &d in &newly_dead {
-                    n.forget_neuron(d);
-                }
+            self.thalamus.dispatch_living(|neuron| {
+                neuron.forget_neurons(&newly_dead);
             });
         }
-
-        self.ledger = keep;
     }
 }

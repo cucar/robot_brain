@@ -1250,49 +1250,72 @@ impl Neuron {
 
     // ── Bounded H-row & stack maintenance (decommissioning, Cut-Split, Inline-Merge)
 
-    /// Lower-stack & history scrubbing when `dead_id` is decommissioned:
-    /// - Removes `dead_id` from `listeners`, `used_by`, and the recorded reward outcomes.
-    /// - In `history`: drops edges whose TOP neuron is `dead_id`, and strips `dead_id` from lower
-    ///   stack positions (`[W, HBar, SubShape] -> [W, SubShape]`).
-    /// - Clears `covered_by` if it was `Some(dead_id)`.
-    pub fn forget_neuron(&mut self, dead_id: NeuronId) {
-        // Remove all listener and `used_by` references pointing to `dead_id`.
-        self.remove_listener_interneuron(dead_id);
-        self.listeners.retain(|(nb, _), _| *nb != dead_id);
-        self.remove_used_by(dead_id);
+    /// Drop edges whose top neuron is in `dead_ids` and strip `dead_ids` from lower stack frames,
+    /// returning `true` if any edge was removed or modified.
+    fn scrub_edge_list_dead_neurons(edges: &mut Vec<EdgeSnapshot>, dead_ids: &FxHashSet<NeuronId>) -> bool {
 
-        // Scrub `covered_by`, reward outcomes, and edge stacks across `self.history`.
+        // Remove dead-top edges and strip dead lower stack frames in a single pass.
+        let before_len = edges.len();
+        let mut stack_changed = false;
+        edges.retain_mut(|snap| {
+            let dead_top_a = snap.top_a().map_or(true, |frame| dead_ids.contains(&frame.neuron_id));
+            let dead_top_b = snap.top_b().map_or(true, |frame| dead_ids.contains(&frame.neuron_id));
+            if dead_top_a || dead_top_b {
+                return false;
+            }
+            let len_a = snap.end_a.len();
+            let len_b = snap.end_b.len();
+            if len_a > 1 {
+                snap.end_a.retain(|frame| !dead_ids.contains(&frame.neuron_id));
+            }
+            if len_b > 1 {
+                snap.end_b.retain(|frame| !dead_ids.contains(&frame.neuron_id));
+            }
+            stack_changed |= snap.end_a.len() != len_a || snap.end_b.len() != len_b;
+            !snap.end_a.is_empty() && !snap.end_b.is_empty()
+        });
+        stack_changed || edges.len() != before_len
+    }
+
+    /// Scrub references to `dead_ids` from one `Observation`, returning `true` if any indexed field changed.
+    fn scrub_observation_dead_neurons(observation: &mut Observation, dead_ids: &FxHashSet<NeuronId>) -> bool {
+
+        // Clear `covered_by` if the covering parent died and drop reward outcomes naming dead neurons.
         let mut changed = false;
-
-        for row in &mut self.history {
-            if row.covered_by == Some(dead_id) {
-                row.covered_by = None;
-                changed = true;
-            }
-            row.rewards.retain(|o| o.target.read_neuron() != Some(dead_id));
-            for list in [&mut row.edges, &mut row.absorbed] {
-                let before = list.len();
-                list.retain_mut(|snap| {
-                    if snap.top_a().map_or(true, |f| f.neuron_id == dead_id)
-                        || snap.top_b().map_or(true, |f| f.neuron_id == dead_id)
-                    {
-                        return false;
-                    }
-                    let la = snap.end_a.len();
-                    let lb = snap.end_b.len();
-                    snap.end_a.retain(|f| f.neuron_id != dead_id);
-                    snap.end_b.retain(|f| f.neuron_id != dead_id);
-                    if snap.end_a.len() != la || snap.end_b.len() != lb {
-                        changed = true;
-                    }
-                    !snap.end_a.is_empty() && !snap.end_b.is_empty()
-                });
-                if list.len() != before {
-                    changed = true;
-                }
-            }
+        if observation.covered_by.is_some_and(|parent_id| dead_ids.contains(&parent_id)) {
+            observation.covered_by = None;
+            changed = true;
         }
-        if changed {
+        observation
+            .rewards
+            .retain(|outcome| !outcome.target.read_neuron().is_some_and(|neuron_id| dead_ids.contains(&neuron_id)));
+
+        // Scrub dead neurons from both outside and absorbed edge snapshots.
+        changed |= Self::scrub_edge_list_dead_neurons(&mut observation.edges, dead_ids);
+        changed |= Self::scrub_edge_list_dead_neurons(&mut observation.absorbed, dead_ids);
+        changed
+    }
+
+    /// Batch-scrub a set of decommissioned `dead_ids` from `listeners`, `used_by`, and `history`
+    /// in a single pass, rebuilding indexes at most once if `history` changed.
+    pub fn forget_neurons(&mut self, dead_ids: &FxHashSet<NeuronId>) {
+
+        // Remove dead neighbor keys, dead listener interneurons, and dead `used_by` parents in one pass.
+        self.listeners.retain(|(neighbor_id, _), interneurons| {
+            if dead_ids.contains(neighbor_id) {
+                return false;
+            }
+            interneurons.retain(|interneuron_id| !dead_ids.contains(interneuron_id));
+            !interneurons.is_empty()
+        });
+        self.used_by.retain(|(parent_id, _)| !dead_ids.contains(parent_id));
+
+        // Scrub all history observations in one pass and rebuild indexes at most once if anything changed.
+        let mut history_changed = false;
+        for row in &mut self.history {
+            history_changed |= Self::scrub_observation_dead_neurons(row, dead_ids);
+        }
+        if history_changed {
             self.rebuild_indexes();
         }
     }
