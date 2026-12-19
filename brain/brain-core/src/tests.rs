@@ -1,6 +1,6 @@
 use crate::brain::{Brain, Output};
 use crate::core::{Offset, Policy, Position};
-use crate::dictionary::{match_oriented, FuncRelation};
+use crate::dictionary::{match_oriented, Relation};
 use crate::storage::OutcomeTarget;
 use crate::types::*;
 
@@ -67,7 +67,7 @@ fn grid_inputs(dim: NeuronDimensionId, rows: &[&str]) -> Vec<Input> {
 
 #[test]
 fn test_symmetric_stack_error_and_half_threshold() {
-    let relation = FuncRelation {
+    let relation = Relation {
         relation_id: 0,
         offset: Offset::from_slice(&[0, 1, 0]),
         end_a: vec![

@@ -6,7 +6,7 @@ use rustc_hash::FxHashMap;
 use brain_core::board::{Activation, Board, Frame};
 use brain_core::brain::{DictionaryEntry, FrameStats, Output};
 use brain_core::core::{Policy, Position};
-use brain_core::dictionary::{FuncDef, FuncRelation};
+use brain_core::dictionary::{FuncDef, Relation};
 use brain_core::storage::NeuronFacts;
 use brain_core::types::*;
 
@@ -111,16 +111,19 @@ pub(crate) fn describe_channel(c: &Channel) -> ChannelOut {
     }
 }
 
-pub(crate) fn describe_func_relation(r: &FuncRelation, activation_dim_count: usize) -> RelationOut {
+/// Convert one core `Relation` into the N-API `RelationOut` representation.
+pub(crate) fn describe_relation(relation: &Relation, activation_dim_count: usize) -> RelationOut {
+
+    // Extract top neuron IDs, full offset vector, and `(phase, lap)` metadata for both endpoints.
     RelationOut {
-        from: r.top_a().neuron_id,
-        to: r.top_b().neuron_id,
-        offset: r.offset.to_vec(activation_dim_count.max(r.offset.len())),
+        from: relation.top_a().neuron_id,
+        to: relation.top_b().neuron_id,
+        offset: relation.offset.to_vec(activation_dim_count.max(relation.offset.len())),
         diff: vec![
-            r.top_a().phase_id as i32,
-            r.top_a().lap as i32,
-            r.top_b().phase_id as i32,
-            r.top_b().lap as i32,
+            relation.top_a().phase_id as i32,
+            relation.top_a().lap as i32,
+            relation.top_b().phase_id as i32,
+            relation.top_b().lap as i32,
         ],
     }
 }
@@ -136,7 +139,10 @@ pub(crate) fn def_nodes(def: &FuncDef) -> Vec<u32> {
     nodes
 }
 
+/// Convert one `DictionaryEntry` into the N-API `FunctionOut` representation.
 pub(crate) fn describe_function_entry(entry: &DictionaryEntry, activation_dim_count: usize) -> FunctionOut {
+
+    // Collect the bead node list and convert every relation along the definition.
     let nodes = def_nodes(&entry.def);
     let origin = nodes.first().copied();
     FunctionOut {
@@ -147,7 +153,7 @@ pub(crate) fn describe_function_entry(entry: &DictionaryEntry, activation_dim_co
             .def
             .relations
             .iter()
-            .map(|r| describe_func_relation(r, activation_dim_count))
+            .map(|relation| describe_relation(relation, activation_dim_count))
             .collect(),
         interneuron: Some(entry.interneuron_id),
         is_cycle: entry.def.is_cycle,

@@ -89,7 +89,7 @@ pub struct Input {
     pub pos: Position,
 }
 
-/// Abstract neuron state in an `EdgeSnapshot` or `FuncRelation` stack.
+/// Abstract neuron state in an `EdgeSnapshot` or `Relation` stack.
 /// Base activations have `phase_id == 0, lap == 0`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct NeuronState {

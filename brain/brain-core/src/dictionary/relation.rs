@@ -5,7 +5,7 @@ use crate::types::*;
 
 /// A directed relation link along a function's continuous thread (`end_a -> end_b`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct FuncRelation {
+pub struct Relation {
     /// Local monotonic ID allocated from owning `Neuron.next_relation_id`.
     #[serde(alias = "rel_id")]
     pub relation_id: RelationId,
@@ -17,31 +17,35 @@ pub struct FuncRelation {
     pub end_b: Vec<NeuronState>,
 }
 
-impl FuncRelation {
+impl Relation {
+    /// Topmost `NeuronState` frame on `end_a`.
     #[inline]
     pub fn top_a(&self) -> NeuronState {
-        *self.end_a.last().expect("FuncRelation.end_a must be non-empty")
+        *self.end_a.last().expect("Relation.end_a must be non-empty")
     }
 
+    /// Topmost `NeuronState` frame on `end_b`.
     #[inline]
     pub fn top_b(&self) -> NeuronState {
-        *self.end_b.last().expect("FuncRelation.end_b must be non-empty")
+        *self.end_b.last().expect("Relation.end_b must be non-empty")
     }
 
     /// Structural key (ignoring `relation_id`), used for exact equality / uniqueness checks.
-    pub fn structural_eq(&self, other: &FuncRelation) -> bool {
+    pub fn structural_eq(&self, other: &Relation) -> bool {
         self.offset == other.offset && self.end_a == other.end_a && self.end_b == other.end_b
     }
 
     /// Structural equality against either forward or reversed orientation of `other`.
-    pub fn matches_undirected_exact(&self, other: &FuncRelation) -> bool {
+    pub fn matches_undirected_exact(&self, other: &Relation) -> bool {
         self.structural_eq(other)
             || (self.offset == other.offset.negated() && self.end_a == other.end_b && self.end_b == other.end_a)
     }
 
-    /// Build a `FuncRelation` from an oriented concrete `EdgeSnapshot`.
-    pub fn from_snap(relation_id: RelationId, snap: &EdgeSnapshot) -> FuncRelation {
-        FuncRelation {
+    /// Build a `Relation` from an oriented concrete `EdgeSnapshot`.
+    pub fn from_snap(relation_id: RelationId, snap: &EdgeSnapshot) -> Relation {
+
+        // Copy the snapshot's offset and endpoint stacks under `relation_id`.
+        Relation {
             relation_id,
             offset: snap.offset.clone(),
             end_a: snap.end_a.clone(),
@@ -50,8 +54,10 @@ impl FuncRelation {
     }
 
     /// Return a reversed copy (`end_b -> end_a`, `-offset`) keeping the same `relation_id`.
-    pub fn reversed(&self) -> FuncRelation {
-        FuncRelation {
+    pub fn reversed(&self) -> Relation {
+
+        // Swap both endpoint stacks and negate the offset while keeping `relation_id`.
+        Relation {
             relation_id: self.relation_id,
             offset: self.offset.negated(),
             end_a: self.end_b.clone(),
@@ -59,20 +65,29 @@ impl FuncRelation {
         }
     }
 
-    /// Whether `self` mentions `neuron_id` anywhere in `end_a` or `end_b` (returning the lowest stack depth from top: `0` = top).
-    pub fn stack_depths_of(&self, neuron_id: NeuronId) -> Vec<u32> {
-        let mut depths = Vec::new();
-        for stack in [&self.end_a, &self.end_b] {
-            let n = stack.len();
-            for (idx, frame) in stack.iter().enumerate() {
-                if frame.neuron_id == neuron_id {
-                    let depth = (n - 1 - idx) as u32;
-                    if !depths.contains(&depth) {
-                        depths.push(depth);
-                    }
-                }
+    /// Append every distinct depth from top (`0` = top) where `neuron_id` appears in `stack`.
+    fn collect_stack_depths(stack: &[NeuronState], neuron_id: NeuronId, depths: &mut Vec<u32>) {
+
+        // Scan `stack` from bottom to top and record each unique distance from the top frame.
+        let stack_len = stack.len();
+        for (idx, frame) in stack.iter().enumerate() {
+            if frame.neuron_id != neuron_id {
+                continue;
+            }
+            let depth = (stack_len - 1 - idx) as u32;
+            if !depths.contains(&depth) {
+                depths.push(depth);
             }
         }
+    }
+
+    /// Distinct stack depths from top (`0` = top) where `self` mentions `neuron_id` in `end_a` or `end_b`.
+    pub fn stack_depths_of(&self, neuron_id: NeuronId) -> Vec<u32> {
+
+        // Gather matching frame depths across both endpoint stacks.
+        let mut depths = Vec::new();
+        Self::collect_stack_depths(&self.end_a, neuron_id, &mut depths);
+        Self::collect_stack_depths(&self.end_b, neuron_id, &mut depths);
         depths
     }
 }
@@ -189,11 +204,13 @@ fn score_end_stack(relation_stack: &[NeuronState], obs_stack: &[NeuronState]) ->
 ///
 /// Returns `Some(error)` in `[0.0, 0.5)` on match, else `None`.
 pub fn match_oriented(
-    relation: &FuncRelation,
+    relation: &Relation,
     obs_a: &[NeuronState],
     obs_b: &[NeuronState],
     obs_off: &Offset,
 ) -> Option<f32> {
+
+    // Require exact offset match and exact top `(neuron_id, phase_id, lap)` match on both ends.
     if obs_off != &relation.offset {
         return None;
     }
@@ -201,16 +218,16 @@ pub fn match_oriented(
     let rb_top = relation.end_b.last()?;
     let oa_top = obs_a.last()?;
     let ob_top = obs_b.last()?;
-    // Top hard gate (Static exact)
     if oa_top != ra_top || ob_top != rb_top {
         return None;
     }
-    // Fast path: exact full-stack equality (common case)
+
+    // Fast path when both full stacks match identically (error = 0.0).
     if relation.end_a == obs_a && relation.end_b == obs_b {
         return Some(0.0);
     }
-    // Symmetric union stack error across both ends combined
-    // Top frames are guaranteed matched with 0 error; score lower frames + top frames together
+
+    // Score lower stacks via symmetric union error and accept strict majority match (`error < 0.5`).
     let (err_a, units_a) = score_end_stack(&relation.end_a[..relation.end_a.len() - 1], &obs_a[..obs_a.len() - 1]);
     let (err_b, units_b) = score_end_stack(&relation.end_b[..relation.end_b.len() - 1], &obs_b[..obs_b.len() - 1]);
     let total_units = (units_a + 1) + (units_b + 1);
@@ -225,7 +242,9 @@ pub fn match_oriented(
 
 /// Match `relation` against an `EdgeSnapshot` in either orientation (forward or reversed).
 /// Returns `Some((error, is_forward))` picking the lower error if both match.
-pub fn match_snap_either(relation: &FuncRelation, snap: &EdgeSnapshot) -> Option<(f32, bool)> {
+pub fn match_snap_either(relation: &Relation, snap: &EdgeSnapshot) -> Option<(f32, bool)> {
+
+    // Score forward and reversed orientations and return the lower-error match.
     let fwd = match_oriented(relation, &snap.end_a, &snap.end_b, &snap.offset);
     let rev = match_oriented(relation, &snap.end_b, &snap.end_a, &snap.offset.negated());
     match (fwd, rev) {

@@ -9,7 +9,7 @@ use rayon::prelude::*;
 
 use super::region::Region;
 use crate::core::{EdgeSnapshot, Offset};
-use crate::dictionary::{FuncDef, FuncRelation};
+use crate::dictionary::{FuncDef, Relation};
 use crate::storage::{Neuron, NeuronFacts, OutcomeTally, OutcomeWrite, Registry};
 use crate::types::*;
 
@@ -229,7 +229,7 @@ impl Thalamus {
     /// Historical support of `relation`: the larger support across its two endpoint neurons' `H`
     /// observation histories (each neuron's bounded window can only miss occasions, never invent them).
     /// Counts uncovered observations (`covered_by == None`) plus observations covered by `owner_id`.
-    pub fn relation_support(&self, relation: &FuncRelation, owner_id: Option<NeuronId>) -> f32 {
+    pub fn relation_support(&self, relation: &Relation, owner_id: Option<NeuronId>) -> f32 {
         // Measure support from endpoint A in the forward orientation.
         let neuron_a_id = relation.top_a().neuron_id;
         let support_a = self
@@ -248,7 +248,7 @@ impl Thalamus {
 
     /// True iff either endpoint neuron holds at least `min_support` historical support for `relation`.
     /// Stops scanning early once `min_support` is reached and skips endpoint B when endpoint A already qualifies.
-    pub fn has_relation_support(&self, relation: &FuncRelation, owner_id: Option<NeuronId>, min_support: f32) -> bool {
+    pub fn has_relation_support(&self, relation: &Relation, owner_id: Option<NeuronId>, min_support: f32) -> bool {
         // Check endpoint A first so we can return immediately without touching endpoint B.
         let neuron_a_id = relation.top_a().neuron_id;
 
@@ -269,12 +269,12 @@ impl Thalamus {
     }
 
     /// Historical support of `relation` across uncovered (`covered_by == None`) observations only.
-    pub fn uncovered_relation_support(&self, relation: &FuncRelation) -> f32 {
+    pub fn uncovered_relation_support(&self, relation: &Relation) -> f32 {
         self.relation_support(relation, None)
     }
 
     /// O(1) upper bound on uncovered (`covered_by == None`) support for `relation` across both endpoints.
-    pub fn uncovered_support_upper_bound(&self, relation: &FuncRelation) -> usize {
+    pub fn uncovered_support_upper_bound(&self, relation: &Relation) -> usize {
 
         // Check endpoint A's uncovered `edge_index` upper bound in the forward orientation.
         let top_a = relation.top_a();
@@ -293,7 +293,7 @@ impl Thalamus {
 
     /// Historical uncovered support of `relation` if either endpoint reaches at least `min_support`,
     /// using O(1) upper bounds to skip `relation.reversed()` and history scans whenever possible.
-    pub fn uncovered_relation_support_at_least(&self, relation: &FuncRelation, min_support: f32) -> Option<f32> {
+    pub fn uncovered_relation_support_at_least(&self, relation: &Relation, min_support: f32) -> Option<f32> {
 
         // Score endpoint A first, pruning immediately when its uncovered partition cannot reach `min_support`.
         let top_a = relation.top_a();

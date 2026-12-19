@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use serde::{Deserialize, Serialize};
 
 use crate::core::Offset;
-use crate::dictionary::FuncRelation;
+use crate::dictionary::Relation;
 use crate::types::*;
 
 /// Origin-free continuous (unbranched) thread or pure loop owned by an interneuron.
@@ -16,7 +16,7 @@ use crate::types::*;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FuncDef {
     #[serde(alias = "rels")]
-    pub relations: VecDeque<FuncRelation>,
+    pub relations: VecDeque<Relation>,
     pub phases: VecDeque<PhaseId>,
     pub is_cycle: bool,
     /// True iff `is_cycle` closed back onto the SAME Call via `row.absorbed` (a closed spatial shape,
@@ -31,7 +31,9 @@ impl FuncDef {
     /// Create a brand-new 1-relation function.
     /// If `relation.end_a == relation.end_b` (same neuron/stack on both ends) and `!relation.offset.is_zero()`,
     /// it is a 1-bead advancing cycle from birth (e.g., `W —(+1,0)— W`).
-    pub fn new_single(relation: FuncRelation, p0: PhaseId, p1: Option<PhaseId>) -> FuncDef {
+    pub fn new_single(relation: Relation, p0: PhaseId, p1: Option<PhaseId>) -> FuncDef {
+
+        // Initialize the single relation and its 1 (self-cycle) or 2 (open thread) endpoint phases.
         let is_self_cycle = p1.is_none();
         let mut relations = VecDeque::with_capacity(2);
         relations.push_back(relation);
@@ -105,7 +107,9 @@ impl FuncDef {
 
     /// Open a loop by removing `relations[cut_idx]`, rotating `relations` and `phases` so the cut sits at the ends.
     /// Preserves every remaining `PhaseId` and `RelationId` with zero renumbering!
-    pub fn open_loop_at(&mut self, cut_idx: usize) -> FuncRelation {
+    pub fn open_loop_at(&mut self, cut_idx: usize) -> Relation {
+
+        // Handle a 1-relation cycle by clearing phases and popping its sole relation.
         assert!(self.is_cycle && cut_idx < self.relations.len());
         let k = self.relations.len();
         if k == 1 {
@@ -114,6 +118,8 @@ impl FuncDef {
             self.phases.clear();
             return self.relations.pop_back().unwrap();
         }
+
+        // Rotate `cut_idx` to the back so opening the loop preserves every remaining phase and relation ID.
         let rot = (cut_idx + 1) % k;
         self.relations.rotate_left(rot);
         self.phases.rotate_left(rot);
@@ -123,7 +129,9 @@ impl FuncDef {
     }
 
     /// Remove the front relation of an open thread (if `relations.len() == 1`, empties the whole def).
-    pub fn pop_front_relation(&mut self) -> FuncRelation {
+    pub fn pop_front_relation(&mut self) -> Relation {
+
+        // Pop the leading relation and its front phase, clearing the remaining phase if empty.
         assert!(!self.is_cycle && !self.relations.is_empty());
         let removed = self.relations.pop_front().unwrap();
         self.phases.pop_front();
@@ -134,7 +142,9 @@ impl FuncDef {
     }
 
     /// Remove the back relation of an open thread (if `relations.len() == 1`, empties the whole def).
-    pub fn pop_back_relation(&mut self) -> FuncRelation {
+    pub fn pop_back_relation(&mut self) -> Relation {
+
+        // Pop the trailing relation and its back phase, clearing the remaining phase if empty.
         assert!(!self.is_cycle && !self.relations.is_empty());
         let removed = self.relations.pop_back().unwrap();
         self.phases.pop_back();

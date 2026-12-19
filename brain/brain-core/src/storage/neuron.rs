@@ -12,7 +12,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 
 use crate::core::{EdgeSnapshot, Offset};
-use crate::dictionary::{match_oriented, match_snap_either, FuncDef, FuncRelation};
+use crate::dictionary::{match_oriented, match_snap_either, FuncDef, Relation};
 use crate::storage::edge_index_data::{edge_index_key, is_base_exact_ends, EdgeIndexData, EdgeIndexKey};
 use crate::storage::relation_index_data::RelationIndexData;
 use crate::storage::{Observation, OutcomeTally, OutcomeTarget, OutcomeWrite};
@@ -506,13 +506,13 @@ impl Neuron {
     /// When `owner_id == Some(id)`, also applies the Self-Stripping Rule to `snap.end_b` if `id`
     /// already lifted the far endpoint.
     /// Each observation contributes `1.0 - best_error` for its best matching edge (`error < 0.5`).
-    pub fn relation_support(&self, relation: &FuncRelation, owner_id: Option<NeuronId>) -> f32 {
+    pub fn relation_support(&self, relation: &Relation, owner_id: Option<NeuronId>) -> f32 {
         self.sum_relation_support(relation, owner_id, None)
     }
 
     /// True iff this neuron's support for `relation` reaches at least `min_support`, stopping as
     /// soon as the accumulated support crosses `min_support - FLOAT_EPS`.
-    pub fn has_relation_support(&self, relation: &FuncRelation, owner_id: Option<NeuronId>, min_support: f32) -> bool {
+    pub fn has_relation_support(&self, relation: &Relation, owner_id: Option<NeuronId>, min_support: f32) -> bool {
         self.sum_relation_support(relation, owner_id, Some(min_support)) >= min_support - FLOAT_EPS
     }
 
@@ -539,7 +539,7 @@ impl Neuron {
 
     /// Uncovered (`covered_by == None`) historical support for `relation` if it reaches at least
     /// `min_support`, bailing out in O(1) or mid-bucket whenever remaining entries cannot qualify.
-    pub fn uncovered_relation_support_at_least(&self, relation: &FuncRelation, min_support: f32) -> Option<f32> {
+    pub fn uncovered_relation_support_at_least(&self, relation: &Relation, min_support: f32) -> Option<f32> {
 
         // Look up the uncovered partition and reject immediately when its entry count is below `min_support`.
         let phase_a = relation.top_a().phase_id;
@@ -570,7 +570,7 @@ impl Neuron {
     fn sum_uncovered_index_data_at_least(
         &self,
         index_data: &EdgeIndexData,
-        relation: &FuncRelation,
+        relation: &Relation,
         min_support: f32,
     ) -> Option<f32> {
 
@@ -608,7 +608,7 @@ impl Neuron {
 
     /// Evaluate a single indexed edge snapshot against `relation` (including self-stripping when `owner_id` is set).
     #[inline]
-    fn score_indexed_edge(relation: &FuncRelation, owner_id: Option<NeuronId>, snap: &EdgeSnapshot) -> f32 {
+    fn score_indexed_edge(relation: &Relation, owner_id: Option<NeuronId>, snap: &EdgeSnapshot) -> f32 {
         // First score the edge directly without stripping `end_b`.
         let best = match_oriented(relation, &snap.end_a, &snap.end_b, &snap.offset).map_or(0.0, |err| 1.0 - err);
 
@@ -632,7 +632,7 @@ impl Neuron {
         &self,
         observation_id: ObservationId,
         edge_id: EdgeId,
-        relation: &FuncRelation,
+        relation: &Relation,
         owner_id: Option<NeuronId>,
     ) -> f32 {
         // Resolve the observation and outside edge snapshot, then score it.
@@ -651,7 +651,7 @@ impl Neuron {
     fn sum_edge_index_data(
         &self,
         index_data: &EdgeIndexData,
-        relation: &FuncRelation,
+        relation: &Relation,
         owner_id: Option<NeuronId>,
         mut total: f32,
         stop_at: Option<f32>,
@@ -699,7 +699,7 @@ impl Neuron {
     fn accumulate_edge_support(
         &self,
         index_data: &EdgeIndexData,
-        relation: &FuncRelation,
+        relation: &Relation,
         owner_id: Option<NeuronId>,
         best_by_observation: &mut FxHashMap<ObservationId, f32>,
         total: &mut f32,
@@ -737,7 +737,7 @@ impl Neuron {
         covered_by: Option<NeuronId>,
         phase_a: PhaseId,
         top_b_neuron_id: NeuronId,
-        relation: &FuncRelation,
+        relation: &Relation,
         owner_id: Option<NeuronId>,
         mut total: f32,
         stop_at: Option<f32>,
@@ -798,7 +798,7 @@ impl Neuron {
     /// stopping early once `stop_at` is reached.
     fn sum_relation_support(
         &self,
-        relation: &FuncRelation,
+        relation: &Relation,
         owner_id: Option<NeuronId>,
         stop_at: Option<f32>,
     ) -> f32 {
@@ -838,7 +838,7 @@ impl Neuron {
     fn score_outside_join_snapshot(
         &self,
         snap: &EdgeSnapshot,
-        relation: &FuncRelation,
+        relation: &Relation,
         attach_phase: PhaseId,
         other_phase: PhaseId,
         at_back: bool,
@@ -880,7 +880,7 @@ impl Neuron {
         &self,
         observation_id: ObservationId,
         edge_id: EdgeId,
-        relation: &FuncRelation,
+        relation: &Relation,
         attach_phase: PhaseId,
         other_phase: PhaseId,
         at_back: bool,
@@ -915,7 +915,7 @@ impl Neuron {
     fn score_single_join_index_data(
         &self,
         index_data: &EdgeIndexData,
-        relation: &FuncRelation,
+        relation: &Relation,
         attach_phase: PhaseId,
         other_phase: PhaseId,
         at_back: bool,
@@ -981,7 +981,7 @@ impl Neuron {
     fn best_outside_join_hit_in_observation(
         &self,
         observation: &Observation,
-        relation: &FuncRelation,
+        relation: &Relation,
         attach_phase: PhaseId,
         other_phase: PhaseId,
         at_back: bool,
@@ -1014,7 +1014,7 @@ impl Neuron {
     fn score_merged_join_observations(
         &self,
         observation_ids: &[ObservationId],
-        relation: &FuncRelation,
+        relation: &Relation,
         attach_phase: PhaseId,
         other_phase: PhaseId,
         at_back: bool,
@@ -1057,7 +1057,7 @@ impl Neuron {
     /// Applies an O(1) upper-bound check against indexed entry counts before opening any observations.
     pub fn score_outside_join(
         &self,
-        relation: &FuncRelation,
+        relation: &Relation,
         attach_phase: PhaseId,
         other_phase: PhaseId,
         at_back: bool,
@@ -1158,7 +1158,7 @@ impl Neuron {
     /// pre-join Calls are evaluated via `beside` (`row.edges` / `row.absorbed`) with Self-Stripping.
     pub fn count_inside_beside(
         &self,
-        relation: &FuncRelation,
+        relation: &Relation,
         phase_a: PhaseId,
         phase_b: PhaseId,
         neighbor_relation_ids: &[RelationId],
@@ -1208,7 +1208,7 @@ impl Neuron {
     fn score_beside_outside_edge(
         &self,
         snap: &EdgeSnapshot,
-        relation: &FuncRelation,
+        relation: &Relation,
         negated_offset: &Offset,
         phase_a: PhaseId,
         phase_b: PhaseId,
@@ -1252,7 +1252,7 @@ impl Neuron {
     fn best_beside_outside_in_row(
         &self,
         edges: &[EdgeSnapshot],
-        relation: &FuncRelation,
+        relation: &Relation,
         negated_offset: &Offset,
         phase_a: PhaseId,
         phase_b: PhaseId,
@@ -1277,7 +1277,7 @@ impl Neuron {
     fn score_beside_absorbed_edge(
         &self,
         snap: &EdgeSnapshot,
-        relation: &FuncRelation,
+        relation: &Relation,
         negated_offset: &Offset,
         phase_a: PhaseId,
         phase_b: PhaseId,
@@ -1316,7 +1316,7 @@ impl Neuron {
     fn best_beside_absorbed_in_row(
         &self,
         absorbed: &[EdgeSnapshot],
-        relation: &FuncRelation,
+        relation: &Relation,
         negated_offset: &Offset,
         phase_a: PhaseId,
         phase_b: PhaseId,
@@ -1341,7 +1341,7 @@ impl Neuron {
     fn best_beside_match_in_row_with_negated(
         &self,
         row: &Observation,
-        relation: &FuncRelation,
+        relation: &Relation,
         negated_offset: &Offset,
         phase_a: PhaseId,
         phase_b: PhaseId,
@@ -1361,7 +1361,7 @@ impl Neuron {
     pub fn best_beside_match_in_row(
         &self,
         row: &Observation,
-        relation: &FuncRelation,
+        relation: &Relation,
         phase_a: PhaseId,
         phase_b: PhaseId,
     ) -> f32 {
@@ -1632,20 +1632,22 @@ impl Neuron {
         (self.history.len(), tallies)
     }
 
-    /// Check if any `FuncDef` on this neuron already holds a relation matching `cand` in either
+    /// Check if any `FuncDef` on this neuron already holds a relation matching `candidate` in either
     /// orientation under the Static top gate + per-edge match threshold (`error < 0.5`).
-    pub fn holds_matching_relation(&self, cand: &FuncRelation) -> bool {
-        let neg_off = cand.offset.negated();
+    pub fn holds_matching_relation(&self, candidate: &Relation) -> bool {
+
+        // Check every relation in `self.def` in both forward and reversed orientations.
+        let negated_offset = candidate.offset.negated();
         self.def.as_ref().map_or(false, |def| {
-            def.relations.iter().any(|r| {
-                match_oriented(r, &cand.end_a, &cand.end_b, &cand.offset).is_some()
-                    || match_oriented(r, &cand.end_b, &cand.end_a, &neg_off).is_some()
+            def.relations.iter().any(|existing| {
+                match_oriented(existing, &candidate.end_a, &candidate.end_b, &candidate.offset).is_some()
+                    || match_oriented(existing, &candidate.end_b, &candidate.end_a, &negated_offset).is_some()
             })
         })
     }
 
     /// Check if `self.history` has any call where `relation` matched either direction (`inside` or `beside`).
-    pub fn has_any_match_in_history(&self, relation: &FuncRelation) -> bool {
+    pub fn has_any_match_in_history(&self, relation: &Relation) -> bool {
         self.history.iter().any(|row| {
             row.edges
                 .iter()

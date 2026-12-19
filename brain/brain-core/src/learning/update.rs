@@ -7,7 +7,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::types::{JoinCandidate, JoinCollectionContext, JoinEligibility};
 use crate::brain::Brain;
 use crate::core::{EdgeSnapshot, Offset};
-use crate::dictionary::{match_oriented, FuncDef, FuncRelation};
+use crate::dictionary::{match_oriented, FuncDef, Relation};
 use crate::recognition::{elect_fits, find_and_fit};
 use crate::storage::{rewrite_stack_inline, Neuron, Observation};
 use crate::types::*;
@@ -349,9 +349,10 @@ impl Brain {
         let old_def = self.thalamus.neuron(interneuron_id).unwrap().def.clone().unwrap();
         let old_refs: Vec<NeuronId> = old_def.referenced_neurons().into_iter().map(|(id, _)| id).collect();
 
-        let left_relations: VecDeque<FuncRelation> = old_def.relations.iter().take(cut_idx).cloned().collect();
+        // Split the surviving relations and phases around the removed interior cut index.
+        let left_relations: VecDeque<Relation> = old_def.relations.iter().take(cut_idx).cloned().collect();
         let left_phases: VecDeque<PhaseId> = old_def.phases.iter().take(cut_idx + 1).copied().collect();
-        let right_relations: VecDeque<FuncRelation> = old_def.relations.iter().skip(cut_idx + 1).cloned().collect();
+        let right_relations: VecDeque<Relation> = old_def.relations.iter().skip(cut_idx + 1).cloned().collect();
         let right_phases: VecDeque<PhaseId> = old_def.phases.iter().skip(cut_idx + 1).copied().collect();
 
         let left_support: f32 = left_relations
@@ -680,11 +681,11 @@ impl Brain {
         };
 
         // Build oriented spliced relations and phases of `child`
-        let (spliced_relations_orig, spliced_phases_orig): (Vec<FuncRelation>, Vec<PhaseId>) = if !reverse_child {
+        let (spliced_relations_orig, spliced_phases_orig): (Vec<Relation>, Vec<PhaseId>) = if !reverse_child {
             (child_def.relations.iter().cloned().collect(), child_def.phases.iter().copied().collect())
         } else {
             (
-                child_def.relations.iter().rev().map(FuncRelation::reversed).collect(),
+                child_def.relations.iter().rev().map(Relation::reversed).collect(),
                 child_def.phases.iter().rev().copied().collect(),
             )
         };
@@ -712,7 +713,7 @@ impl Brain {
         }
 
         // Splice into `parent_def`: strip `child` off the top of `in_relation.end_b` and `out_relation.end_a`!
-        let mut next_relations: Vec<FuncRelation> = parent_def.relations.iter().cloned().collect();
+        let mut next_relations: Vec<Relation> = parent_def.relations.iter().cloned().collect();
         if let Some(ii) = in_relation_idx {
             if next_relations[ii].end_b.len() < 2 {
                 return;
@@ -1079,7 +1080,7 @@ impl Brain {
             && stripped_b.last().unwrap().neuron_id == context.front_neuron_id
             && !context.thread_offset_sum.plus(&snapshot.offset).is_zero();
         if is_back_to_front {
-            let relation = FuncRelation {
+            let relation = Relation {
                 relation_id: 0,
                 offset: snapshot.offset.clone(),
                 end_a: stripped_a.to_vec(),
@@ -1103,7 +1104,7 @@ impl Brain {
         if !is_front_to_back {
             return;
         }
-        let relation = FuncRelation {
+        let relation = Relation {
             relation_id: 0,
             offset: negated_offset,
             end_a: stripped_b.to_vec(),
@@ -1128,7 +1129,7 @@ impl Brain {
         }
 
         // Build the back-oriented relation and check whether it closes an advancing cycle.
-        let relation = FuncRelation {
+        let relation = Relation {
             relation_id: 0,
             offset: snapshot.offset.clone(),
             end_a: stripped_a.to_vec(),
@@ -1157,7 +1158,7 @@ impl Brain {
         }
 
         // Orient along the thread (`neighbor -> front`) by negating the offset and swapping the ends.
-        let relation = FuncRelation {
+        let relation = Relation {
             relation_id: 0,
             offset: snapshot.offset.negated(),
             end_a: snapshot.end_b.clone(),
@@ -1247,14 +1248,14 @@ impl Brain {
         let stripped_a = &snapshot.end_a[..snapshot.end_a.len() - 1];
         let stripped_b = &snapshot.end_b[..snapshot.end_b.len() - 1];
         let relation = if top_a.phase_id == context.back_phase && top_b.phase_id == context.front_phase {
-            FuncRelation {
+            Relation {
                 relation_id: 0,
                 offset: snapshot.offset.clone(),
                 end_a: stripped_a.to_vec(),
                 end_b: stripped_b.to_vec(),
             }
         } else if top_b.phase_id == context.back_phase && top_a.phase_id == context.front_phase {
-            FuncRelation {
+            Relation {
                 relation_id: 0,
                 offset: snapshot.offset.negated(),
                 end_a: stripped_b.to_vec(),
@@ -1539,25 +1540,33 @@ impl Brain {
     }
 
     /// Uniqueness check using `listeners` (zero `exact_relations` map!).
-    pub(crate) fn any_listener_holds_exact(&self, cand: &FuncRelation) -> bool {
-        let a = cand.top_a().neuron_id;
-        let b = cand.top_b().neuron_id;
+    pub(crate) fn any_listener_holds_exact(&self, candidate: &Relation) -> bool {
+
+        // Gather all listener interneurons watching `(top_a, top_b, +offset)` or `(top_b, top_a, -offset)`.
+        let neuron_a_id = candidate.top_a().neuron_id;
+        let neuron_b_id = candidate.top_b().neuron_id;
         let mut interneurons = Vec::new();
-        if let Some(na) = self.thalamus.neuron(a) {
-            if let Some(list) = na.listeners.get(&(b, cand.offset.clone())) {
-                interneurons.extend(list.iter().copied());
-            }
+        if let Some(list) = self
+            .thalamus
+            .neuron(neuron_a_id)
+            .and_then(|neuron| neuron.listeners.get(&(neuron_b_id, candidate.offset.clone())))
+        {
+            interneurons.extend(list.iter().copied());
         }
-        if let Some(nb) = self.thalamus.neuron(b) {
-            if let Some(list) = nb.listeners.get(&(a, cand.offset.negated())) {
-                interneurons.extend(list.iter().copied());
-            }
+        if let Some(list) = self
+            .thalamus
+            .neuron(neuron_b_id)
+            .and_then(|neuron| neuron.listeners.get(&(neuron_a_id, candidate.offset.negated())))
+        {
+            interneurons.extend(list.iter().copied());
         }
+
+        // Deduplicate listeners and test whether any living interneuron holds a matching relation.
         interneurons.sort_unstable();
         interneurons.dedup();
         interneurons.into_iter().any(|id| {
             self.thalamus.registry.is_alive(id)
-                && self.thalamus.neuron(id).map_or(false, |n| n.holds_matching_relation(cand))
+                && self.thalamus.neuron(id).map_or(false, |neuron| neuron.holds_matching_relation(candidate))
         })
     }
 }

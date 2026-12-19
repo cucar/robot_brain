@@ -239,7 +239,7 @@ class MnistJob extends Job {
 		if (this.options.learning === false) return this.evaluate();
 		if (this.isSplit) return this.runSplit();
 		this.printHeader();
-		this.train();
+		await this.train();
 		this.reportDictionary();
 		this.printEmptyTest();
 	}
@@ -420,7 +420,7 @@ class MnistJob extends Job {
 	/**
 	 * Show every training image, episode after episode; the context is reset after each, so no image sees another.
 	 */
-	train() {
+	async train() {
 		this.trainStart = Date.now();
 		this.totals = { spoke: 0, right: 0, lessons: 0, ms: 0, apex: 0 };
 		this.window = { spoke: 0, right: 0, ms: 0, added: 0, retired: 0 };
@@ -429,7 +429,7 @@ class MnistJob extends Job {
 		this.watch = new DictionaryWatch(this.brain);
 		let lastDictionary = '';
 		for (let episode = 0; episode < this.episodes; episode++) {
-			const counts = this.runEpisode(episode);
+			const counts = await this.runEpisode(episode);
 			const dictionary = this.brain.getDictionary().map(f => `${f.id}\u0000${f.description}`).join('\n');
 			const dictionaryChanged = dictionary !== lastDictionary;
 			lastDictionary = dictionary;
@@ -457,7 +457,7 @@ class MnistJob extends Job {
 	/**
 	 * One episode: every training image once. Returns the episode's counts.
 	 */
-	runEpisode(episode) {
+	async runEpisode(episode) {
 		const counts = { right: 0, spoke: 0, levels: 0, ms: 0, added: 0, retired: 0, apex: 0, said: [], apexNote: '' };
 		const isWatched = episode + WATCHED_EPISODES >= this.episodes;
 		const isLast = episode + 1 === this.episodes;
@@ -475,6 +475,7 @@ class MnistJob extends Job {
 			if (isWatched) this.printChanges(episode, i);
 			this.brain.resetContext();
 			if (this.imagesShown % 100 === 0) this.printProgress();
+			await this.yieldForInterrupt();
 		}
 		return counts;
 	}

@@ -35,7 +35,7 @@ fn check_same_channel(thalamus: &Thalamus, board: &Board, slots: &[(ActivationId
 fn find_best_matching_edge(
     board: &Board,
     from_activation_id: ActivationId,
-    relation: &crate::dictionary::FuncRelation,
+    relation: &crate::dictionary::Relation,
     forward: bool,
     exclude: &FxHashSet<ActivationId>,
 ) -> Option<(EdgeId, ActivationId, f32)> {
@@ -720,6 +720,50 @@ fn fit_extend_non_advancing_call(
     if fit.is_eligible() { Some(fit) } else { None }
 }
 
+/// Score a single edge connecting `from_activation_id` back to `call_id` at `target_phase`
+/// by stripping `call_id` off the call's stack end.
+fn match_closing_edge_to_call(
+    edge: &crate::board::Edge,
+    from_activation_id: ActivationId,
+    call_id: ActivationId,
+    target_phase: PhaseId,
+    relation: &crate::dictionary::Relation,
+    forward: bool,
+) -> Option<f32> {
+
+    // Match `from -> call` when `top_a` is `from_activation_id` and `top_b` is `call_id@target_phase`.
+    let snap = edge.snapshot();
+    let top_a = edge.top_a();
+    let top_b = edge.top_b();
+    let is_forward_ends = top_a.activation_id == from_activation_id
+        && top_b.activation_id == call_id
+        && top_b.phase_id == target_phase
+        && snap.end_b.len() >= 2;
+    if is_forward_ends {
+        let stripped_b = &snap.end_b[..snap.end_b.len() - 1];
+        return if forward {
+            match_oriented(relation, &snap.end_a, stripped_b, &snap.offset)
+        } else {
+            match_oriented(relation, stripped_b, &snap.end_a, &snap.offset.negated())
+        };
+    }
+
+    // Match `call -> from` when `top_b` is `from_activation_id` and `top_a` is `call_id@target_phase`.
+    let is_reverse_ends = top_b.activation_id == from_activation_id
+        && top_a.activation_id == call_id
+        && top_a.phase_id == target_phase
+        && snap.end_a.len() >= 2;
+    if !is_reverse_ends {
+        return None;
+    }
+    let stripped_a = &snap.end_a[..snap.end_a.len() - 1];
+    if forward {
+        match_oriented(relation, &snap.end_b, stripped_a, &snap.offset.negated())
+    } else {
+        match_oriented(relation, stripped_a, &snap.end_b, &snap.offset)
+    }
+}
+
 /// Find an active edge connecting uncovered `from_activation_id` back to `call_id` at `target_phase`
 /// (stripping `call_id` off the call's end) to complete a closed shape's closing relation.
 fn find_closing_edge_to_call(
@@ -727,51 +771,28 @@ fn find_closing_edge_to_call(
     from_activation_id: ActivationId,
     call_id: ActivationId,
     target_phase: PhaseId,
-    relation: &crate::dictionary::FuncRelation,
+    relation: &crate::dictionary::Relation,
     forward: bool,
     already_used: &[(EdgeId, RelationId, f32)],
 ) -> Option<(EdgeId, f32)> {
+
+    // Scan active edges incident on `from_activation_id` and keep the lowest-error unused closing edge.
     let edge_ids = board.edges_by_activation.get(&from_activation_id)?;
     let mut best: Option<(EdgeId, f32)> = None;
     for &edge_id in edge_ids {
-        if already_used.iter().any(|&(u, _, _)| u == edge_id) {
+        if already_used.iter().any(|&(used_id, _, _)| used_id == edge_id) {
             continue;
         }
         let Some(edge) = board.edges.get(&edge_id) else {
             continue;
         };
-        let snap = edge.snapshot();
-        let ta = edge.top_a();
-        let tb = edge.top_b();
-        let err_opt = if ta.activation_id == from_activation_id
-            && tb.activation_id == call_id
-            && tb.phase_id == target_phase
-            && snap.end_b.len() >= 2
-        {
-            let sb = &snap.end_b[..snap.end_b.len() - 1];
-            if forward {
-                match_oriented(relation, &snap.end_a, sb, &snap.offset)
-            } else {
-                match_oriented(relation, sb, &snap.end_a, &snap.offset.negated())
-            }
-        } else if tb.activation_id == from_activation_id
-            && ta.activation_id == call_id
-            && ta.phase_id == target_phase
-            && snap.end_a.len() >= 2
-        {
-            let sa = &snap.end_a[..snap.end_a.len() - 1];
-            if forward {
-                match_oriented(relation, &snap.end_b, sa, &snap.offset.negated())
-            } else {
-                match_oriented(relation, sa, &snap.end_b, &snap.offset)
-            }
-        } else {
+        let Some(err) = match_closing_edge_to_call(edge, from_activation_id, call_id, target_phase, relation, forward) else {
             continue;
         };
-        if let Some(err) = err_opt {
-            if best.map_or(true, |(be, berr)| err < berr - 1e-6 || ((err - berr).abs() <= 1e-6 && edge_id < be)) {
-                best = Some((edge_id, err));
-            }
+        let is_better = best
+            .map_or(true, |(best_id, best_err)| err < best_err - 1e-6 || ((err - best_err).abs() <= 1e-6 && edge_id < best_id));
+        if is_better {
+            best = Some((edge_id, err));
         }
     }
     best

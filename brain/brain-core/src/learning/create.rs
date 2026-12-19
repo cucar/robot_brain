@@ -7,7 +7,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::types::Group;
 use crate::board::{ActivationState, Edge};
 use crate::brain::Brain;
-use crate::dictionary::{FuncDef, FuncRelation};
+use crate::dictionary::{FuncDef, Relation};
 use crate::recognition::{elect_fits, find_and_fit};
 use crate::storage::NeuronFacts;
 use crate::types::*;
@@ -78,11 +78,11 @@ impl Brain {
         }
     }
 
-    /// Build a zero-ID structural `FuncRelation` directly from an active board `Edge` without cloning.
-    fn build_relation_from_edge(edge: &Edge) -> FuncRelation {
+    /// Build a zero-ID structural `Relation` directly from an active board `Edge` without cloning.
+    fn build_relation_from_edge(edge: &Edge) -> Relation {
 
         // Convert each activation stack into its corresponding `NeuronState` stack.
-        FuncRelation {
+        Relation {
             relation_id: 0,
             offset: edge.offset.clone(),
             end_a: edge.a_stack.iter().map(ActivationState::to_neuron_state).collect(),
@@ -91,12 +91,12 @@ impl Brain {
     }
 
     /// Group all uncovered standing board edges (whose endpoints are not in `excluded_activation_ids`)
-    /// by exact structural `FuncRelation` (`relation_id == 0`), deferring listener uniqueness checks
+    /// by exact structural `Relation` (`relation_id == 0`), deferring listener uniqueness checks
     /// until `pick_strongest_group` filters by O(1) `edge_index` upper bounds.
     fn collect_standing_edge_groups(&self, excluded_activation_ids: &FxHashSet<ActivationId>) -> Vec<Group> {
 
-        // Tally `(standing_count, same_channel)` keyed directly by exact structural `FuncRelation`.
-        let mut groups: FxHashMap<FuncRelation, (usize, bool)> = FxHashMap::default();
+        // Tally `(standing_count, same_channel)` keyed directly by exact structural `Relation`.
+        let mut groups: FxHashMap<Relation, (usize, bool)> = FxHashMap::default();
         for edge in self.board.edges.values() {
             let top_a = edge.top_a();
             let top_b = edge.top_b();
@@ -120,7 +120,7 @@ impl Brain {
                 .or_insert_with(|| (1, self.has_same_channel(top_a.neuron_id, top_b.neuron_id)));
         }
 
-        // Convert the deduplicated map into `Group` records without cloning `FuncRelation`.
+        // Convert the deduplicated map into `Group` records without cloning `Relation`.
         groups
             .into_iter()
             .map(|(relation, (standing_count, same_channel))| Group {
@@ -133,7 +133,7 @@ impl Brain {
 
     /// Deterministic allocation-order comparator: older neurons (lower `NeuronId`s) sort first,
     /// then earlier phases/laps, then full structural order.
-    fn compare_relation_age(a: &FuncRelation, b: &FuncRelation) -> Ordering {
+    fn compare_relation_age(a: &Relation, b: &Relation) -> Ordering {
 
         // Compare by sorted top neuron pair first, then top frames and full stacks/offset.
         let (top_a, top_b) = (a.top_a(), a.top_b());
@@ -168,11 +168,11 @@ impl Brain {
     /// Ranked by: (1) highest `standing_count` on the current board, (2) same-channel preference
     /// when enabled, (3) highest uncovered `relation_support` across `H` observations, and
     /// (4) deterministic older-neuron tie-break.
-    fn pick_strongest_group(&self, mut groups: Vec<Group>) -> Option<FuncRelation> {
+    fn pick_strongest_group(&self, mut groups: Vec<Group>) -> Option<Relation> {
 
         // Sort descending by `(standing_count, same_channel, older_relation)` so we stop once a lower tier is reached.
         groups.sort_by(|a, b| self.compare_group_priority(a, b));
-        let mut best: Option<(FuncRelation, usize, f32, bool)> = None;
+        let mut best: Option<(Relation, usize, f32, bool)> = None;
 
         // Evaluate groups in priority order, pruning via O(1) `edge_index` upper bounds before listener/history checks.
         for group in groups {
@@ -211,7 +211,7 @@ impl Brain {
 
     /// Allocate a brand-new interneuron holding a single-relation `FuncDef` for `relation`
     /// and register its `listeners` and `used_by` indexes in `Thalamus`.
-    fn create_single_relation_interneuron(&mut self, mut relation: FuncRelation) -> NeuronId {
+    fn create_single_relation_interneuron(&mut self, mut relation: Relation) -> NeuronId {
 
         // Allocate the slot and detect whether a non-zero offset between identical stacks forms a 1-bead self-cycle.
         let new_interneuron_id = self.allocate_interneuron_slot();
@@ -229,7 +229,7 @@ impl Brain {
     }
 
     /// Collect IDs of active board edges whose top neurons and offset match `relation` in either orientation.
-    fn matching_board_edge_ids(&self, relation: &FuncRelation) -> Vec<EdgeId> {
+    fn matching_board_edge_ids(&self, relation: &Relation) -> Vec<EdgeId> {
 
         // Precompute the hard top-neuron and offset gate in both orientations.
         let neuron_a_id = relation.top_a().neuron_id;
@@ -253,7 +253,7 @@ impl Brain {
     }
 
     /// Immediately fit and elect a newly created interneuron across its matching active board edges.
-    fn recognize_new_interneuron(&mut self, interneuron_id: NeuronId, relation: &FuncRelation) -> Vec<ActivationId> {
+    fn recognize_new_interneuron(&mut self, interneuron_id: NeuronId, relation: &Relation) -> Vec<ActivationId> {
 
         // Narrow probing to board edges matching the new interneuron's top-neuron and offset gate.
         let matching_edge_ids = self.matching_board_edge_ids(relation);
@@ -284,7 +284,7 @@ impl Brain {
     }
 
     /// Whether `relation` joins two Calls of one advancing cycle that already holds `relation` stripped of those Calls.
-    fn holds_stripped_self_relation(&self, relation: &FuncRelation) -> bool {
+    fn holds_stripped_self_relation(&self, relation: &Relation) -> bool {
 
         // Require both top ends to be lifted Calls of the same advancing-cycle interneuron.
         let interneuron_id = relation.top_a().neuron_id;

@@ -21,6 +21,7 @@ export class Job {
 		// set once the shutdown begins, so a second interrupt exits at once
 		this.isShuttingDown = false;
 		this.startTime = null;
+		this.lastYieldTime = 0;
 	}
 
 	/* ---------- The run ---------- */
@@ -89,11 +90,26 @@ export class Job {
 	/* ---------- Interrupts ---------- */
 
 	/**
-	 * Save on Ctrl+C or a kill, as at a normal end.
+	 * Save on Ctrl+C or a kill only when this run asked to save a brain or context.
+	 * Otherwise leave the OS default signal handler active so Ctrl+C interrupts tight synchronous
+	 * Rust/JS frame loops immediately.
 	 */
 	listenForInterrupts() {
+		if (!this.options.saveBrain && !this.options.saveContext) return;
 		process.on('SIGINT', () => this.handleInterrupt('SIGINT'));
 		process.on('SIGTERM', () => this.handleInterrupt('SIGTERM'));
+	}
+
+	/**
+	 * Briefly yield to the Node.js event loop at most every 50 ms when an interrupt save handler is
+	 * installed, so Ctrl+C triggers `handleInterrupt` promptly instead of waiting for the loop to end.
+	 */
+	async yieldForInterrupt() {
+		if (!this.options.saveBrain && !this.options.saveContext) return;
+		const now = Date.now();
+		if (now - this.lastYieldTime < 50) return;
+		this.lastYieldTime = now;
+		await new Promise(resolve => setImmediate(resolve));
 	}
 
 	/**

@@ -333,12 +333,15 @@ export class LapChannelsJob extends Job {
 				this.runRandomBar(k);
 				continue;
 			}
+			const frameStart = performance.now();
 			const winners = this.runFrame(k);
+			this.lastFrameMs = performance.now() - frameStart;
 			const frameNumber = this.brain.getFrameNumber();
 			this.readWinners(k, winners);
 			if (this.prices.length > 0) this.runTrader(k);
 			this.noteDictionary(frameNumber);
 			this.readBoardAfterFrame(k, frameNumber);
+			await this.yieldForInterrupt();
 		}
 	}
 
@@ -431,11 +434,12 @@ export class LapChannelsJob extends Job {
 	}
 
 	/**
-	 * Per-day portfolio summary line (when `--daily` is enabled): date, frame, held positions, cash, equity, P&L, and trades.
+	 * Per-day portfolio summary line (when `--daily` is enabled): date, frame, held positions, cash, equity, P&L, trades, and frame time.
 	 */
 	printDaily(k, at, prices) {
 		const date = this.dates[at] || `bar-${at}`;
-		console.log(`TRADER day ${date} | frame ${k + 1} | ${this.trader.readSummaryTail(prices)} | trades ${this.trader.trades}`);
+		const frameMs = this.lastFrameMs != null ? ` | ${formatFixed(this.lastFrameMs, 1)}ms` : '';
+		console.log(`TRADER day ${date} | frame ${k + 1} | ${this.trader.readSummaryTail(prices)} | trades ${this.trader.trades}${frameMs}`);
 	}
 
 	/**
