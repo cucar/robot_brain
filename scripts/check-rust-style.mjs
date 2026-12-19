@@ -593,8 +593,13 @@ function runHookMode() {
         payload = {};
     }
 
-    // Only enforce when the model is finishing normally, and stop after 2 retries so we never loop forever.
+    // Only enforce when the model is finishing normally with no background tasks still running,
+    // and stop after 2 retries so we never loop forever.
     if (payload.terminationReason && payload.terminationReason !== 'NO_TOOL_CALL') {
+        process.stdout.write(JSON.stringify({ decision: 'allow' }));
+        return;
+    }
+    if (payload.fullyIdle === false) {
         process.stdout.write(JSON.stringify({ decision: 'allow' }));
         return;
     }
