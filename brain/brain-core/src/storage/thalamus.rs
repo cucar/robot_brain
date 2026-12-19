@@ -251,6 +251,62 @@ impl Thalamus {
         self.relation_support(relation, None)
     }
 
+    /// O(1) upper bound on uncovered (`covered_by == None`) support for `relation` across both endpoints.
+    pub fn uncovered_support_upper_bound(&self, relation: &FuncRelation) -> usize {
+
+        // Check endpoint A's uncovered `edge_index` upper bound in the forward orientation.
+        let top_a = relation.top_a();
+        let top_b = relation.top_b();
+        let bound_a = self.neuron(top_a.neuron_id).map_or(0, |neuron| {
+            neuron.uncovered_support_upper_bound(top_a.phase_id, top_b.neuron_id, &relation.offset)
+        });
+
+        // Check endpoint B's uncovered `edge_index` upper bound in the reversed orientation without cloning stacks.
+        let negated_offset = relation.offset.negated();
+        let bound_b = self.neuron(top_b.neuron_id).map_or(0, |neuron| {
+            neuron.uncovered_support_upper_bound(top_b.phase_id, top_a.neuron_id, &negated_offset)
+        });
+        bound_a.max(bound_b)
+    }
+
+    /// Historical uncovered support of `relation` if either endpoint reaches at least `min_support`,
+    /// using O(1) upper bounds to skip `relation.reversed()` and history scans whenever possible.
+    pub fn uncovered_relation_support_at_least(&self, relation: &FuncRelation, min_support: f32) -> Option<f32> {
+
+        // Score endpoint A first, pruning immediately when its uncovered partition cannot reach `min_support`.
+        let top_a = relation.top_a();
+        let top_b = relation.top_b();
+        let support_a = self
+            .neuron(top_a.neuron_id)
+            .and_then(|neuron| neuron.uncovered_relation_support_at_least(relation, min_support));
+
+        // Check endpoint B's O(1) upper bound before cloning `relation.reversed()`.
+        let negated_offset = relation.offset.negated();
+        let bound_b = self.neuron(top_b.neuron_id).map_or(0, |neuron| {
+            neuron.uncovered_support_upper_bound(top_b.phase_id, top_a.neuron_id, &negated_offset)
+        }) as f32;
+        let b_can_improve = match support_a {
+            Some(found_a) => bound_b > found_a,
+            None => bound_b >= min_support - FLOAT_EPS,
+        };
+        if !b_can_improve {
+            return support_a;
+        }
+
+        // Endpoint B can potentially qualify or beat `support_a`; score it in the reversed orientation.
+        let needed_for_b = support_a.unwrap_or(min_support);
+        let reversed_relation = relation.reversed();
+        let support_b = self
+            .neuron(top_b.neuron_id)
+            .and_then(|neuron| neuron.uncovered_relation_support_at_least(&reversed_relation, needed_for_b));
+        match (support_a, support_b) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        }
+    }
+
     // ── Batch operations ────────────────────────────────────────────────────
 
     /// Hand a batch of observations `(neuron_id, (observation_id, activation_id, phase, edges))` to

@@ -516,6 +516,96 @@ impl Neuron {
         self.sum_relation_support(relation, owner_id, Some(min_support)) >= min_support - FLOAT_EPS
     }
 
+    /// O(1) upper bound on uncovered (`covered_by == None`) support for an edge keyed by
+    /// `(phase_a, top_b_neuron_id, offset)` in `self.edge_index`.
+    pub fn uncovered_support_upper_bound(
+        &self,
+        phase_a: PhaseId,
+        top_b_neuron_id: NeuronId,
+        offset: &Offset,
+    ) -> usize {
+
+        // Look up the uncovered partition without touching `self.history`.
+        let Some(index_data) = self.edge_index.get(&(None, phase_a, top_b_neuron_id, offset.clone())) else {
+            return 0;
+        };
+
+        // Pure base-to-base partitions already track their exact distinct observation count.
+        if !index_data.has_non_base_entries() {
+            return index_data.exact_base_observation_count() as usize;
+        }
+        index_data.entries().len()
+    }
+
+    /// Uncovered (`covered_by == None`) historical support for `relation` if it reaches at least
+    /// `min_support`, bailing out in O(1) or mid-bucket whenever remaining entries cannot qualify.
+    pub fn uncovered_relation_support_at_least(&self, relation: &FuncRelation, min_support: f32) -> Option<f32> {
+
+        // Look up the uncovered partition and reject immediately when its entry count is below `min_support`.
+        let phase_a = relation.top_a().phase_id;
+        let top_b_neuron_id = relation.top_b().neuron_id;
+        let index_data = self
+            .edge_index
+            .get(&(None, phase_a, top_b_neuron_id, relation.offset.clone()))?;
+        let upper_bound = if !index_data.has_non_base_entries() {
+            index_data.exact_base_observation_count() as f32
+        } else {
+            index_data.entries().len() as f32
+        };
+        if upper_bound < min_support - FLOAT_EPS {
+            return None;
+        }
+
+        // O(1) exact path when both ends are bare base activations and every entry in the partition is base-exact.
+        if is_base_exact_ends(&relation.end_a, &relation.end_b) && !index_data.has_non_base_entries() {
+            return Some(index_data.exact_base_observation_count() as f32);
+        }
+
+        // Score the uncovered partition with remaining-entry early bail-out.
+        self.sum_uncovered_index_data_at_least(index_data, relation, min_support)
+    }
+
+    /// Sum per-observation best match gains across one uncovered `EdgeIndexData`,
+    /// returning `None` as soon as the remaining entries cannot possibly reach `min_support`.
+    fn sum_uncovered_index_data_at_least(
+        &self,
+        index_data: &EdgeIndexData,
+        relation: &FuncRelation,
+        min_support: f32,
+    ) -> Option<f32> {
+
+        // Initialize running totals over the observation-ordered entry list.
+        let entries = index_data.entries();
+        let total_entries = entries.len();
+        let mut total = 0.0f32;
+        let mut current_observation_id: Option<ObservationId> = None;
+        let mut current_best = 0.0f32;
+
+        // Flush `current_best` on each observation boundary and bail out once remaining entries cannot reach `min_support`.
+        for (entry_index, &(observation_id, edge_id, _)) in entries.iter().enumerate() {
+            if current_observation_id != Some(observation_id) {
+                total += current_best;
+                current_observation_id = Some(observation_id);
+                current_best = 0.0;
+            }
+            let remaining_upper_bound = (total_entries - entry_index) as f32;
+            if total + current_best + remaining_upper_bound < min_support - FLOAT_EPS {
+                return None;
+            }
+            if current_best >= 1.0 - FLOAT_EPS {
+                continue;
+            }
+            let gain = self.score_observation_edge(observation_id, edge_id, relation, None);
+            if gain > current_best {
+                current_best = gain;
+            }
+        }
+
+        // Flush the final observation and return `Some(total)` only if `min_support` was reached.
+        total += current_best;
+        (total >= min_support - FLOAT_EPS).then_some(total)
+    }
+
     /// Evaluate a single indexed edge snapshot against `relation` (including self-stripping when `owner_id` is set).
     #[inline]
     fn score_indexed_edge(relation: &FuncRelation, owner_id: Option<NeuronId>, snap: &EdgeSnapshot) -> f32 {
