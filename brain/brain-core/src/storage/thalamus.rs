@@ -273,22 +273,43 @@ impl Thalamus {
         self.relation_support(relation, None)
     }
 
+    /// O(1) upper bound on uncovered (`covered_by == None`) support for an edge's top endpoints
+    /// `(neuron_a_id, phase_a, neuron_b_id, phase_b, offset)` without constructing a `Relation`.
+    pub fn uncovered_edge_support_upper_bound(
+        &self,
+        neuron_a_id: NeuronId,
+        phase_a: PhaseId,
+        neuron_b_id: NeuronId,
+        phase_b: PhaseId,
+        offset: &Offset,
+    ) -> usize {
+
+        // Check endpoint A's uncovered `edge_index` upper bound in the forward orientation.
+        let bound_a = self
+            .neuron(neuron_a_id)
+            .map_or(0, |neuron| neuron.uncovered_support_upper_bound(phase_a, neuron_b_id, offset));
+
+        // Check endpoint B's uncovered `edge_index` upper bound in the reversed orientation.
+        let negated_offset = offset.negated();
+        let bound_b = self.neuron(neuron_b_id).map_or(0, |neuron| {
+            neuron.uncovered_support_upper_bound(phase_b, neuron_a_id, &negated_offset)
+        });
+        bound_a.max(bound_b)
+    }
+
     /// O(1) upper bound on uncovered (`covered_by == None`) support for `relation` across both endpoints.
     pub fn uncovered_support_upper_bound(&self, relation: &Relation) -> usize {
 
-        // Check endpoint A's uncovered `edge_index` upper bound in the forward orientation.
+        // Delegate to the top-endpoint upper bound using both top frames and `relation.offset`.
         let top_a = relation.top_a();
         let top_b = relation.top_b();
-        let bound_a = self.neuron(top_a.neuron_id).map_or(0, |neuron| {
-            neuron.uncovered_support_upper_bound(top_a.phase_id, top_b.neuron_id, &relation.offset)
-        });
-
-        // Check endpoint B's uncovered `edge_index` upper bound in the reversed orientation without cloning stacks.
-        let negated_offset = relation.offset.negated();
-        let bound_b = self.neuron(top_b.neuron_id).map_or(0, |neuron| {
-            neuron.uncovered_support_upper_bound(top_b.phase_id, top_a.neuron_id, &negated_offset)
-        });
-        bound_a.max(bound_b)
+        self.uncovered_edge_support_upper_bound(
+            top_a.neuron_id,
+            top_a.phase_id,
+            top_b.neuron_id,
+            top_b.phase_id,
+            &relation.offset,
+        )
     }
 
     /// Historical uncovered support of `relation` if either endpoint reaches at least `min_support`,

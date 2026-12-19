@@ -4,7 +4,7 @@ use rustc_hash::FxHashSet;
 
 use crate::core::Offset;
 use crate::dictionary::{FuncDef, Relation};
-use crate::types::{NeuronId, NeuronState, ObservationId, PhaseId};
+use crate::types::{EdgeId, NeuronId, NeuronState, ObservationId, PhaseId};
 
 /// Candidate relation proposed by learning's Thread `Join`.
 #[derive(Clone)]
@@ -54,6 +54,16 @@ pub(crate) struct JoinCollectionContext<'a> {
 /// Standing active edges that share one exact structural relation, grouped by learning's `Create`.
 pub(crate) struct Group {
     pub(crate) relation: Relation,
-    pub(crate) standing_count: usize,
+    pub(crate) edge_ids: Vec<EdgeId>,
     pub(crate) same_channel: bool,
+}
+
+/// Evaluation outcome for one candidate `Group` inside a `Create` wave iteration.
+pub(crate) enum WaveGroupOutcome {
+    /// Group can never qualify again during the rest of this wave (prune permanently).
+    Disqualified,
+    /// Group did not beat the current iteration winner, but may still qualify on a later iteration.
+    Skip,
+    /// Group beats the current iteration winner with this exact uncovered support.
+    Support(f32),
 }

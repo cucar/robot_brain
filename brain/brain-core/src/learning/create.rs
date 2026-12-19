@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::types::Group;
+use super::types::{Group, WaveGroupOutcome};
 use crate::board::{ActivationState, Edge};
 use crate::brain::Brain;
 use crate::dictionary::{FuncDef, Relation};
@@ -33,23 +33,25 @@ impl Brain {
         waves_run
     }
 
-    /// Run a single creation wave: repeatedly pick the best uncovered standing relation with
-    /// uncovered support `>= 3`, allocate a 1-relation interneuron for it, and immediately cover it
-    /// on the board before picking the next peer. Returns `true` if at least one function was added.
+    /// Run a single creation wave: collect qualifying standing edge groups once, then repeatedly
+    /// pick the strongest survivor, allocate a 1-relation interneuron, cover it on the board, and
+    /// refresh only the remaining survivors. Returns `true` if at least one function was added.
     fn run_create_wave(&mut self) -> bool {
 
-        // Track Calls elected in this wave so they are not wrapped until the next wave.
+        // Bail out immediately if the neuron budget is already full.
+        if self.alive >= self.max_neurons {
+            return false;
+        }
+
+        // Collect qualifying standing edge groups once and track Calls created during this wave.
+        let mut groups = self.collect_wave_candidate_groups();
         let mut created_in_wave: FxHashSet<ActivationId> = FxHashSet::default();
-        loop {
-            if self.alive >= self.max_neurons {
-                break;
-            }
 
-            // Group standing uncovered board edges (excluding Calls created in this wave) by structure.
-            let groups = self.collect_standing_edge_groups(&created_in_wave);
+        // Repeatedly pick and instantiate the strongest surviving peer until none remain.
+        while !groups.is_empty() && self.alive < self.max_neurons {
 
-            // Pick the single strongest candidate whose historical uncovered support is at least 3.
-            let Some(relation_template) = self.pick_strongest_group(groups) else {
+            // Pick the single strongest surviving group and prune permanently disqualified peers.
+            let Some(relation_template) = self.pick_and_prune_wave_winner(&mut groups) else {
                 break;
             };
 
@@ -58,9 +60,10 @@ impl Brain {
             let elected = self.recognize_new_interneuron(new_interneuron_id, &relation_template);
             debug_assert!(!elected.is_empty(), "newly created interneuron must cover its standing edge");
 
-            // Record the new function and mark its Calls so they aren't wrapped until the next wave.
+            // Record the new function, mark its Calls so they aren't wrapped until the next wave, and refresh survivors.
             self.last_stats.added += 1;
             created_in_wave.extend(elected);
+            self.remove_covered_edges(&mut groups, &created_in_wave);
         }
         !created_in_wave.is_empty()
     }
@@ -90,14 +93,15 @@ impl Brain {
         }
     }
 
-    /// Group all uncovered standing board edges (whose endpoints are not in `excluded_activation_ids`)
-    /// by exact structural `Relation` (`relation_id == 0`), deferring listener uniqueness checks
-    /// until `pick_strongest_group` filters by O(1) `edge_index` upper bounds.
-    fn collect_standing_edge_groups(&self, excluded_activation_ids: &FxHashSet<ActivationId>) -> Vec<Group> {
+    /// Group all uncovered standing board edges whose O(1) `edge_index` upper bound is at least `3`
+    /// by exact structural `Relation`, skipping `Relation` allocation for edges that cannot qualify.
+    fn collect_wave_candidate_groups(&self) -> Vec<Group> {
 
-        // Tally `(standing_count, same_channel)` keyed directly by exact structural `Relation`.
-        let mut groups: FxHashMap<Relation, (usize, bool)> = FxHashMap::default();
+        // Tally live `(edge_ids, same_channel)` keyed by structural `Relation` for qualifying edges.
+        let mut groups: FxHashMap<Relation, (Vec<EdgeId>, bool)> = FxHashMap::default();
         for edge in self.board.edges.values() {
+
+            // Require both top activations to exist and remain uncovered.
             let top_a = edge.top_a();
             let top_b = edge.top_b();
             let (Some(activation_a), Some(activation_b)) = (
@@ -106,29 +110,86 @@ impl Brain {
             ) else {
                 continue;
             };
-            if excluded_activation_ids.contains(&activation_a.id)
-                || excluded_activation_ids.contains(&activation_b.id)
-                || activation_a.covered_by.is_some()
-                || activation_b.covered_by.is_some()
-            {
+            if activation_a.covered_by.is_some() || activation_b.covered_by.is_some() {
                 continue;
             }
+
+            // Skip edges whose O(1) `edge_index` upper bound is below `3` before allocating `Relation`.
+            let upper_bound = self.thalamus.uncovered_edge_support_upper_bound(
+                top_a.neuron_id,
+                top_a.phase_id,
+                top_b.neuron_id,
+                top_b.phase_id,
+                &edge.offset,
+            );
+            if upper_bound < 3 {
+                continue;
+            }
+
+            // Build the structural `Relation` and record `edge.id` under its standing group.
             let relation = Self::build_relation_from_edge(edge);
             groups
                 .entry(relation)
-                .and_modify(|(count, _)| *count += 1)
-                .or_insert_with(|| (1, self.has_same_channel(top_a.neuron_id, top_b.neuron_id)));
+                .and_modify(|(edge_ids, _)| edge_ids.push(edge.id))
+                .or_insert_with(|| (vec![edge.id], self.has_same_channel(top_a.neuron_id, top_b.neuron_id)));
         }
 
         // Convert the deduplicated map into `Group` records without cloning `Relation`.
         groups
             .into_iter()
-            .map(|(relation, (standing_count, same_channel))| Group {
+            .map(|(relation, (edge_ids, same_channel))| Group {
                 relation,
-                standing_count,
+                edge_ids,
                 same_channel,
             })
             .collect()
+    }
+
+    /// Whether `edge_id` is still a live uncovered standing edge untouched by `created_in_wave`.
+    fn is_edge_uncovered(&self, edge_id: EdgeId, created_in_wave: &FxHashSet<ActivationId>) -> bool {
+
+        // Require the edge and both top activations to still exist on the board.
+        let Some(edge) = self.board.edges.get(&edge_id) else {
+            return false;
+        };
+        let top_a = edge.top_a();
+        let top_b = edge.top_b();
+        let (Some(activation_a), Some(activation_b)) = (
+            self.board.activation(top_a.activation_id),
+            self.board.activation(top_b.activation_id),
+        ) else {
+            return false;
+        };
+
+        // Confirm neither top activation was created in this wave or covered by a new Call.
+        !created_in_wave.contains(&activation_a.id)
+            && !created_in_wave.contains(&activation_b.id)
+            && activation_a.covered_by.is_none()
+            && activation_b.covered_by.is_none()
+    }
+
+    /// Prune covered or newly created edges from surviving wave groups and drop any empty groups.
+    fn remove_covered_edges(&self, groups: &mut Vec<Group>, created_in_wave: &FxHashSet<ActivationId>) {
+
+        // Retain only still-uncovered standing edges on each group, dropping groups with no edges left.
+        groups.retain_mut(|group| {
+            group
+                .edge_ids
+                .retain(|&edge_id| self.is_edge_uncovered(edge_id, created_in_wave));
+            !group.edge_ids.is_empty()
+        });
+    }
+
+    /// Drop every group whose index is flagged in `disqualified` while keeping survivor order.
+    fn retain_surviving_groups(groups: &mut Vec<Group>, disqualified: &[bool]) {
+
+        // Retain surviving groups in place using a single pass index counter.
+        let mut index = 0usize;
+        groups.retain(|_| {
+            let keep = !disqualified[index];
+            index += 1;
+            keep
+        });
     }
 
     /// Deterministic allocation-order comparator: older neurons (lower `NeuronId`s) sort first,
@@ -151,62 +212,97 @@ impl Brain {
         // Sort higher standing count and same-channel groups first, breaking ties by older relation.
         let same_a = self.same_channel_tiebreak && a.same_channel;
         let same_b = self.same_channel_tiebreak && b.same_channel;
-        b.standing_count
-            .cmp(&a.standing_count)
+        b.edge_ids
+            .len()
+            .cmp(&a.edge_ids.len())
             .then_with(|| same_b.cmp(&same_a))
             .then_with(|| Self::compare_relation_age(&a.relation, &b.relation))
     }
 
     /// Whether `group` sits in a strictly lower `(standing_count, same_channel)` tier than the current winner.
     fn is_lower_priority_tier(&self, group: &Group, best_count: usize, best_same_channel: bool) -> bool {
-        group.standing_count < best_count
+        group.edge_ids.len() < best_count
             || (self.same_channel_tiebreak && best_same_channel && !group.same_channel)
     }
 
-    /// Pick the single best candidate group whose uncovered historical support is `>= 3`.
+    /// Evaluate one candidate `group` against `best_support`, classifying it as permanently
+    /// disqualified for the rest of the wave, skipped for this iteration, or a new winner.
+    fn evaluate_wave_group(&self, group: &Group, best_support: Option<f32>) -> WaveGroupOutcome {
+
+        // Permanently disqualify groups whose uncovered `edge_index` upper bound fell below `3`.
+        let upper_bound = self.thalamus.uncovered_support_upper_bound(&group.relation);
+        if upper_bound < 3 {
+            return WaveGroupOutcome::Disqualified;
+        }
+
+        // Skip (without disqualifying) when this group's upper bound cannot beat the current winner.
+        if best_support.is_some_and(|best| (upper_bound as f32) <= best + FLOAT_EPS) {
+            return WaveGroupOutcome::Skip;
+        }
+
+        // Permanently disqualify groups already held by a listener or stripped advancing cycle.
+        if self.any_listener_holds_exact(&group.relation) || self.holds_stripped_self_relation(&group.relation) {
+            return WaveGroupOutcome::Disqualified;
+        }
+
+        // Evaluate exact uncovered support with early exit; disqualify if it fails the `3.0` minimum.
+        let min_support = best_support.map_or(3.0, |best| best + 2.0 * FLOAT_EPS);
+        let Some(support) = self.thalamus.uncovered_relation_support_at_least(&group.relation, min_support) else {
+            return if best_support.is_none() {
+                WaveGroupOutcome::Disqualified
+            } else {
+                WaveGroupOutcome::Skip
+            };
+        };
+
+        // Accept this group as the new winner only if its support strictly exceeds `best_support`.
+        if best_support.is_some_and(|best| support <= best + FLOAT_EPS) {
+            return WaveGroupOutcome::Skip;
+        }
+        WaveGroupOutcome::Support(support)
+    }
+
+    /// Pick the single best surviving group whose uncovered historical support is `>= 3`, pruning
+    /// permanently disqualified groups (and the chosen winner) from `groups` for the rest of the wave.
     ///
     /// Ranked by: (1) highest `standing_count` on the current board, (2) same-channel preference
     /// when enabled, (3) highest uncovered `relation_support` across `H` observations, and
     /// (4) deterministic older-neuron tie-break.
-    fn pick_strongest_group(&self, mut groups: Vec<Group>) -> Option<Relation> {
+    fn pick_and_prune_wave_winner(&self, groups: &mut Vec<Group>) -> Option<Relation> {
 
-        // Sort descending by `(standing_count, same_channel, older_relation)` so we stop once a lower tier is reached.
+        // Sort descending by `(standing_count, same_channel, older_relation)` so we stop at lower tiers.
         groups.sort_by(|a, b| self.compare_group_priority(a, b));
-        let mut best: Option<(Relation, usize, f32, bool)> = None;
+        let mut disqualified = vec![false; groups.len()];
+        let mut best: Option<(usize, usize, f32, bool)> = None;
 
-        // Evaluate groups in priority order, pruning via O(1) `edge_index` upper bounds before listener/history checks.
-        for group in groups {
+        // Evaluate groups in priority order, recording permanently disqualified indices.
+        for (index, group) in groups.iter().enumerate() {
+
+            // Stop scanning once we enter a strictly lower `(standing_count, same_channel)` tier than `best`.
             let lower_tier = best
                 .as_ref()
-                .is_some_and(|(_, best_count, _, best_same)| self.is_lower_priority_tier(&group, *best_count, *best_same));
+                .is_some_and(|&(_, best_count, _, best_same)| self.is_lower_priority_tier(group, best_count, best_same));
             if lower_tier {
                 break;
             }
-            let upper_bound = self.thalamus.uncovered_support_upper_bound(&group.relation) as f32;
-            let bound_qualifies = match &best {
-                Some((_, _, best_support, _)) => upper_bound > *best_support + FLOAT_EPS,
-                None => upper_bound >= 3.0 - FLOAT_EPS,
-            };
-            if !bound_qualifies {
-                continue;
-            }
-            if self.any_listener_holds_exact(&group.relation) || self.holds_stripped_self_relation(&group.relation) {
-                continue;
-            }
-            let min_support = best
-                .as_ref()
-                .map_or(3.0, |(_, _, best_support, _)| *best_support + 2.0 * FLOAT_EPS);
-            let Some(support) = self.thalamus.uncovered_relation_support_at_least(&group.relation, min_support) else {
-                continue;
-            };
-            let is_better = best
-                .as_ref()
-                .map_or(true, |(_, _, best_support, _)| support > *best_support + FLOAT_EPS);
-            if is_better {
-                best = Some((group.relation, group.standing_count, support, group.same_channel));
+
+            // Evaluate this group against the current winner and record disqualifications or improvements.
+            let best_support = best.map(|(_, _, support, _)| support);
+            match self.evaluate_wave_group(group, best_support) {
+                WaveGroupOutcome::Disqualified => disqualified[index] = true,
+                WaveGroupOutcome::Skip => {}
+                WaveGroupOutcome::Support(support) => {
+                    best = Some((index, group.edge_ids.len(), support, group.same_channel));
+                }
             }
         }
-        best.map(|(relation, _, _, _)| relation)
+
+        // Extract the winning relation and prune all permanently disqualified groups (including the winner).
+        let (winner_index, _, _, _) = best?;
+        let winner = groups[winner_index].relation.clone();
+        disqualified[winner_index] = true;
+        Self::retain_surviving_groups(groups, &disqualified);
+        Some(winner)
     }
 
     /// Allocate a brand-new interneuron holding a single-relation `FuncDef` for `relation`
