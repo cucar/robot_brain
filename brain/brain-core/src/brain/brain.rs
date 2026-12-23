@@ -449,7 +449,7 @@ impl Brain {
     /// Find all interneurons holding an exact relation matching `(from_neuron_id, to_neuron_id, offset)`.
     pub fn find_holder(&self, from_neuron_id: NeuronId, to_neuron_id: NeuronId, offset: &Offset) -> Option<NeuronId> {
         let n = self.thalamus.neuron(from_neuron_id)?;
-        n.listeners
+        n.function_index
             .get(&(to_neuron_id, offset.clone()))
             .and_then(|v| v.first().copied())
     }

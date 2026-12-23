@@ -1,14 +1,14 @@
 six-bar cycle: 30 laps, H=256
 bar | right | wrong | last 10 laps
-  1 |    25 |     4 | 10/10
+  1 |    26 |     3 | 10/10
   2 |    27 |     2 | 10/10
   3 |    29 |     0 | 10/10
   4 |    28 |     2 | 10/10
   5 |    28 |     2 | 10/10
   6 |    28 |     2 | 10/10
-overall right 165/177 = 93.2% | last 10 laps 60/60 = 100.0% | lessons 3 | first lap all right: 6
+overall right 166/177 = 93.8% | last 10 laps 60/60 = 100.0% | lessons 3 | first lap all right: 5
 neurons 6 | functions 2
   #4(thread): #1@p0(l0)→#0@p1(l0)[+1]
   #5(cycle): #4@p3(l0)→#4@p0(l0)[+1] ; #4@p0(l0)→#0@p1(l0)[+1] ; #0@p1(l0)→#1@p2(l0)[+1] ; #1@p2(l0)→#4@p3(l0)[+1]
-stocks inference 166/178
+stocks inference 167/178
 recognition: 2 functions at the end; the dictionary's functions and relations last changed at frame 18

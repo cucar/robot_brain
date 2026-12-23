@@ -11,7 +11,7 @@
 ///      decommissioning onto the parent if empty).
 ///    - Lower-stack references (`[W, HBar, SubShape] -> [W, SubShape]`): strips the dead
 ///      `NeuronId` frame from surviving relations so no ghost ID can linger.
-/// 3. Batch-forgets all decommissioned IDs across living neurons (`listeners`, `used_by`,
+/// 3. Batch-forgets all decommissioned IDs across living neurons (`function_index`, `used_by`,
 ///    `history.rewards`, `history.edges`, `history.absorbed`, `covered_by`, `edge_index`).
 
 use std::collections::VecDeque;
@@ -141,7 +141,7 @@ impl Brain {
     }
 
     /// Scrub dead neuron `dead` from `parent_id`'s definition (both top-level and lower-stack frames)
-    /// and sync its listener/`used_by` indexes. Returns `true` if `parent_id`'s definition became empty.
+    /// and sync its `function_index`/`used_by` indexes. Returns `true` if `parent_id`'s definition became empty.
     fn scrub_dead_neuron_from_parent(&mut self, parent_id: NeuronId, dead: NeuronId) -> bool {
         if !self.thalamus.registry.is_alive(parent_id) {
             return false;

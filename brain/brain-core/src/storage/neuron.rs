@@ -2,7 +2,7 @@
 ///
 /// An interneuron owns one `FuncDef` (`def`) along with monotonic per-neuron `next_phase_id` and
 /// `next_relation_id` counters (so a Call needs only `neuron` and `phase_id`, with zero `FuncId`).
-/// Participating neurons hold outgoing `listeners` (single reverse index for recognition Finding and
+/// Participating neurons hold `function_index` (single reverse index for recognition Finding and
 /// relation uniqueness — no separate `exact_relations` map) and `used_by` back-references (for learning non-firing
 /// Leave/Cut-Split checks, Inline-Merge stack updates, and decommissioning scrubbing).
 
@@ -32,8 +32,9 @@ pub struct Neuron {
     pub next_phase_id: PhaseId,
     /// Monotonic per-neuron `RelationId` allocator (unique in `relation_index`).
     pub next_relation_id: RelationId,
-    /// Outgoing axons `(neighbor_top_neuron, offset) -> Vec<interneuron_id>` (Finding & uniqueness).
-    pub listeners: FxHashMap<(NeuronId, Offset), Vec<NeuronId>>,
+    /// Reverse index `(neighbor_top_neuron, offset) -> Vec<interneuron_id>` (Finding & uniqueness).
+    #[serde(alias = "listeners")]
+    pub function_index: FxHashMap<(NeuronId, Offset), Vec<NeuronId>>,
     /// Back-references `(parent_interneuron, min_stack_depth)` where `0` = top level, `> 0` = deeper in stack.
     pub used_by: Vec<(NeuronId, u32)>,
     /// Bounded ring buffer of the last `H` observations (oldest first): neighborhoods and rewards.
@@ -68,7 +69,7 @@ impl Neuron {
             def: None,
             next_phase_id: 0,
             next_relation_id: 0,
-            listeners: FxHashMap::default(),
+            function_index: FxHashMap::default(),
             used_by: Vec::new(),
             history: VecDeque::with_capacity(h.min(256)),
             next_observation_id: 1,
@@ -113,7 +114,7 @@ impl Neuron {
         // Mark dead and drop the function definition along with all history and lookup indexes.
         self.alive = false;
         self.def = None;
-        self.listeners.clear();
+        self.function_index.clear();
         self.used_by.clear();
         self.history.clear();
         self.edge_index.clear();
@@ -122,17 +123,19 @@ impl Neuron {
         self.outcome_count = 0;
     }
 
-    // ── Listener & used_by registration ─────────────────────────────────────
+    // ── Function index & used_by registration ───────────────────────────────
 
-    pub fn add_listener(&mut self, neighbor: NeuronId, offset: Offset, interneuron_id: NeuronId) {
-        let entry = self.listeners.entry((neighbor, offset)).or_default();
+    /// Register `interneuron_id` under `(neighbor, offset)` in `self.function_index`.
+    pub fn add_function_index(&mut self, neighbor: NeuronId, offset: Offset, interneuron_id: NeuronId) {
+        let entry = self.function_index.entry((neighbor, offset)).or_default();
         if !entry.contains(&interneuron_id) {
             entry.push(interneuron_id);
         }
     }
 
-    pub fn remove_listener_interneuron(&mut self, interneuron_id: NeuronId) {
-        self.listeners.retain(|_, list| {
+    /// Remove `interneuron_id` from every bucket of `self.function_index`, pruning empty entries.
+    pub fn remove_function_index(&mut self, interneuron_id: NeuronId) {
+        self.function_index.retain(|_, list| {
             list.retain(|&id| id != interneuron_id);
             !list.is_empty()
         });
@@ -1517,12 +1520,12 @@ impl Neuron {
         (edge_changed, removed_rewards)
     }
 
-    /// Batch-scrub a set of decommissioned `dead_ids` from `listeners`, `used_by`, and `history`
+    /// Batch-scrub a set of decommissioned `dead_ids` from `function_index`, `used_by`, and `history`
     /// in a single pass, updating `edge_index` and `outcome_index` independently without unnecessary rebuilds.
     pub fn forget_neurons(&mut self, dead_ids: &FxHashSet<NeuronId>) {
 
-        // Remove dead neighbor keys, dead listener interneurons, and dead `used_by` parents in one pass.
-        self.listeners.retain(|(neighbor_id, _), interneurons| {
+        // Remove dead neighbor keys, dead indexed interneurons, and dead `used_by` parents in one pass.
+        self.function_index.retain(|(neighbor_id, _), interneurons| {
             if dead_ids.contains(neighbor_id) {
                 return false;
             }

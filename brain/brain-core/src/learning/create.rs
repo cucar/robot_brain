@@ -8,7 +8,6 @@ use super::types::{Group, WaveGroupOutcome};
 use crate::board::{ActivationState, Edge};
 use crate::brain::Brain;
 use crate::dictionary::{FuncDef, Relation};
-use crate::recognition::{elect_fits, find_and_fit};
 use crate::storage::NeuronFacts;
 use crate::types::*;
 
@@ -240,8 +239,8 @@ impl Brain {
             return WaveGroupOutcome::Skip;
         }
 
-        // Permanently disqualify groups already held by a listener or stripped advancing cycle.
-        if self.any_listener_holds_exact(&group.relation) || self.holds_stripped_self_relation(&group.relation) {
+        // Permanently disqualify groups already held by an indexed function or stripped advancing cycle.
+        if self.any_function_holds_exact(&group.relation) || self.holds_stripped_self_relation(&group.relation) {
             return WaveGroupOutcome::Disqualified;
         }
 
@@ -306,7 +305,7 @@ impl Brain {
     }
 
     /// Allocate a brand-new interneuron holding a single-relation `FuncDef` for `relation`
-    /// and register its `listeners` and `used_by` indexes in `Thalamus`.
+    /// and register its `function_index` and `used_by` indexes in `Thalamus`.
     fn create_single_relation_interneuron(&mut self, mut relation: Relation) -> NeuronId {
 
         // Allocate the slot and detect whether a non-zero offset between identical stacks forms a 1-bead self-cycle.
@@ -353,16 +352,8 @@ impl Brain {
 
         // Narrow probing to board edges matching the new interneuron's top-neuron and offset gate.
         let matching_edge_ids = self.matching_board_edge_ids(relation);
-        let fits = find_and_fit(&self.thalamus, &self.board, &matching_edge_ids, Some(interneuron_id));
-        elect_fits(
-            &mut self.thalamus,
-            &mut self.board,
-            fits,
-            self.frame_no,
-            self.learning,
-            self.same_channel_tiebreak,
-            None,
-        )
+        let fits = self.find_and_fit(&matching_edge_ids, Some(interneuron_id));
+        self.elect_fits(fits, None)
     }
 
     /// Helper to allocate one interneuron slot in `Thalamus` and bump `self.alive`.

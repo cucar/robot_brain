@@ -2,16 +2,16 @@ lap: 30 cycles of 6 bars
   A moves per cycle: UDDUUD
   B moves per cycle: UUDDUD
 CYCLE 1 | neurons 9 | functions 1 | highest call level in the cycle 1 | the dictionary last changed at frame 6 | right A 60.00%, B 20.00%
-CYCLE 2 | neurons 10 | functions 2 | highest call level in the cycle 2 | the dictionary last changed at frame 11 | right A 83.33%, B 33.33%
-CYCLE 3 | neurons 11 | functions 3 | highest call level in the cycle 3 | the dictionary last changed at frame 16 | right A 100.00%, B 83.33%
+CYCLE 2 | neurons 10 | functions 2 | highest call level in the cycle 2 | the dictionary last changed at frame 11 | right A 83.33%, B 16.67%
+CYCLE 3 | neurons 11 | functions 3 | highest call level in the cycle 3 | the dictionary last changed at frame 16 | right A 83.33%, B 66.67%
 CYCLE 4 | neurons 11 | functions 3 | highest call level in the cycle 3 | the dictionary last changed at frame 16 | right A 100.00%, B 100.00%
 CYCLE 5 | neurons 11 | functions 3 | highest call level in the cycle 3 | the dictionary last changed at frame 16 | right A 100.00%, B 100.00%
 CYCLE 6 | neurons 11 | functions 3 | highest call level in the cycle 3 | the dictionary last changed at frame 16 | right A 100.00%, B 100.00%
 CYCLE 7 | neurons 11 | functions 3 | highest call level in the cycle 3 | the dictionary last changed at frame 16 | right A 100.00%, B 100.00%
 CYCLE 8 | neurons 11 | functions 3 | highest call level in the cycle 3 | the dictionary last changed at frame 16 | right A 100.00%, B 100.00%
 CYCLE 9 | neurons 11 | functions 3 | highest call level in the cycle 3 | the dictionary last changed at frame 16 | right A 100.00%, B 100.00%
-CYCLE 10 | neurons 11 | functions 3 | highest call level in the cycle 3 | the dictionary last changed at frame 16 | right A 100.00%, B 100.00%
-CYCLE 11 | neurons 11 | functions 3 | highest call level in the cycle 3 | the dictionary last changed at frame 16 | right A 100.00%, B 83.33%
+CYCLE 10 | neurons 11 | functions 3 | highest call level in the cycle 3 | the dictionary last changed at frame 16 | right A 100.00%, B 83.33%
+CYCLE 11 | neurons 11 | functions 3 | highest call level in the cycle 3 | the dictionary last changed at frame 16 | right A 100.00%, B 100.00%
 CYCLE 12 | neurons 11 | functions 3 | highest call level in the cycle 3 | the dictionary last changed at frame 16 | right A 100.00%, B 100.00%
 CYCLE 13 | neurons 11 | functions 3 | highest call level in the cycle 3 | the dictionary last changed at frame 16 | right A 100.00%, B 100.00%
 CYCLE 14 | neurons 11 | functions 3 | highest call level in the cycle 3 | the dictionary last changed at frame 16 | right A 100.00%, B 100.00%
@@ -31,10 +31,10 @@ CYCLE 27 | neurons 11 | functions 3 | highest call level in the cycle 3 | the di
 CYCLE 28 | neurons 11 | functions 3 | highest call level in the cycle 3 | the dictionary last changed at frame 16 | right A 100.00%, B 100.00%
 CYCLE 29 | neurons 11 | functions 3 | highest call level in the cycle 3 | the dictionary last changed at frame 16 | right A 100.00%, B 100.00%
 CYCLE 30 | neurons 11 | functions 3 | highest call level in the cycle 3 | the dictionary last changed at frame 16 | right A 100.00%, B 100.00%
-inference A: right 176 of 179 | every bar right from cycle 3
+inference A: right 175 of 179 | every bar right from cycle 4
   A cycle  1: -RWRWR
   A cycle  2: RRWRRR
-  A cycle  3: RRRRRR
+  A cycle  3: WRRRRR
   A cycle  4: RRRRRR
   A cycle  5: RRRRRR
   A cycle  6: RRRRRR
@@ -62,18 +62,18 @@ inference A: right 176 of 179 | every bar right from cycle 3
   A cycle 28: RRRRRR
   A cycle 29: RRRRRR
   A cycle 30: RRRRRR
-inference B: right 169 of 179 | every bar right from cycle 12
+inference B: right 167 of 179 | every bar right from cycle 11
   B cycle  1: -WRWWW
-  B cycle  2: WRWWRW
-  B cycle  3: RWRRRR
+  B cycle  2: WRWWWW
+  B cycle  3: RWRWRR
   B cycle  4: RRRRRR
   B cycle  5: RRRRRR
   B cycle  6: RRRRRR
   B cycle  7: RRRRRR
   B cycle  8: RRRRRR
   B cycle  9: RRRRRR
-  B cycle 10: RRRRRR
-  B cycle 11: WRRRRR
+  B cycle 10: WRRRRR
+  B cycle 11: RRRRRR
   B cycle 12: RRRRRR
   B cycle 13: RRRRRR
   B cycle 14: RRRRRR

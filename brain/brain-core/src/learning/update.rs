@@ -8,7 +8,6 @@ use super::types::{JoinCandidate, JoinCollectionContext, JoinEligibility};
 use crate::brain::Brain;
 use crate::core::{EdgeSnapshot, Offset};
 use crate::dictionary::{match_oriented, FuncDef, Relation};
-use crate::recognition::{elect_fits, find_and_fit};
 use crate::storage::{rewrite_stack_inline, Neuron, Observation};
 use crate::types::*;
 
@@ -268,7 +267,7 @@ impl Brain {
             return;
         };
 
-        // Snapshot old referenced neurons before replacing `def` so `listeners` and `used_by` stay in sync.
+        // Snapshot old referenced neurons before replacing `def` so `function_index` and `used_by` stay in sync.
         let old_refs = self.thalamus.definition_references(interneuron_id);
         let became_empty = new_def.is_none();
         if let Some(neuron) = self.thalamus.neuron_mut(interneuron_id) {
@@ -392,7 +391,7 @@ impl Brain {
                 .iter()
                 .all(|relation| self.thalamus.has_relation_support(relation, Some(interneuron_id), 3.0));
         if !split_alive || self.alive >= self.max_neurons {
-            // Dead or no capacity: simply release (already removed from `interneuron_id`'s def & listeners!)
+            // Dead or no capacity: simply release (already removed from `interneuron_id`'s def & `function_index`!)
             return;
         }
 
@@ -1343,7 +1342,7 @@ impl Brain {
     ) -> Option<f32> {
 
         // Skip if another existing function already holds this exact relation (no stealing).
-        if self.any_listener_holds_exact(&candidate.relation) {
+        if self.any_function_holds_exact(&candidate.relation) {
             return None;
         }
 
@@ -1411,7 +1410,7 @@ impl Brain {
         };
 
         // Score through `neuron.edge_index` first so O(1) upper-bound pruning rejects weak candidates
-        // before running the listener uniqueness check.
+        // before running the function-index uniqueness check.
         let gain = neuron.score_outside_join(
             &candidate.relation,
             attach_phase,
@@ -1421,7 +1420,7 @@ impl Brain {
             eligible_total,
             eligible_uncovered,
         )?;
-        if self.any_listener_holds_exact(&candidate.relation) {
+        if self.any_function_holds_exact(&candidate.relation) {
             return None;
         }
         Some(gain)
@@ -1469,7 +1468,7 @@ impl Brain {
         best_hit
     }
 
-    /// Install a winning `JoinCandidate` onto `interneuron_id.def`, sync `listeners`/`used_by`,
+    /// Install a winning `JoinCandidate` onto `interneuron_id.def`, sync `function_index`/`used_by`,
     /// and immediately cover any matching standing edges at `interneuron_id`'s live Calls on the board.
     fn apply_join_winner(&mut self, interneuron_id: NeuronId, old_def: &FuncDef, winner: JoinCandidate) {
         let old_refs: Vec<NeuronId> = old_def.referenced_neurons().into_iter().map(|(id, _)| id).collect();
@@ -1518,50 +1517,42 @@ impl Brain {
             }
 
             // Fit only `interneuron_id`'s updated function against those edges.
-            let fits = find_and_fit(&self.thalamus, &self.board, &probe_edge_ids, Some(interneuron_id));
+            let fits = self.find_and_fit(&probe_edge_ids, Some(interneuron_id));
             if fits.is_empty() {
                 break;
             }
 
             // Elect any winning Calls or Call extensions onto the board and stop once nothing changes.
-            let elected = elect_fits(
-                &mut self.thalamus,
-                &mut self.board,
-                fits,
-                self.frame_no,
-                self.learning,
-                self.same_channel_tiebreak,
-                None,
-            );
+            let elected = self.elect_fits(fits, None);
             if elected.is_empty() {
                 break;
             }
         }
     }
 
-    /// Uniqueness check using `listeners` (zero `exact_relations` map!).
-    pub(crate) fn any_listener_holds_exact(&self, candidate: &Relation) -> bool {
+    /// Uniqueness check using `function_index` (zero `exact_relations` map!).
+    pub(crate) fn any_function_holds_exact(&self, candidate: &Relation) -> bool {
 
-        // Gather all listener interneurons watching `(top_a, top_b, +offset)` or `(top_b, top_a, -offset)`.
+        // Gather all indexed interneurons watching `(top_a, top_b, +offset)` or `(top_b, top_a, -offset)`.
         let neuron_a_id = candidate.top_a().neuron_id;
         let neuron_b_id = candidate.top_b().neuron_id;
         let mut interneurons = Vec::new();
         if let Some(list) = self
             .thalamus
             .neuron(neuron_a_id)
-            .and_then(|neuron| neuron.listeners.get(&(neuron_b_id, candidate.offset.clone())))
+            .and_then(|neuron| neuron.function_index.get(&(neuron_b_id, candidate.offset.clone())))
         {
             interneurons.extend(list.iter().copied());
         }
         if let Some(list) = self
             .thalamus
             .neuron(neuron_b_id)
-            .and_then(|neuron| neuron.listeners.get(&(neuron_a_id, candidate.offset.negated())))
+            .and_then(|neuron| neuron.function_index.get(&(neuron_a_id, candidate.offset.negated())))
         {
             interneurons.extend(list.iter().copied());
         }
 
-        // Deduplicate listeners and test whether any living interneuron holds a matching relation.
+        // Deduplicate indexed interneurons and test whether any living one holds a matching relation.
         interneurons.sort_unstable();
         interneurons.dedup();
         interneurons.into_iter().any(|id| {

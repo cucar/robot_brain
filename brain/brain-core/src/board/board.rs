@@ -584,8 +584,239 @@ impl Board {
         Some(edge)
     }
 
+    /// Remove matched edges from the active board before lifting or absorbing remaining neighbor edges.
+    fn remove_edges(&mut self, edge_ids: &[EdgeId]) {
+
+        // Drop each matched edge from both `self.edges` and `self.edges_by_activation`.
+        for &edge_id in edge_ids {
+            self.remove_edge(edge_id);
+        }
+    }
+
+    /// Mark newly extended children as covered by `call_id` and compute updated Call bounds, height, and tip.
+    fn mark_extended_children(
+        &mut self,
+        call_id: ActivationId,
+        call_neuron_id: NeuronId,
+        base_step: u32,
+        frame_no: FrameNumber,
+        new_slots: &[(ActivationId, PhaseId, u32)],
+    ) -> (
+        FxHashMap<ActivationId, ActivationState>,
+        Position,
+        Position,
+        ActivationDimensions,
+        bool,
+        u32,
+        Option<(Position, PhaseId, u32, u32)>,
+    ) {
+
+        // Seed accumulated Call bounds and metadata from the existing Call activation.
+        let call = &self.activations[&call_id];
+        let mut lo = call.lo.clone();
+        let mut hi = call.hi.clone();
+        let mut extra_dimensions = call.activation_dimensions.clone();
+        let mut any_strong = call.strong;
+        let mut max_height = call.height;
+        let mut slot_by_activation_id: FxHashMap<ActivationId, ActivationState> = FxHashMap::default();
+        let mut tip_new: Option<(Position, PhaseId, u32, u32)> = None;
+
+        // Mark each new child covered and fold its bounds, strength, height, and latest-time tip.
+        for (offset_idx, &(child_id, phase_id, lap)) in new_slots.iter().enumerate() {
+            let step = base_step + offset_idx as u32;
+            let state = ActivationState { activation_id: call_id, neuron_id: call_neuron_id, phase_id, lap, step };
+            slot_by_activation_id.insert(child_id, state);
+            let Some(child) = self.activations.get_mut(&child_id) else {
+                continue;
+            };
+            let age = (frame_no - child.pos[0] as i64).max(0) as u32;
+            child.covered_by = Some(state);
+            child.covered_at = Some(age);
+            child.covered_frame = Some(frame_no);
+            lo = lo.lower_to(&child.lo);
+            hi = hi.raise_to(&child.hi);
+            if tip_new.as_ref().map_or(true, |(pos, _, _, _)| child.pos[0] >= pos[0]) {
+                tip_new = Some((child.pos.clone(), phase_id, lap, step));
+            }
+            extra_dimensions = extra_dimensions.union(&child.activation_dimensions);
+            any_strong |= child.strong;
+            max_height = max_height.max(child.height + 1);
+        }
+        (slot_by_activation_id, lo, hi, extra_dimensions, any_strong, max_height, tip_new)
+    }
+
+    /// Apply extended children's bounds, tip (never regressing backward in time), and covers onto `call_id`.
+    /// Returns the Call's resulting tip frame.
+    fn apply_extension_to_call(
+        &mut self,
+        call_id: ActivationId,
+        old_frame: FrameNumber,
+        new_slots: &[(ActivationId, PhaseId, u32)],
+        lo: &Position,
+        hi: &Position,
+        extra_dimensions: &ActivationDimensions,
+        any_strong: bool,
+        max_height: u32,
+        tip_new: Option<(Position, PhaseId, u32, u32)>,
+    ) -> FrameNumber {
+
+        // Append newly covered children and update stretch, bounds, strength, and height.
+        let Some(call) = self.activations.get_mut(&call_id) else {
+            return old_frame;
+        };
+        call.covers.extend(new_slots.iter().map(|&(child_id, _, _)| child_id));
+        call.stretch_count += new_slots.len() as u32;
+        call.lo = lo.clone();
+        call.hi = hi.clone();
+        call.activation_dimensions = extra_dimensions.clone();
+        call.strong = any_strong;
+        assert!(
+            (max_height as usize) <= MAX_CALL_DEPTH,
+            "call depth {} exceeded MAX_CALL_DEPTH ({})",
+            max_height,
+            MAX_CALL_DEPTH
+        );
+        call.height = max_height;
+
+        // Advance the Call's tip only when `tip_new` is at or after the current tip frame (record `past_tips` on forward time steps).
+        let Some((tip_pos, tip_phase, tip_lap, tip_step)) = tip_new else {
+            return old_frame;
+        };
+        if tip_pos[0] < call.pos[0] {
+            return old_frame;
+        }
+        if tip_pos[0] > call.pos[0] {
+            call.past_tips.push((call.pos[0] as FrameNumber, call.phase_id, call.pos.clone()));
+        }
+        let new_frame = tip_pos[0] as FrameNumber;
+        call.pos = tip_pos;
+        call.phase_id = tip_phase;
+        call.lap = tip_lap;
+        call.step = tip_step;
+        new_frame
+    }
+
+    /// Expand every covering ancestor Call's bounds, dimensions, strength, and height while preserving its anchor `pos`.
+    fn grow_ancestor_bounds(
+        &mut self,
+        ancestors: &[ActivationState],
+        lo: &Position,
+        hi: &Position,
+        extra_dimensions: &ActivationDimensions,
+        any_strong: bool,
+        child_height: u32,
+    ) {
+
+        // Propagate bounds and height upward from nearest covering Call to the apex.
+        let mut below_height = child_height;
+        for state in ancestors {
+            let Some(ancestor) = self.activations.get_mut(&state.activation_id) else {
+                continue;
+            };
+            ancestor.lo = ancestor.lo.lower_to(lo);
+            ancestor.hi = ancestor.hi.raise_to(hi);
+            ancestor.activation_dimensions = ancestor.activation_dimensions.union(extra_dimensions);
+            ancestor.strong |= any_strong;
+            ancestor.height = ancestor.height.max(below_height + 1);
+            assert!(
+                (ancestor.height as usize) <= MAX_CALL_DEPTH,
+                "call depth {} exceeded MAX_CALL_DEPTH ({})",
+                ancestor.height,
+                MAX_CALL_DEPTH
+            );
+            below_height = ancestor.height;
+        }
+    }
+
+    /// Detach all remaining active edge IDs touching `new_slots` from `edges_by_activation`.
+    fn take_touching_edges(&mut self, new_slots: &[(ActivationId, PhaseId, u32)]) -> FxHashSet<EdgeId> {
+
+        // Remove each newly covered child's adjacency bucket and deduplicate shared edges.
+        let mut touching: FxHashSet<EdgeId> = FxHashSet::default();
+        for &(child_id, _, _) in new_slots {
+            if let Some(list) = self.edges_by_activation.remove(&child_id) {
+                touching.extend(list);
+            }
+        }
+        touching
+    }
+
+    /// Absorb an extended edge into `absorber` (either `call_id` or a covering ancestor) and remove it from `self.edges`.
+    fn absorb_extended_edge(
+        &mut self,
+        edge_id: EdgeId,
+        call_id: ActivationId,
+        apex: ActivationId,
+        absorber: ActivationId,
+        extension: &mut LiveExtension,
+    ) {
+
+        // Truncate both stack snapshots to `absorber`'s level and remove the edge from active board indexes.
+        let Some(edge) = self.edges.remove(&edge_id) else {
+            return;
+        };
+        let mut snap = edge.snapshot();
+        let cut_a = edge.a_stack.iter().position(|f| f.activation_id == absorber).map_or(snap.end_a.len(), |i| i + 1);
+        let cut_b = edge.b_stack.iter().position(|f| f.activation_id == absorber).map_or(snap.end_b.len(), |i| i + 1);
+        snap.end_a.truncate(cut_a);
+        snap.end_b.truncate(cut_b);
+        if let Some(list) = self.edges_by_activation.get_mut(&apex) {
+            list.retain(|&id| id != edge_id);
+        }
+
+        // Route the absorbed snapshot to the extended Call or the absorbing ancestor.
+        if absorber == call_id {
+            extension.absorbed.push(snap);
+        } else {
+            extension.ancestor_absorbed.push((absorber, snap));
+        }
+    }
+
+    /// Lift one edge touching newly covered children through `chain` (`[call_id, ancestors...]`),
+    /// absorbing it at the lowest Call standing on both ends or re-indexing it onto `apex`.
+    fn lift_or_absorb_extended_edge(
+        &mut self,
+        edge_id: EdgeId,
+        call_id: ActivationId,
+        apex: ActivationId,
+        ancestors: &[ActivationState],
+        chain: &[ActivationId],
+        slot_by_activation_id: &FxHashMap<ActivationId, ActivationState>,
+        extension: &mut LiveExtension,
+    ) {
+
+        // Push the new Call state and covering ancestors onto whichever end(s) were newly covered.
+        let Some(edge) = self.edges.get_mut(&edge_id) else {
+            return;
+        };
+        let a_new = slot_by_activation_id.get(&edge.top_a().activation_id).copied();
+        let b_new = slot_by_activation_id.get(&edge.top_b().activation_id).copied();
+        if let Some(sa) = a_new {
+            edge.a_stack.push(sa);
+            edge.a_stack.extend(ancestors.iter().copied());
+        }
+        if let Some(sb) = b_new {
+            edge.b_stack.push(sb);
+            edge.b_stack.extend(ancestors.iter().copied());
+        }
+
+        // Absorb the edge if both ends now pass through any Call in `chain`.
+        let depth_a = chain.iter().position(|id| edge.a_stack.iter().any(|f| f.activation_id == *id));
+        let depth_b = chain.iter().position(|id| edge.b_stack.iter().any(|f| f.activation_id == *id));
+        if let (Some(da), Some(db)) = (depth_a, depth_b) {
+            self.absorb_extended_edge(edge_id, call_id, apex, chain[da.max(db)], extension);
+            return;
+        }
+
+        // Otherwise keep the edge on `apex` and notify all stack levels on both ends.
+        self.edges_by_activation.entry(apex).or_default().push(edge_id);
+        let other_stack = if a_new.is_some() { &edge.b_stack } else { &edge.a_stack };
+        extension.lifted_peers.extend(other_stack.iter().map(|frame| (edge_id, frame.activation_id)));
+        extension.lifted_peers.extend(chain.iter().map(|&cid| (edge_id, cid)));
+    }
+
     /// Extend an existing live Call `call_id` in place with newly covered activations & matched edges
-    /// (Self-Stripping live-Call extension), uncovered or under its covering Calls.
+    /// (uncovered or under its covering Calls).
     pub fn extend_live_call(
         &mut self,
         call_id: ActivationId,
@@ -593,168 +824,48 @@ impl Board {
         new_slots: &[(ActivationId, PhaseId, u32 /* lap */)],
         matched_edge_ids: &[EdgeId],
     ) -> LiveExtension {
-        let (call_neuron_id, base_step, old_frame) = {
-            let c = &self.activations[&call_id];
-            (c.neuron_id, c.stretch_count, c.pos[0] as FrameNumber)
-        };
 
-        // The covering Calls over the extended Call, nearest first; the last one stands on the apex.
+        // Read existing Call metadata and its covering ancestor chain up to the apex.
+        let call = &self.activations[&call_id];
+        let (call_neuron_id, base_step, old_frame) = (call.neuron_id, call.stretch_count, call.pos[0] as FrameNumber);
         let ancestors = self.list_covering_states(call_id);
         let apex = ancestors.last().map_or(call_id, |s| s.activation_id);
         let mut chain: Vec<ActivationId> = vec![call_id];
         chain.extend(ancestors.iter().map(|s| s.activation_id));
 
-        // 1. Remove matched edges
-        for &edge_id in matched_edge_ids {
-            self.remove_edge(edge_id);
-        }
-
-        // 2. Mark new children covered and append to call.covers
-        let mut slot_by_activation_id: FxHashMap<ActivationId, ActivationState> = FxHashMap::default();
-        let mut lo = self.activations[&call_id].lo.clone();
-        let mut hi = self.activations[&call_id].hi.clone();
-        let mut extra_activation_dimensions = self.activations[&call_id].activation_dimensions.clone();
-        let mut any_strong = self.activations[&call_id].strong;
-        let mut max_h = self.activations[&call_id].height;
-        let mut tip_new: Option<(Position, PhaseId, u32, u32)> = None;
-        for (k, &(cid, phase_id, lap)) in new_slots.iter().enumerate() {
-            let step = base_step + k as u32;
-            let state = ActivationState {
-                activation_id: call_id,
-                neuron_id: call_neuron_id,
-                phase_id,
-                lap,
-                step,
-            };
-            slot_by_activation_id.insert(cid, state);
-            if let Some(child) = self.activations.get_mut(&cid) {
-                let age = (frame_no - child.pos[0] as i64).max(0) as u32;
-                child.covered_by = Some(state);
-                child.covered_at = Some(age);
-                child.covered_frame = Some(frame_no);
-                lo = lo.lower_to(&child.lo);
-                hi = hi.raise_to(&child.hi);
-                if tip_new.as_ref().map_or(true, |(p, _, _, _)| child.pos[0] >= p[0]) {
-                    tip_new = Some((child.pos.clone(), phase_id, lap, step));
-                }
-                extra_activation_dimensions = extra_activation_dimensions.union(&child.activation_dimensions);
-                any_strong |= child.strong;
-                max_h = max_h.max(child.height + 1);
-            }
-        }
-        let mut new_frame = old_frame;
-        if let Some(call) = self.activations.get_mut(&call_id) {
-            if (call.pos[0] as FrameNumber) < frame_no {
-                call.past_tips.push((call.pos[0] as FrameNumber, call.phase_id, call.pos.clone()));
-            }
-            for &(cid, _, _) in new_slots {
-                call.covers.push(cid);
-            }
-            call.stretch_count += new_slots.len() as u32;
-            if let Some((tip_pos, tip_phase, tip_lap, tip_step)) = tip_new {
-                new_frame = tip_pos[0] as FrameNumber;
-                call.pos = tip_pos;
-                call.phase_id = tip_phase;
-                call.lap = tip_lap;
-                call.step = tip_step;
-            }
-            call.lo = lo.clone();
-            call.hi = hi.clone();
-            call.activation_dimensions = extra_activation_dimensions.clone();
-            call.strong = any_strong;
-            assert!(
-                (max_h as usize) <= MAX_CALL_DEPTH,
-                "call depth {} exceeded MAX_CALL_DEPTH ({})",
-                max_h,
-                MAX_CALL_DEPTH
-            );
-            call.height = max_h;
-        }
-
-        // Keep the live Call listed under the frame its tip stands in, never blindly under the latest frame.
+        // Remove matched edges, mark new children covered, update the Call and its covering ancestors.
+        self.remove_edges(matched_edge_ids);
+        let (slot_by_activation_id, lo, hi, extra_dimensions, any_strong, max_height, tip_new) =
+            self.mark_extended_children(call_id, call_neuron_id, base_step, frame_no, new_slots);
+        let new_frame = self.apply_extension_to_call(
+            call_id,
+            old_frame,
+            new_slots,
+            &lo,
+            &hi,
+            &extra_dimensions,
+            any_strong,
+            max_height,
+            tip_new,
+        );
         if new_frame != old_frame {
             self.file_under_frame(call_id, new_frame);
         }
+        self.grow_ancestor_bounds(&ancestors, &lo, &hi, &extra_dimensions, any_strong, max_height);
 
-        // Every covering Call grows its bounds over the new positions and keeps its anchor position.
-        let mut below_height = max_h;
-        for state in &ancestors {
-            let Some(anc) = self.activations.get_mut(&state.activation_id) else {
-                continue;
-            };
-            anc.lo = anc.lo.lower_to(&lo);
-            anc.hi = anc.hi.raise_to(&hi);
-            anc.activation_dimensions = anc.activation_dimensions.union(&extra_activation_dimensions);
-            anc.strong |= any_strong;
-            anc.height = anc.height.max(below_height + 1);
-            assert!(
-                (anc.height as usize) <= MAX_CALL_DEPTH,
-                "call depth {} exceeded MAX_CALL_DEPTH ({})",
-                anc.height,
-                MAX_CALL_DEPTH
-            );
-            below_height = anc.height;
-        }
-
-        // 3. Lift/absorb remaining edges touching the new children
-        let mut touching: FxHashSet<EdgeId> = FxHashSet::default();
-        for &(cid, _, _) in new_slots {
-            if let Some(list) = self.edges_by_activation.remove(&cid) {
-                touching.extend(list);
-            }
-        }
+        // Lift or absorb every remaining active edge touching the newly covered children.
+        let touching = self.take_touching_edges(new_slots);
         let mut extension = LiveExtension { apex, covering: chain[1..].to_vec(), ..Default::default() };
         for edge_id in touching {
-            let Some(edge) = self.edges.get_mut(&edge_id) else {
-                continue;
-            };
-            let top_a = edge.top_a().activation_id;
-            let top_b = edge.top_b().activation_id;
-            let a_new = slot_by_activation_id.get(&top_a).copied();
-            let b_new = slot_by_activation_id.get(&top_b).copied();
-
-            // Lift each newly covered end through the extended Call and every Call covering it.
-            if let Some(sa) = a_new {
-                edge.a_stack.push(sa);
-                edge.a_stack.extend(ancestors.iter().copied());
-            }
-            if let Some(sb) = b_new {
-                edge.b_stack.push(sb);
-                edge.b_stack.extend(ancestors.iter().copied());
-            }
-
-            // The lowest Call of the chain standing on both ends absorbs the edge.
-            let depth_a = chain.iter().position(|id| edge.a_stack.iter().any(|f| f.activation_id == *id));
-            let depth_b = chain.iter().position(|id| edge.b_stack.iter().any(|f| f.activation_id == *id));
-            if let (Some(da), Some(db)) = (depth_a, depth_b) {
-                let absorber = chain[da.max(db)];
-                let mut snap = edge.snapshot();
-                let cut_a = edge.a_stack.iter().position(|f| f.activation_id == absorber).map_or(snap.end_a.len(), |i| i + 1);
-                let cut_b = edge.b_stack.iter().position(|f| f.activation_id == absorber).map_or(snap.end_b.len(), |i| i + 1);
-                snap.end_a.truncate(cut_a);
-                snap.end_b.truncate(cut_b);
-                self.edges.remove(&edge_id);
-                if let Some(list) = self.edges_by_activation.get_mut(&apex) {
-                    list.retain(|&id| id != edge_id);
-                }
-                if absorber == call_id {
-                    extension.absorbed.push(snap);
-                } else {
-                    extension.ancestor_absorbed.push((absorber, snap));
-                }
-                continue;
-            }
-
-            // An outside edge now stands on the apex Call of the chain; update every level on the
-            // opposite stack and along the extended chain at its own height.
-            self.edges_by_activation.entry(apex).or_default().push(edge_id);
-            let other_stack = if a_new.is_some() { &edge.b_stack } else { &edge.a_stack };
-            for frame in other_stack {
-                extension.lifted_peers.push((edge_id, frame.activation_id));
-            }
-            for &cid in &chain {
-                extension.lifted_peers.push((edge_id, cid));
-            }
+            self.lift_or_absorb_extended_edge(
+                edge_id,
+                call_id,
+                apex,
+                &ancestors,
+                &chain,
+                &slot_by_activation_id,
+                &mut extension,
+            );
         }
         extension
     }
@@ -973,6 +1084,19 @@ impl Board {
     #[inline]
     pub fn edge(&self, id: EdgeId) -> Option<&Edge> {
         self.edges.get(&id)
+    }
+
+    /// Return deduplicated IDs of all active edges touching any activation in `activation_ids`.
+    pub fn get_edge_ids(&self, activation_ids: &[ActivationId]) -> Vec<EdgeId> {
+
+        // Gather active edge IDs indexed under each activation into a deduplicated set.
+        let mut edge_ids: FxHashSet<EdgeId> = FxHashSet::default();
+        for &activation_id in activation_ids {
+            if let Some(ids) = self.edges_by_activation.get(&activation_id) {
+                edge_ids.extend(ids.iter().copied());
+            }
+        }
+        edge_ids.into_iter().collect()
     }
 
     /// Return all active edges touching `activation_id`, oriented outward from `activation_id` so the neuron

@@ -1,7 +1,7 @@
 /// Unified Recognition: finding, fitting, and electing known functions to a fixed point.
 ///
 /// Zero artificial level buckets and zero Space-before-Time split:
-/// - **Recognize to fixed point:** Find (`listeners` + Self-Stripping) ->
+/// - **Recognize to fixed point:** Find (`function_index` + Self-Stripping) ->
 ///   Origin-Free Fit (strict `matches > misses`) -> Greedy Elect (1-to-1 covering,
 ///   in-place lifting, internal absorption, observation recording). Zero `FuncDef` mutations during recognition.
 ///
@@ -18,6 +18,4 @@ mod frame_activity;
 mod ranked_fit;
 mod recognize;
 
-pub(crate) use elector::elect_fits;
-pub(crate) use fitter::find_and_fit;
 pub(crate) use frame_activity::FrameActivity;

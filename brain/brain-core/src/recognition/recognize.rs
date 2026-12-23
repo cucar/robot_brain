@@ -1,9 +1,5 @@
 /// Recognition: recognize the frame to a fixed point (Find & Fit -> Elect), then hand over to learning.
 
-use rustc_hash::FxHashSet;
-
-use super::elector::elect_fits;
-use super::fitter::find_and_fit;
 use super::frame_activity::FrameActivity;
 use crate::brain::Brain;
 use crate::types::*;
@@ -45,37 +41,18 @@ impl Brain {
     ) -> Vec<ActivationId> {
 
         // Gather active edges touching this wave's frontier activations.
-        let probe_edge_ids = self.collect_probe_edges(frontier);
-        if probe_edge_ids.is_empty() {
+        let edge_ids = self.board.get_edge_ids(frontier);
+        if edge_ids.is_empty() {
             return Vec::new();
         }
 
         // Find and fit all eligible functions anchored on those active edges.
-        let fits = find_and_fit(&self.thalamus, &self.board, &probe_edge_ids, None);
+        let fits = self.find_and_fit(&edge_ids, None);
         if fits.is_empty() {
             return Vec::new();
         }
 
         // Greedily elect non-overlapping Calls (and Call extensions) onto the board.
-        elect_fits(
-            &mut self.thalamus,
-            &mut self.board,
-            fits,
-            self.frame_no,
-            self.learning,
-            self.same_channel_tiebreak,
-            Some(activity),
-        )
-    }
-
-    /// Collect deduplicated active edge IDs touching this wave's frontier activations.
-    fn collect_probe_edges(&self, frontier: &[ActivationId]) -> Vec<EdgeId> {
-        let mut probe_edge_ids: FxHashSet<EdgeId> = FxHashSet::default();
-        for &activation_id in frontier {
-            if let Some(edge_ids) = self.board.edges_by_activation.get(&activation_id) {
-                probe_edge_ids.extend(edge_ids.iter().copied());
-            }
-        }
-        probe_edge_ids.into_iter().collect()
+        self.elect_fits(fits, Some(activity))
     }
 }
