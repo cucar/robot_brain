@@ -1086,17 +1086,17 @@ impl Board {
         self.edges.get(&id)
     }
 
-    /// Return deduplicated IDs of all active edges touching any activation in `activation_ids`.
-    pub fn get_edge_ids(&self, activation_ids: &[ActivationId]) -> Vec<EdgeId> {
+    /// Return deduplicated active edges touching any activation in `activation_ids`.
+    pub fn get_edges(&self, activation_ids: &[ActivationId]) -> Vec<&Edge> {
 
-        // Gather active edge IDs indexed under each activation into a deduplicated set.
-        let mut edge_ids: FxHashSet<EdgeId> = FxHashSet::default();
+        // Gather unique edge IDs indexed under each activation and resolve them to `&Edge`.
+        let mut seen: FxHashSet<EdgeId> = FxHashSet::default();
         for &activation_id in activation_ids {
             if let Some(ids) = self.edges_by_activation.get(&activation_id) {
-                edge_ids.extend(ids.iter().copied());
+                seen.extend(ids.iter().copied());
             }
         }
-        edge_ids.into_iter().collect()
+        seen.into_iter().filter_map(|id| self.edges.get(&id)).collect()
     }
 
     /// Return all active edges touching `activation_id`, oriented outward from `activation_id` so the neuron
@@ -1146,35 +1146,45 @@ impl Board {
         neighbors
     }
 
-    /// Return deduplicated IDs of all active edges on the board that touch any current activation
-    /// of `neuron_id` (whether that activation is on the apex or covered inside an edge's stack).
-    pub fn get_neuron_edge_ids(&self, neuron_id: NeuronId) -> Vec<EdgeId> {
-        let mut edge_ids: Vec<EdgeId> = Vec::new();
+    /// Append active edges on `activation_id`'s apex whose stack actually contains `activation_id`.
+    fn collect_edges_touching_activation<'a>(
+        &'a self,
+        activation_id: ActivationId,
+        seen: &mut FxHashSet<EdgeId>,
+        out: &mut Vec<&'a Edge>,
+    ) {
 
-        // Inspect every current activation of `neuron_id` on the board.
-        for activation in self.activations.values().filter(|a| a.neuron_id == neuron_id) {
-
-            // Active edges are indexed under their apex activations, so climb to `activation`'s apex first.
-            let apex = self.find_apex(activation.id);
-            let Some(apex_edge_ids) = self.edges_by_activation.get(&apex) else {
+        // Climb to the apex where active edges are indexed and keep those containing `activation_id`.
+        let apex = self.find_apex(activation_id);
+        let Some(apex_edge_ids) = self.edges_by_activation.get(&apex) else {
+            return;
+        };
+        for &edge_id in apex_edge_ids {
+            let Some(edge) = self.edges.get(&edge_id) else {
                 continue;
             };
-
-            // Keep only edges whose stack actually contains `activation` (an apex Call can have other edges that don't).
-            for &edge_id in apex_edge_ids {
-                let touches = self.edge(edge_id).map_or(false, |e| {
-                    e.a_stack.iter().chain(e.b_stack.iter()).any(|f| f.activation_id == activation.id)
-                });
-                if touches {
-                    edge_ids.push(edge_id);
-                }
+            let touches = edge
+                .a_stack
+                .iter()
+                .chain(edge.b_stack.iter())
+                .any(|frame| frame.activation_id == activation_id);
+            if touches && seen.insert(edge_id) {
+                out.push(edge);
             }
         }
+    }
 
-        // Deduplicate in case two activations of `neuron_id` sit on opposite ends of the same edge.
-        edge_ids.sort_unstable();
-        edge_ids.dedup();
-        edge_ids
+    /// Return deduplicated active edges on the board that touch any current activation
+    /// of `neuron_id` (whether that activation is on the apex or covered inside an edge's stack).
+    pub fn get_neuron_edges(&self, neuron_id: NeuronId) -> Vec<&Edge> {
+
+        // Gather every deduplicated active edge touching any live activation of `neuron_id`.
+        let mut seen: FxHashSet<EdgeId> = FxHashSet::default();
+        let mut edges: Vec<&Edge> = Vec::new();
+        for activation in self.activations.values().filter(|a| a.neuron_id == neuron_id) {
+            self.collect_edges_touching_activation(activation.id, &mut seen, &mut edges);
+        }
+        edges
     }
 
     /// Uncovered apex activations whose tip stands on `frame_no`.

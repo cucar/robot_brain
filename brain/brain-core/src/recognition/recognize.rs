@@ -41,13 +41,13 @@ impl Brain {
     ) -> Vec<ActivationId> {
 
         // Gather active edges touching this wave's frontier activations.
-        let edge_ids = self.board.get_edge_ids(frontier);
-        if edge_ids.is_empty() {
+        let edges = self.board.get_edges(frontier);
+        if edges.is_empty() {
             return Vec::new();
         }
 
         // Find and fit all eligible functions anchored on those active edges.
-        let fits = self.find_and_fit(&edge_ids, None);
+        let fits = self.find_and_fit(&edges, None);
         if fits.is_empty() {
             return Vec::new();
         }

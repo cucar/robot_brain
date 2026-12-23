@@ -7,7 +7,7 @@ use rustc_hash::FxHashSet;
 use super::candidate_fit::CandidateFit;
 use super::frame_activity::FrameActivity;
 use super::ranked_fit::RankedFit;
-use crate::board::LiveExtension;
+use crate::board::{Edge, LiveExtension};
 use crate::brain::Brain;
 use crate::types::*;
 
@@ -162,22 +162,20 @@ impl Brain {
     ) {
 
         // Collect matched edges whose endpoints are still active and uncovered on the board.
-        let surviving: Vec<EdgeId> = fit
+        let surviving: Vec<&Edge> = fit
             .matched_edges
             .iter()
-            .map(|&(edge_id, _, _)| edge_id)
-            .filter(|edge_id| {
-                self.board.edges.get(edge_id).map_or(false, |edge| {
-                    self.board.activation(edge.top_a().activation_id).map_or(false, |a| a.covered_by.is_none())
-                        && self.board.activation(edge.top_b().activation_id).map_or(false, |b| b.covered_by.is_none())
-                })
+            .filter_map(|&(edge_id, _, _)| self.board.edges.get(&edge_id))
+            .filter(|edge| {
+                self.board.activation(edge.top_a().activation_id).map_or(false, |a| a.covered_by.is_none())
+                    && self.board.activation(edge.top_b().activation_id).map_or(false, |b| b.covered_by.is_none())
             })
             .collect();
         if surviving.is_empty() {
             return;
         }
 
-        // Re-fit only this interneuron on its surviving edges and push any new eligible trimmed fits.
+        // Re-fit on the surviving edges and push any new eligible trimmed fits.
         for trimmed in self.find_and_fit(&surviving, Some(fit.interneuron_id)) {
             let is_new_eligible =
                 trimmed.extend_call.is_none() && trimmed.is_eligible() && seen_keys.insert(fit_dedup_key(&trimmed));

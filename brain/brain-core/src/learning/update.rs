@@ -1511,13 +1511,13 @@ impl Brain {
         for _ in 0..MAX_WAVES {
 
             // Gather all active edges touching current activations of `interneuron_id` on the board.
-            let probe_edge_ids = self.board.get_neuron_edge_ids(interneuron_id);
-            if probe_edge_ids.is_empty() {
+            let edges = self.board.get_neuron_edges(interneuron_id);
+            if edges.is_empty() {
                 break;
             }
 
             // Fit only `interneuron_id`'s updated function against those edges.
-            let fits = self.find_and_fit(&probe_edge_ids, Some(interneuron_id));
+            let fits = self.find_and_fit(&edges, Some(interneuron_id));
             if fits.is_empty() {
                 break;
             }

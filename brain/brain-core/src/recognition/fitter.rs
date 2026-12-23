@@ -230,11 +230,11 @@ impl Brain {
     // ─────────────────────── Top-Level Recognition Finding ───────────────────
 
     /// Recognition Finding & Fitting:
-    /// Given active `edge_ids` to probe (or restricted to one newly created/updated `only_interneuron_id`),
+    /// Given active `edges` to probe (or restricted to one newly created/updated `only_interneuron_id`),
     /// find all eligible deduplicated `CandidateFit`s on the board.
     pub(crate) fn find_and_fit(
         &self,
-        edge_ids: &[EdgeId],
+        edges: &[&Edge],
         only_interneuron_id: Option<NeuronId>,
     ) -> Vec<CandidateFit> {
 
@@ -244,11 +244,8 @@ impl Brain {
         let mut checked_anchors: FxHashSet<(NeuronId, usize, EdgeId)> = FxHashSet::default();
 
         // Probe every active edge for both Call extensions across its stacks and brand-new Call anchors.
-        for &edge_id in edge_ids {
-            let Some(edge) = self.board.edges.get(&edge_id) else {
-                continue;
-            };
-            self.extend_calls_on_edge(edge, only_interneuron_id, &mut checked_calls, &mut best_by_key);
+        for &edge in edges {
+            self.extend_calls(edge, only_interneuron_id, &mut checked_calls, &mut best_by_key);
             let function_ids = self.collect_edge_functions(edge, only_interneuron_id);
             self.fit_functions_on_edge(edge, &function_ids, &mut checked_anchors, &mut best_by_key);
         }
@@ -257,7 +254,7 @@ impl Brain {
 
     /// Notify every interneuron Call sitting anywhere in `edge`'s stacks (top or covered beneath)
     /// to test in-place Call extension at its own stack layer.
-    fn extend_calls_on_edge(
+    fn extend_calls(
         &self,
         edge: &Edge,
         only_interneuron_id: Option<NeuronId>,
@@ -265,17 +262,34 @@ impl Brain {
         best_by_key: &mut BestFitsMap,
     ) {
 
-        // Check each Call in either stack at most once per `find_and_fit` pass.
-        for frame in edge.a_stack.iter().chain(edge.b_stack.iter()) {
-            let Some(activation) = self.board.activation(frame.activation_id) else {
-                continue;
-            };
-            let matches_filter =
-                activation.kind == NeuronKind::Inter && only_interneuron_id.map_or(true, |id| id == activation.neuron_id);
-            if !matches_filter || !checked_calls.insert(frame.activation_id) {
+        // Walk every activation state on both ends of `edge` to find Calls that can extend.
+        for activation_state in edge.a_stack.iter().chain(edge.b_stack.iter()) {
+
+            // Every activation referenced by an active edge stack must exist on the board.
+            let activation = self.board.activation(activation_state.activation_id).unwrap_or_else(|| {
+                panic!(
+                    "edge {} references missing activation {} on board",
+                    edge.id, activation_state.activation_id
+                )
+            });
+
+            // Skip Calls already checked on an earlier edge in this pass.
+            if !checked_calls.insert(activation_state.activation_id) {
                 continue;
             }
-            if let Some(fit) = self.extend_call_fit(frame.activation_id) {
+
+            // Skip base activations
+            if activation.kind != NeuronKind::Inter {
+                continue;
+            }
+
+            // Skip interneurons excluded by `only_interneuron_id`.
+            if only_interneuron_id.is_some() && only_interneuron_id != Some(activation.neuron_id) {
+                continue;
+            }
+
+            // Try extending this Call from its stack layer and keep the best fit per activation set.
+            if let Some(fit) = self.extend_call_fit(activation_state.activation_id) {
                 record_best_fit(best_by_key, fit);
             }
         }
