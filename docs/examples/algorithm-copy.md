@@ -1,6 +1,6 @@
 # Say the digit you were shown, as a machine that could be built
 
-A worked case for [algorithm.md](algorithm.md): a machine that is shown a digit, is asked, and says that digit,
+A worked case for [algorithm.md](../algorithm.md): a machine that is shown a digit, is asked, and says that digit,
 written out neuron by neuron. Nothing here is normative, and the machine is shown running: its dictionary and
 connections are as listed, and its histories already hold requests like this one. It shows the smallest copy
 the design can make: a function with one parameter, read once beside the answer and once more a frame back,

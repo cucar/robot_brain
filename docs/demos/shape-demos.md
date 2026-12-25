@@ -66,5 +66,5 @@ node apps/shapes/jobs/shapes.js teach23 30
 | the dictionary last changed | round 7 |
 
 Each of these runs in under a second. They are the `hline`, `vline`, `filled-square`, `hollow-square` and
-`two-and-three` benchmarks; their full outputs are saved in [benchmarks/output](benchmarks/output) (see
-[Benchmarks](../README.md#benchmarks)).
+`two-and-three` benchmarks; their full outputs are saved in [output](output) (see
+[Benchmarks](../../README.md#benchmarks)).

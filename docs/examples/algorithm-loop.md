@@ -1,6 +1,6 @@
 # Tap while go, then done, as a machine that could be built
 
-A worked case for [algorithm.md](algorithm.md): a machine that runs `tap` in the frame after every `go` the
+A worked case for [algorithm.md](../algorithm.md): a machine that runs `tap` in the frame after every `go` the
 world shows, and `done` in the frame after a `stop`, written out neuron by neuron. Nothing here is normative.
 It shows what a loop is in this design. There is no counter and no test: the cues are a cycle, each `go` is
 answered by a tap because a tap followed every `go`, and the cue that ends the stretch is answered by `done`

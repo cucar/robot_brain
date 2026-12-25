@@ -31,23 +31,29 @@ in edges.
 
 **The apex is the situation.** What no call covers stands on the apex: the machine's state at a frame.
 
+**Policy as a by-product of compression.** Nothing in UCAR optimizes structure for reward, and nothing structural reads a reward. Compression builds the hierarchy strictly to reduce edges; each neuron records what stood on the apex after it and what reward that earned inside its `H`-bounded observations. As compression names recurring situations with higher-level interneurons, those interneurons accumulate sharper reward estimates and silence coarser base marginals—so better decisions emerge directly from better compression, with exact translation and cycle-length invariance and online continual learning without replay.
+
 ### The frame step
 
 Each frame, the machine:
 
-1. **Activates** the base neurons of what was observed and what ran; each refreshes its history and reports the
-   relations it holds to its neighbors.
-2. **Recognizes**, level by level: finds the functions the relations fit, elects the calls to keep, allocates
-   interneurons for new functions, and activates the calls, which cover what they stand for.
-3. **Connects**: each activation on the apex records what followed it, with the reward that earned, as connections.
-4. **Infers**: each neuron on the apex infers from its connections what follows it, each with an estimate (the
-   average reward per time seen).
-5. **Expands** inferred calls down to the base neurons they stand for, and **resolves** one winner per dimension: in an
-   action dimension the action with the largest estimate, in an event dimension the event the most inferences name.
-6. **Outputs** the actions and events it infers for the frame ahead. The world executes the actions and reports what
-   ran, what was observed and what it earned.
-
-Interneurons whose last function has left the dictionary are decommissioned.
+1. **Starts the frame (`start_frame`):** advances the board's time origin, activates reported world inputs and
+   unconfirmed weak predictions from the previous frame, spawns base edges to adjacent neighbors (`{-1, 0, +1}^d`),
+   and records their neighborhoods.
+2. **Recognizes (`recognize_frame`):** matches active edges against known functions in waves to a fixed point,
+   electing the best non-overlapping calls, covering matched activations, absorbing internal edges, and lifting
+   outside edges in place.
+3. **Learns (`learn_frame`):** updates touched functions (`Leave`, `Cut-Split`, `Inline-Merge`, `Join`) and
+   creates new interneurons in waves from remaining strong uncovered edges.
+4. **Processes rewards (`process_rewards`):** records what stood strong on the apex and distributes reward shares
+   onto live activations' `H`-bounded observations (`Observation.rewards`).
+5. **Prunes & decommissions (`prune_outside`, `decommission_neurons`):** drops activations and edges outside the
+   sliding board window `(T, X, Y, …)` and retires empty interneurons once no activations remain on the board.
+6. **Infers & outputs (`infer`, `finish_frame`):** reads live reward outcomes from apex voters (with covered
+   children falling through only where no covering call speaks), resolves one winner per dimension (normalized
+   reward estimate with dynamic exploration for actions, voter share for events), stashes weak predictions for the
+   next frame, and outputs the winners. The world executes the actions and reports what ran, what was observed,
+   and what it earned.
 
 ## Quick Start
 
@@ -85,20 +91,20 @@ cd brain
 The brain is a general architecture; these demos apply it to different domains. Each lives in its own document with
 runnable commands, expected output, and the benchmarks it holds.
 
-- **[Stock & Time-Series Demos](docs/stock-demos.md)** — laps that repeat, trading on ~21 years of real daily
+- **[Stock & Time-Series Demos](docs/demos/stock-demos.md)** — laps that repeat, trading on ~21 years of real daily
   history, and memorizing that history over several passes; with a random baseline to compare against.
-- **[Text Demos](docs/text-demos.md)** — character-sequence prediction on a text file and short texts.
-- **[MNIST Demos](docs/mnist-demos.md)** — handwritten digits: training, frozen evaluation, and class-incremental
+- **[Text Demos](docs/demos/text-demos.md)** — character-sequence prediction on a text file and short texts.
+- **[MNIST Demos](docs/demos/mnist-demos.md)** — handwritten digits: training, frozen evaluation, and class-incremental
   Split-MNIST.
-- **[Shape Demos](docs/shape-demos.md)** — lines, squares, and a 2 and a 3 on a grid of pixels.
-- **[Tap Demos](docs/tap-demos.md)** — tap while go, then done: an action taught with rewards.
+- **[Shape Demos](docs/demos/shape-demos.md)** — lines, squares, and a 2 and a 3 on a grid of pixels.
+- **[Tap Demos](docs/demos/tap-demos.md)** — tap while go, then done: an action taught with rewards.
 
 Every demo runs on included data with no API key.
 
 ## Benchmarks
 
 21 runs of the demos with fixed settings check that a change to the brain leaves its behavior the same. Each run's
-output is saved in [docs/benchmarks/output](docs/benchmarks/output), and each demo document describes its benchmarks.
+output is saved in [docs/demos/output](docs/demos/output), and each demo document describes its benchmarks.
 
 ```bash
 node apps/benchmarks/run.js [--only <name>] [--record] [--regions <R>] [--columns <C>] [--flag <flag>]... [--out <folder>] [--data <folder>]
@@ -117,16 +123,17 @@ into a result.
 graph TB
     subgraph Brain["🧠 Brain"]
         direction TB
-        TH["<b>Thalamus</b><br/>registry of neurons<br/>dictionary<br/>board"]
+        BD["<b>Board</b><br/>sliding window, activations,<br/>lifted edges, fit assembly & index"]
+        TH["<b>Thalamus</b><br/>neuron registry, stateless matcher,<br/>batch dispatch"]
         subgraph Regions["Regions"]
             direction LR
-            C1["<b>Column</b><br/>neurons:<br/>history, relations,<br/>connections"]
+            C1["<b>Column</b><br/>neurons: owned FuncDef,<br/>H observations (edges + rewards),<br/>edge/relation/outcome indexes"]
             C2["<b>Column</b><br/>..."]
         end
         TH -- "batch calls" --> Regions
         subgraph Step["Frame step"]
             direction LR
-            P1["activate"] --> P2["recognize<br/>(find, fit, elect,<br/>allocate, activate)"] --> P3["connect"] --> P4["infer"] --> P5["expand &<br/>resolve"] --> P6["output"]
+            P1["start_frame"] --> P2["recognize_frame"] --> P3["learn_frame<br/>(update + create)"] --> P4["process_rewards"] --> P5["prune &<br/>decommission"] --> P6["infer &<br/>finish_frame"]
         end
     end
     CH1["📈 Stocks"] -- "events, actions, rewards →" --> Brain
@@ -137,33 +144,25 @@ graph TB
     Brain -- "→ actions inferred" --> CH3
 ```
 
-Every access to a neuron is a batch call the thalamus fans out over the columns, in parallel, with the results back in
-the order the tasks came.
+Every access to neurons goes through `Thalamus`, which fans work out over regions and columns (in parallel with Rayon
+when multiple regions/columns are configured) and returns results in deterministic order.
 
 ### Core Components
 
 The brain core is a Rust workspace (`brain/`) with two crates, `brain-core` (the machine of
 [docs/algorithm.md](docs/algorithm.md)) and `brain-napi` (its Node.js addon):
 
-| Crate / File | Role |
+| Crate / Module | Role |
 |------|------|
-| `brain-core/src/brain.rs` | The machine: frames, the levels of recognition, the frame step |
-| `brain-core/src/thalamus.rs` | The relay between the brain and its neurons: the registry of each neuron's fixed facts, the dictionary, the board, and every batch call fanned out over the columns |
-| `brain-core/src/region.rs` | Wraps the columns and fans their work out in parallel with Rayon |
-| `brain-core/src/column.rs` | Owns a partition of the neurons and runs the per-neuron work of a batch on them |
-| `brain-core/src/neuron.rs` | One neuron: its history of activations, a relation index over it, and its connections |
-| `brain-core/src/board.rs` | The board: the open activations, what fired them, and the relations their neurons returned at them |
-| `brain-core/src/dictionary.rs` | Functions and the dictionary |
-| `brain-core/src/recognize.rs` | Recognition: finding and fitting calls |
-| `brain-core/src/election.rs` | The election and allocation of the calls a level keeps |
-| `brain-core/src/cover.rs` | Covering: what a call has landed on |
-| `brain-core/src/connect.rs` | The connect and infer calls |
-| `brain-core/src/expansion.rs` | Expansion of an inferred call through its function |
-| `brain-core/src/selection.rs` | Selection: the output for the frame ahead |
-| `brain-core/src/death.rs` | Decommissioning neurons |
-| `brain-core/src/backup.rs` | Backups and contexts as folders of CSV files |
-| `brain-core/src/types.rs` | Shared types |
-| `brain-napi/` | The Node.js addon: the brain's options, channels, frames and reads |
+| `brain-core/src/brain/` | `Brain` orchestrator (`brain.rs`), reward/outcome recording (`connect.rs`), live voting & resolution (`selection.rs`), decommissioning (`death.rs`), expansion (`expansion.rs`, under construction) |
+| `brain-core/src/board/` | Sliding-window `Board` (`board.rs`), `Activation`, lifted `Edge`, spatial `PositionIndex`, fit assembly (`fitter.rs`), and incremental `FitIndex` / `FitRank` |
+| `brain-core/src/recognition/` | Per-wave recognition coordinator (`recognize.rs`) and `FrameActivity` |
+| `brain-core/src/learning/` | `learn_frame` (`learn.rs`), `Leave`/`Cut-Split`/`Inline-Merge`/`Join` (`update.rs`), and `Create` waves (`create.rs`) |
+| `brain-core/src/storage/` | `Thalamus` (`thalamus.rs`), stateless edge matcher (`matcher.rs`), `Registry`, `Region`/`Column`, `Neuron` (`neuron.rs`) with `edge_index`, `relation_index`, and `outcome_index` |
+| `brain-core/src/dictionary/` | Origin-free `FuncDef` (`func_def.rs`) and `Relation` stack matching (`relation.rs`) |
+| `brain-core/src/core/` | `Position`, `Offset`, `ActivationDimensions`, `EdgeSnapshot`, and `Policy` |
+| `brain-core/src/backup/` | JSON save/load of durable brain state (`brain.json`) and board context (`context.json`) |
+| `brain-napi/` | The Node.js addon: options, channels, frames, shifts, and inspection |
 | `libs/node` | Re-exports the addon with the `Job` class and runner, as the `robot-brain` package |
 
 ### Apps
@@ -210,7 +209,7 @@ Every job takes:
 
 | Option | Description |
 |--------|-------------|
-| `--save-brain <label>` | Save a CSV backup at the end (and on Ctrl+C) under `<jobDir>/backups/<label>/` |
+| `--save-brain <label>` | Save a JSON backup (`brain.json`) at the end (and on Ctrl+C) under `<jobDir>/backups/<label>/` |
 | `--load-brain <label>` | Load a labeled backup before the first frame; the backup carries the brain's channels |
 | `--save-context <label>` | Save the board (the open activations) at the end under `<jobDir>/contexts/<label>/` |
 | `--load-context <label>` | Load a saved board, into a brain loaded from the backup saved with it |
@@ -236,7 +235,7 @@ The stock trading job (`apps/stocks/jobs/test.js`) also takes:
 The lap jobs (`multi-channel-test.js`, `synthetic-extended-test.js`) take `--laps <n>`, `--volume`, and for
 `multi-channel-test.js`, `--mode <one|two|three|three4|lap|lap65>` and `--all4`. The text job takes `--file <name>`,
 `--episodes <n>`, `--iterations <n>` and `--describe <letters>`; the MNIST job's options are in
-[docs/mnist-demos.md](docs/mnist-demos.md).
+[docs/demos/mnist-demos.md](docs/demos/mnist-demos.md).
 
 ## Creating Custom Jobs
 
@@ -280,11 +279,12 @@ Save as `apps/text/jobs/my-job.js` and run with `node apps/text/jobs/my-job.js`.
 **Design**:
 
 - **[The Algorithm (UCAR)](docs/algorithm.md)** — the specification: definitions and rules of the machine
-- **[Architecture](docs/architecture.md)** — how the machine is built: the layers, the core's structure, the frame step, persistence
-- **Worked cases** — [the alternation](docs/algorithm-xy.md), [tap](docs/algorithm-loop.md),
-  [stocks](docs/algorithm-stocks.md), [MNIST](docs/algorithm-mnist.md), [text](docs/algorithm-text.md)
-- **[Remarks](docs/algorithm-remarks.md)** — the reasoning behind the rules
-- **[Hippocampus Design](docs/hippocampus.md)** — design for the hippocampal region (long-term memory, thinking,
+- **[Code Architecture](docs/code-architecture.md)** — how the machine is built: the layers, `Brain` / `Board` / `Thalamus` flows, the frame step, persistence
+- **Worked cases** — [the alternation](docs/examples/algorithm-xy.md), [tap](docs/examples/algorithm-loop.md),
+  [stocks](docs/examples/algorithm-stocks.md), [MNIST](docs/examples/algorithm-mnist.md), [text](docs/examples/algorithm-text.md)
+- **[Remarks](docs/algorithm-remarks.md)** — the theorems and reasoning behind the rules
+- **[Generalization Proposal](docs/proposals/generalization.md)** — Version 3 design for variables, scaling, and emergent hierarchy (building on [phases.md](docs/proposals/phases.md))
+- **[Hippocampus Design](docs/proposals/hippocampus.md)** — Version 4 design for the hippocampal region (long-term memory, thinking,
   metacognition)
 - **[Future Work](docs/future-work.md)** — Python bindings, MPI distribution, and other planned work
 - **[Prior Art](docs/prior-art.md)** — related work
@@ -295,8 +295,8 @@ The brain runs entirely in-memory. Two labeled save/load pairs snapshot it and r
 
 | Pair | What it persists | Storage path |
 |------|-----------------|--------------|
-| `--save-brain` / `--load-brain` | The neurons, their histories and connections, the dictionary, and the channels | `<jobDir>/backups/<label>/` |
-| `--save-context` / `--load-context` | The board: the open activations and what the brain keeps about them | `<jobDir>/contexts/<label>/` |
+| `--save-brain` / `--load-brain` | The neurons, their owned functions, their `H` observations (neighborhoods + rewards), and the channels | `<jobDir>/backups/<label>/` |
+| `--save-context` / `--load-context` | The board: the open activations, active edges, window origin, and pending weak predictions | `<jobDir>/contexts/<label>/` |
 
 `<jobDir>` is the job file's folder, then a folder named after the job file: for `apps/mnist/jobs/test.js`,
 `apps/mnist/jobs/test/`.
@@ -309,7 +309,7 @@ node apps/mnist/jobs/test.js --image-size 14 --save-brain mnist14
 node apps/mnist/jobs/test.js --image-size 14 --load-brain mnist14 --disable-learning --test-data
 ```
 
-Each save is a folder of CSVs under the label you choose.
+Each save is a folder containing `brain.json` (or `context.json`) under the label you choose.
 
 For MySQL-based analysis tooling — bulk-loading a backup into a queryable database
 or exporting MySQL state back to a backup folder — see the [`apps/db`](apps/db)

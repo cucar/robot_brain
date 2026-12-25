@@ -1,5 +1,5 @@
 /**
- * The alternation (docs/algorithm-xy.md): a letter channel over time alone, a pair of letters alternating for a
+ * The alternation (docs/examples/algorithm-xy.md): a letter channel over time alone, a pair of letters alternating for a
  * stretch. Each frame prints the letter, what the brain had said for it, what stands on the apex, what is still open
  * from before, and the dictionary as it changes; at the end, how many it said right and the dictionary.
  *

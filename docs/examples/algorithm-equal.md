@@ -1,6 +1,6 @@
 # If equal, the third, else the fourth, as a machine that could be built
 
-A worked case for [algorithm.md](algorithm.md): a machine that is shown four digits `a, b, c, d` in one frame, is
+A worked case for [algorithm.md](../algorithm.md): a machine that is shown four digits `a, b, c, d` in one frame, is
 asked, and answers `c` where `a` and `b` are the same digit and `d` where they are not,
 `f(a, b, c, d) = a == b ? c : d`, written out neuron by neuron. Nothing here is normative, and the machine is
 shown running: its dictionary and its connections are as listed, and its histories already hold requests like

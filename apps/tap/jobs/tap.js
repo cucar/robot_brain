@@ -1,5 +1,5 @@
 /**
- * Tap while go, then done (docs/algorithm-loop.md): one channel over time alone, an event dimension `cue` (go, stop)
+ * Tap while go, then done (docs/examples/algorithm-loop.md): one channel over time alone, an event dimension `cue` (go, stop)
  * and an action dimension `act` (tap, done).
  * A stretch: go in frames 0, 1 and 2, stop in frame 3, no cue after.
  * Teaching: the world runs tap itself in frames 1, 2 and 3 and done in frame 4, each rewarded.

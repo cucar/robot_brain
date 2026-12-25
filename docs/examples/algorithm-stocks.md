@@ -1,6 +1,6 @@
 # Prices and a position
 
-A worked case for [algorithm.md](algorithm.md): a price channel per instrument, an action that says whether to
+A worked case for [algorithm.md](../algorithm.md): a price channel per instrument, an action that says whether to
 own it, a world that shows the right answer wherever the machine has none, and a reward that names the frames
 a position was held. Nothing here is normative. It follows the definitions through what a price neuron sees,
 what forms over frames, and how a position comes to be taken, and then through one run in full: a six-bar

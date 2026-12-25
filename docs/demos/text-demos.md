@@ -54,7 +54,7 @@ Each runs in under a second.
 ## The alternation
 
 The letters x and y alternating, a letter a frame, on a channel of 26 letters (the worked case of
-[algorithm-xy.md](algorithm-xy.md)). Each frame prints the letter, what the brain had said for it, what stands on the
+[algorithm-xy.md](../examples/algorithm-xy.md)). Each frame prints the letter, what the brain had said for it, what stands on the
 apex, and the dictionary as it changes.
 
 ```bash
@@ -71,4 +71,4 @@ recognition: 1 function(s): #26(cycle): #23@p0(l0)→#24@p1(l0)[+1] ; #24@p1(l0)
 30 of 30 said right, none wrong, with one function at the end: a cycle over the two letters, the dictionary's last
 change at frame 7.
 
-The short texts and the alternation are benchmarks (see [Benchmarks](../README.md#benchmarks)).
+The short texts and the alternation are benchmarks (see [Benchmarks](../../README.md#benchmarks)).

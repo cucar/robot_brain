@@ -1,15 +1,15 @@
 /**
  * Phases: one function for every line, one for every corner, one rule for every curve. The working companion
- * of algorithm-phases.md, in one file with no dependencies.
+ * of phases.md, in one file with no dependencies.
  *
- *   node docs/algorithm-phases.js           opens the visual in a browser, served from this machine alone
- *   node docs/algorithm-phases.js check     re-runs every whole-number check the document quotes
- *   node docs/algorithm-phases.js brain     shows lines, corners, circles and a face to today's brain (libs/node
+ *   node docs/proposals/phases.js           opens the visual in a browser, served from this machine alone
+ *   node docs/proposals/phases.js check     re-runs every whole-number check the document quotes
+ *   node docs/proposals/phases.js brain     shows lines, corners, circles and a face to today's brain (libs/node
  *                                           has to be built)
- *   node docs/algorithm-phases.js lines     shows a line at every slope of a 14 by 14 grid to the brain with
+ *   node docs/proposals/phases.js lines     shows a line at every slope of a 14 by 14 grid to the brain with
  *                                           variables on, and prints the two functions it ends with and each line
  *                                           as one call (--brief leaves out the row for each line)
- *   <script src="algorithm-phases.js">      in any page: builds the visual in the element with id "phases",
+ *   <script src="phases.js">                in any page: builds the visual in the element with id "phases",
  *                                           or in the body when there is none
  *
  * Everything works in whole numbers: no angle, no sine and no rounding takes part in drawing a line, an arc or
@@ -747,7 +747,7 @@ font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--i
 
 	const HTML = `
 <h1>Phases: lines, corners and curves in whole numbers</h1>
-<p>The pictures that go with <code>docs/algorithm-phases.md</code>. Every line, arc and circle here is drawn and read back from its pixels with whole numbers alone, and every oval is drawn with them.</p>
+<p>The pictures that go with <code>docs/proposals/phases.md</code>. Every line, arc and circle here is drawn and read back from its pixels with whole numbers alone, and every oval is drawn with them.</p>
 
 <h2>1. A line, turned one notch at a time</h2>
 <p>A call of <code>line(X, laps, phase)</code>. The phase is <code>k + a/b</code>: of every <code>b</code> steps, <code>a</code> go in direction <code>k + 1</code> and the rest in direction <code>k</code>. Turning takes the next fraction. Press Play and watch which pixels move.</p>
@@ -2005,7 +2005,7 @@ ${controls('k', 'Steps in the pair', 2, 9, 6)}
 	/** The Brain class of libs/node, or null with the reason printed. */
 	async function loadBrain() {
 		const path = await import('node:path'), url = await import('node:url'), fs = await import('node:fs');
-		const lib = path.resolve(path.dirname(path.resolve(process.argv[1])), '..', 'libs', 'node', 'index.js');
+		const lib = path.resolve(path.dirname(path.resolve(process.argv[1])), '..', '..', 'libs', 'node', 'index.js');
 		if (!fs.existsSync(lib)) { console.log('libs/node/index.js was not found. Build the brain first.'); return null; }
 		try { return (await import(url.pathToFileURL(lib).href)).Brain; }
 		catch (e) { console.log('The brain could not be loaded: ' + e.message + '\nBuild libs/node first.'); return null; }
@@ -2222,11 +2222,11 @@ ${controls('k', 'Steps in the pair', 2, 9, 6)}
 		const http = await import('node:http'), fs = await import('node:fs'), path = await import('node:path'), child = await import('node:child_process');
 		const file = path.resolve(process.argv[1]);
 		const page = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-			+ '<title>Phases: lines, corners and curves in whole numbers</title></head><body><script src="/algorithm-phases.js"></' + 'script></body></html>';
+			+ '<title>Phases: lines, corners and curves in whole numbers</title></head><body><script src="/phases.js"></' + 'script></body></html>';
 		const server = http.createServer((req, res) => {
 			const where = (req.url || '/').split('?')[0];
 			if (where === '/') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); res.end(page); }
-			else if (where === '/algorithm-phases.js') { res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }); res.end(fs.readFileSync(file)); }
+			else if (where === '/phases.js') { res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }); res.end(fs.readFileSync(file)); }
 			else { res.writeHead(404); res.end(); }
 		});
 		server.on('error', e => { if (e.code === 'EADDRINUSE') server.listen(0, '127.0.0.1'); else throw e; });
@@ -2258,7 +2258,7 @@ ${controls('k', 'Steps in the pair', 2, 9, 6)}
 			else if (mode === 'brain') runBrain().catch(failed);
 			else if (mode === 'lines') runLines(args.includes('--brief')).catch(failed);
 			else if (mode === 'show') serve(!args.includes('--no-open')).catch(failed);
-			else console.log('Usage: node docs/algorithm-phases.js [show | check | brain | lines] [--no-open] [--brief]');
+			else console.log('Usage: node docs/proposals/phases.js [show | check | brain | lines] [--no-open] [--brief]');
 		}
 	}
 })();

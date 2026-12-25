@@ -28,17 +28,15 @@ and time, and every remaining active edge touching a covered activation is **lif
 pushing the call onto that end's stack; edges whose both ends are covered by the same call are absorbed off the
 board into the call's observation. Each node bead of a function has a permanent monotonic **phase** (`phase_id`), and
 an advancing cycle's call tracks its **lap**, **step**, and **stretch**. A function's **relation** matches board
-edges by top-of-stack gate and symmetric stack error fit. Where a function is general it leaves a **variable**, a
-node whose neuron changes from one occurrence to the next and is filled by what stands there. The interneurons
-are nodes like any other, so functions compose hierarchically over their calls, and the dictionary is a hierarchy
-of named threads and loops.
+edges by top-of-stack gate and symmetric stack error fit. The interneurons are nodes like any other, so functions
+compose hierarchically over their calls, and the dictionary is a hierarchy of named threads and loops.
 
 **A function is a procedure in a very small language.** Its instructions are the base symbols, each at a
-position in space and time; a line may call another procedure at a position; a variable is bound where it is
-first read and tested where it is read again; a cycle is a goto to a line already read, run while its test
-holds. There is no return value: a procedure's effect is what it expands to, and what follows it is held outside
-the function's definition, as reward outcomes inside its neuron's observations (D18, D25). Recognition matches
-along the thread from any matched relation, and expansion walks it in either direction from any phase.
+position in space and time; a line may call another procedure at a position; a cycle is a goto to a line already
+read, run while its test holds. There is no return value: a procedure's effect is what it expands to, and what
+follows it is held outside the function's definition, as reward outcomes inside its neuron's observations (D18,
+D25). Recognition matches along the thread from any matched relation, and expansion walks it in either direction
+from any phase.
 
 What no function covers is the **apex**: the machine's state on the board, the situation it is in, and the set
 that infers the frame to come. Every neuron's history is a bounded ring of `H` **observations**, each holding
@@ -99,8 +97,8 @@ dimension and casts one equal vote per action. The action with the highest unwei
 If every candidate is negative, dynamic exploration picks the first untried action (R47, R37). In each event
 dimension, the event with the largest voter share wins, and reward is not read. That is the whole of it: **act on
 the best normalized estimate you hold, for the situation you are actually in.** *(Higher-level interneuron
-inference, expansion, and matching — §7.2 and §8.1–§8.3 — are still under construction, alongside scaling
-relations and variables.)*
+inference, expansion, and matching — §7.2 and §8.1–§8.3 — are still under construction. Generalization via
+variables and scaling relations is proposed separately in [proposals/generalization.md](proposals/generalization.md).)*
 
 **Inference does not inhibit.** What is inferred covers nothing. Only a call recognized at the present covers, and
 only what has happened (D54, R40). An action is chosen by observation rewards, never by a function: a function
@@ -212,7 +210,7 @@ infers forward, expands down to base symbols, and outputs one winner per dimensi
 the relations they saw, the machine holds the dictionary and the board of the frame, and every cost in the
 design is the number of edges it would take to state the graph of the run with the functions as they stand
 (D12, D13). The cost is how the machine compares one way of covering the board with another, and it is never
-computed as a whole (§3.12).
+computed as a whole (§3.11).
 
 **It has two capacities, both the hardware's.** Its **precision** `P` is the range of one number: every id and
 offset it holds is a number below `P`. Its **neuron capacity** `N` is the neurons it holds, fewer than `P`,
@@ -347,16 +345,15 @@ assumes for anything no node states.
 > through what it expands to (R40).
 >
 > **An interneuron is as strong as what it covers.** An accepted function's interneuron is strong when any
-> activation it covers or binds is strong, and weak when every one of them is: a situation made entirely of
-> inferred inputs is inferred.
+> activation it covers is strong, and weak when every one of them is: a situation made entirely of inferred inputs
+> is inferred.
 
 > **D37 — Call.** One activation of a call neuron (D48), together with its covered child activations (`covers`),
-> its bounds `lo..=hi`, its tip `phase_id` / `lap` / `step`, its `stretch = covers.len().max(1)`, and its
-> **arguments** (bound variables, D10, D38). It is made in one of two ways: **Recognized** when election accepts a
-> fit (R24), firing as strong as what it covers (D40, D53); or **Inferred** *(under construction)* when an
-> observation outcome names the call neuron at a `phase_id` and offset and expansion reads it weakly (R36, R28). A
-> call carries no `FuncId`, costs nothing of its own (D13), and stays alive while at least one covered position
-> remains inside the board window (D9).
+> its bounds `lo..=hi`, its tip `phase_id` / `lap` / `step`, and its `stretch = covers.len().max(1)`. It is made
+> in one of two ways: **Recognized** when election accepts a fit (R24), firing as strong as what it covers (D40,
+> D53); or **Inferred** *(under construction)* when an observation outcome names the call neuron at a `phase_id`
+> and offset and expansion reads it weakly (R36, R28). A call carries no `FuncId`, costs nothing of its own (D13),
+> and stays alive while at least one covered position remains inside the board window (D9).
 
 **A function is recognized or inferred, and both kinds of member take part in both.** Recognized, a function says
 that its events stood and its actions ran. Inferred, it is expanded (R28): its actions stand inferred as the
@@ -437,9 +434,6 @@ what was done together.
 > this frame and its 9 neighbors in the frame before. As later frames create new edges touching an activation still
 > on the board, those edges append to its `Observation.edges` so both past and future edges are visible in history
 > (D18).
->
-> **An activation bound in a variable is a neighbor like any other** (D10): the neuron that stood, at its own
-> position. Which variable it stood in is the call's business, not the neighbor's.
 
 > **D34 — Relation vs. Board `Edge`.** The design strictly separates concrete board observations from function
 > definitions:
@@ -449,7 +443,8 @@ what was done together.
 >   `EdgeStackFrame { act, phase_id, lap, step, proportion: Option<f32> }` from bottom (base) to top. When copied
 >   into a neuron's `Observation`, `act` is replaced by `neuron_id` so history outlives the board. `stretch` is never
 >   stored on edges or in history (`proportion` is `Some(step / (stretch - 1))` for completed spatial calls, `None`
->   for live unfolding calls in time, kept ready for future non-static/variable generalization).
+>   for live unfolding calls in time, kept ready for future generalization; see
+>   [proposals/generalization.md](proposals/generalization.md)).
 > - **Function `Relation` (`FuncRelation`, inside a `FuncDef`):** A directed link along a function's thread carrying
 >   a local monotonic `rel_id: RelId`, a direction-only `offset ∈ {-1, 0, +1}^d` oriented along `end_a → end_b`, and
 >   two stacks (`end_a`, `end_b`) of `RelStackFrame`. In the **Static** baseline, every `RelStackFrame` holds
@@ -495,8 +490,8 @@ what was done together.
 > `error` as partial miss) and, once covered by an elected Call, leaves the board exclusively (cannot be claimed by
 > another function). An edge with `error >= 0.5` is refused as a miss and stays uncovered on the board.
 >
-> *(Under construction: non-static relation generalization—such as `Scaling` proportions with median geometric
-> cartoonization and `Periodic` / lap-variable refactoring—will layer onto `RelStackFrame` alongside variables.)*
+> *(Proposed separately: non-static relation generalization—scaling ratios and variables—lives in
+> [proposals/generalization.md](proposals/generalization.md).)*
 
 > **D11 — Identity.** A neuron's identity is its type alone, a base symbol or an interneuron's id (D2), so
 > nothing about where it occurred is part of it. **The same shape at two positions is two activations of one
@@ -604,70 +599,11 @@ once each. The board is the graph of the frame as it stands, with the calls stan
 > by `H`, D18); a function is a durable structural claim owned by an interneuron. What followed an activation lives
 > in its `Observation`'s rewards (D25), never inside the function's definition.
 >
-> **A function is a procedure.** Read as code, its fixed beads are instructions, its variables are assignments
-> (D41, D44), and a loop is a goto back to its first bead while its closing relation holds (D54). Straight-line
-> threads and pure loops live inside one function; branches and multi-loop programs compose hierarchically over
-> calls.
+> **A function is a procedure.** Read as code, its beads are instructions and a loop is a goto back to its first
+> bead while its closing relation holds (D54). Straight-line threads and pure loops live inside one function;
+> branches and multi-loop programs compose hierarchically over calls.
 >
 > **In the dictionary it costs `m + 1`:** its `m` relations (`1` each) plus `1` for its interneuron entry (D13).
-
-**A function's body is its relations, and the nodes they name.** Some nodes are fixed, a particular neuron;
-some are **variables**, nodes where the function is general. A variable is a hole in the graph: it names the
-position and leaves open what stands in it. What stands in a variable on one occasion is the variable's **value**,
-and the values of a call's variables are its arguments (D37). A variable exists only inside a function, is
-never fit alone, and promotes no interneuron: what stands in it stays on the apex, bound (D10).
-
-> **D38 — Variables.** A variable is an open node: a node of a function that leaves open which neuron stands at
-> its position. The machine makes variables, never a neuron (R52): a variable says what is general across several
-> functions, which no one activation shows. It is of one of two types, closed in opposite ways:
->
-> | Variable | In the dictionary, once | In the call, each time | Closed on |
-> |---|---|---|---|
-> | a class (D41) | which class, and the class's members | the member that stood, one number | its members: a neuron that is not a member does not fit, and any function may use the class at any node |
-> | a parameter (D44) | the node, open | the neuron that stood, one number | nothing: any neuron fits, seen before or not |
->
-> **A variable is one node, like any node.** Where the same thing has to stand at two positions, the function says
-> so the way it says anything twice: the node is reached again, by a cycle (D15). So a parameter is listed at
-> most twice, the second time as the node that closes the cycle, and the fit reads it as many times as the
-> cycle runs: `a` after `P` and `P` after `a` is `P a P a …` for as long as it holds. Nothing ties positions but
-> the graph.
->
-> **A function holds nothing but its nodes and relations**: no branch, no loop but a cycle. What branches is
-> which function fires; what loops is the frame; what a variable held is on the apex, bound beside the call
-> neuron. On every occasion it is priced as part of the call (D12, D22).
-
-> **D41 — Class.** A set of neurons the dictionary holds, its **members**, and nothing else: **one of these
-> stands here**. In the dictionary it costs nothing (D13). A function has it at a node as a variable
-> (D38); several functions may have one class, and a function may have one class at several nodes, a member
-> bound at each. Members stand for one another: two neurons that have stood together where the class is
-> used are never both members.
->
-> **Its value**, at a node, is the member that stood there, which stays on the apex, bound (D10). Where no
-> member stands at a node the class is at, that node's relations did not come true (D22), and the variable does
-> not hold there.
->
-> **A class is not a neuron.** It is made by generalizing functions that differ at that node (R52). A neuron
-> joins it when it stands at the node in an occurrence where the rest of a function using the class holds, and
-> leaves when that no longer recurs in the histories (R18). So what is
-> learned about a member at one position holds at every other. A class is deleted when no function has it, or when
-> it is left with one member, which is an ordinary fixed node.
-
-> **D44 — Parameter.** An open node of one function that any neuron may fill: **whatever stands here**. Beside
-> it the function keeps its **members**, the neurons that have stood there within the window. The list is a
-> record and not a condition. It says nothing about what may stand, and it prices nothing (D13).
->
-> **Its value** is the neuron that stood at the node. It stays on the apex, bound (D10). Where the node is
-> reached again by a cycle and holds something else, the value is the neuron that stood the first time, and the
-> relation that reached it again did not come true (D22).
->
-> **It is open on its members and closed on where.** Any neuron fits, seen before or not: a thing that comes for
-> the first time is the parameter's value the first time, and is a member from then on. It is made by
-> generalizing functions that differ at that node (R52).
->
-> **Bound from what has happened, expanded at what has not.** When an inferred call is expanded with no argument
-> for a parameter (R28), and the node is reached once in frames that have happened and again in frames to come,
-> it takes its value from what stood the first time and expands to it the second. That is how a value is carried
-> forward in time, and it is the whole of copying.
 
 ## 3.7 Interneurons
 
@@ -681,7 +617,7 @@ never fit alone, and promotes no interneuron: what stands in it stays on the ape
 > extends a live call via Self-Stripping (D34)—including when a covered advancing cycle extends inside its
 > parent—the same call extends in place. Its `step`, `lap`, `stretch`, bounds `lo..=hi` (and covering ancestors'
 > bounds), and `Observation.inner` update without spawning a second call (D18). The call costs nothing of its own;
-> only its failures, partial errors, and bindings cost (D13).
+> only its failures and partial errors cost (D13).
 
 An interneuron is not an event or an action, though what it stands for may be either. Nothing in the pricing reads
 where it stands.
@@ -701,8 +637,6 @@ machine's `N` neurons is free, no new function is created (R16, R50).
 > | a function (`FuncDef`) | `rels` | `VecDeque<FuncRelation>`: continuous thread of relations (`rel_id`, direction-only `offset`, `end_a`/`end_b` `RelStackFrame` stacks, D34) | one per relation |
 > | | `phases` | `VecDeque<PhaseId>`: monotonic `phase_id` per bead (never reused, never renumbered) | nothing |
 > | | `is_cycle` | whether `rels.back().end_b` closes back onto `phases.front()` | nothing |
-> | | open nodes & members | which beads are variables (class id or parameter) and parameter member records (D38, D44) | nothing |
-> | a class | members | its member neurons, by id (D41) | nothing |
 >
 > **Two lightweight reverse indexes live on participating neurons** (rebuilt directly from `FuncDef.rels`, so they
 > cost nothing):
@@ -713,16 +647,14 @@ machine's `N` neurons is free, no new function is created (R16, R50).
 >   this neuron (at top level or lower in a stack), driving learning `Leave`/Cut-Split checks on non-firing functions,
 >   Inline-Merge stack updates, and `R38` decommissioning cascades.
 >
-> So a function of `m` relations costs `m + 1`, whatever its beads, and variables/indexes cost nothing.
+> So a function of `m` relations costs `m + 1`, whatever its beads, and indexes cost nothing.
 
-> **D36 — Interneuron index & uniqueness.** The neuron-owned dictionary (D56) is reached four ways:
+> **D36 — Interneuron index & uniqueness.** The neuron-owned dictionary (D56) is reached two ways:
 >
 > | By | Reaches |
 > |---|---|
 > | an interneuron id | its owned `FuncDef` (`Neuron.def`), directly on the `Neuron` |
 > | `(neuron_a, neuron_b, offset)` via `listeners` | every interneuron holding a relation with those top neurons and offset, serving both Finding (R53) and uniqueness (checking the few listed interneurons' `FuncDef.rels` before `Create`—no separate `exact_rels` map) |
-> | `(neuron, ?, offset)` / `(?, neuron, offset)` | every interneuron holding a relation with that neuron at one end and a variable at the other (D38) |
-> | what an interneuron stands for | functions of the same shape, for generalizing (R52) |
 >
 > **One interneuron, one function.** Every function owns a single interneuron from creation, so a Call needs only
 > `neuron` and `phase_id` (no `FuncId` and no `def_idx`). Redundant hierarchical wrappers are flattened by
@@ -736,10 +668,9 @@ machine's `N` neurons is free, no new function is created (R16, R50).
 through the neuron interface (§4.1); no Call activation stores a `FuncId` or copies a `FuncDef`.
 
 > **D48 — Call neuron.** A function's interneuron: allocated at function creation (R16, R50). It owns its
-> `FuncDef`, fires once per accepted fit covering its fixed beads immediately (D24) while leaving bound variable
-> activations on the apex (D10), and holds its own `history` (`H` `Observation`s of neighborhoods + rewards),
-> `hist_index`, and `inner_index` like any neuron. Its reward outcomes are keyed by `phase_id` (independent of
-> `lap`, D25).
+> `FuncDef`, fires once per accepted fit covering its beads immediately (D24), and holds its own `history` (`H`
+> `Observation`s of neighborhoods + rewards), `hist_index`, and `inner_index` like any neuron. Its reward outcomes
+> are keyed by `phase_id` (independent of `lap`, D25).
 
 ## 3.8 Apex
 
@@ -762,8 +693,8 @@ through the neuron interface (§4.1); no Call activation stores a `FuncId` or co
 > uncovered activation and every active `Edge` (D55). The apex of the frame is what remains uncovered once learning
 > finishes.
 
-> **D10 — Inhibition.** A call that covers an activation as a fixed bead does three things to it immediately, in
-> both space and time (D24):
+> **D10 — Inhibition.** A call that covers an activation does three things to it immediately, in both space and
+> time (D24):
 > 1. **Takes it out of the cost and lifts its edges in place:** every matched edge leaves the board; any active
 >    edge whose both ends are covered by the same call is absorbed off the board into `Observation.absorbed` (D55);
 >    every remaining outside active edge has the call pushed onto that end's stack **in place**, keeping its exact
@@ -789,34 +720,28 @@ through the neuron interface (§4.1); no Call activation stores a `FuncId` or co
 > neuron dimension if no covering call over it has any recorded `Observation` outcomes for `f + 1` in that
 > dimension (D24, R48)—for example, when a newly allocated interneuron fires for the first time before any action
 > has run after it.
->
-> **Bound is half covered.** An activation standing in a variable of an accepted function (D38) is **bound**.
-> The call covers the relations to it; its binding is one edge paid with the call (D12, D13). It stays on the
-> apex, it is heard, and it connects to what follows. A call hides what is fixed and leaves visible what varies.
 
 ## 3.9 Costs
 
 > **D12 — Cost of the graph.** What it takes to state the graph of the run as it stands on the apex, with the
 > accepted calls standing for what they cover: every edge between activations on the apex, the calls among
 > them. Nothing joins a node to the graph but its edges, and a node costs nothing of its own, base or call: a
-> base node its neuron related to nothing has no part in the cost, and neither has a call with no failure and
-> no binding.
+> base node its neuron related to nothing has no part in the cost, and neither has a call with no failure.
 >
 > | On the apex | Costs |
 > |---|---|
 > | a bare activation | nothing of its own |
 > | an active edge between two activations on the apex | `1` |
-> | a call | nothing for the activation; `1` for each relation of its function that did not come true; `error` for each relation matched with stack error `< 0.5` (D34); and `1` for each bound variable argument |
-> | an activation bound in a variable | nothing of its own: its binding is paid with the call, and the relations the function fixes are the call's |
+> | a call | nothing for the activation; `1` for each relation of its function that did not come true; `error` for each relation matched with stack error `< 0.5` (D34) |
 >
 > **What a call takes out of the board** is the active edges its matched relations landed on (plus any internal
-> edges between its covered activations, absorbed into `Observation.absorbed`, D55), and the fixed activations they
+> edges between its covered activations, absorbed into `Observation.absorbed`, D55), and the activations they
 > joined, which it covers immediately. Every remaining outside active edge lifts onto the call in place (D10, D55).
 > The call adds nothing of its own.
 
 **A call pays its differences and nothing else.** The function's relations are in the dictionary. Each call
-pays for which of its relations did not come true and for what it binds. What the relations fix is not paid
-again: the offsets among the nodes they join.
+pays for which of its relations did not come true (and any partial stack errors). What the relations fix is not
+paid again: the offsets among the nodes they join.
 
 **A failure is a relation that did not come true.** It is paid with the call, one edge. Whatever stood
 where the relation said is on the apex, uncovered, with its own relations. So a wrong neuron costs the failure
@@ -837,9 +762,6 @@ is a vote that did not run (R32).
 **It holds nothing about the search either.** Strengths, fits, estimates and worths are the machine's and
 the neurons' and enter no cost, because expanding an apex neuron needs the functions and nothing else.
 
-**It holds the bindings.** What stands in a variable stays on the apex, bound, the edge from it to the call
-paid with the call (D13), and expansion puts it back at its node (R28).
-
 **Two runs that differ only in where things stand cost the same.** The graph has no coordinates, so a shape at
 one position and the same shape at another cost the same, and nothing in the costs reads a coordinate
 (D11).
@@ -848,20 +770,18 @@ one position and the same shape at another cost the same, and nothing in the cos
 > being one (D55, D34): how many it takes to state a piece of the graph, over the fields the dictionary holds
 > (D56). Nothing is stored for it; the
 > cost is how the machine compares choices. Every edge costs the same, `1`, and a name costs nothing: a node
-> is in the graph through its edges, and a pose is a name (D8). Three things cost on the apex: a relation
-> standing there; a failure, a relation of the function that did not come true where its call stands; and a
-> binding, the edge from a bound activation to the call it is an argument of. A call is a node like any other:
-> it is in the graph through its edges and costs nothing of its own, whatever it covers (D53). In the
-> dictionary a function costs its relations and one edge more, for its entry: the edge the dictionary holds it
-> by (D56). So one function of two relations costs less than two functions of one.
+> is in the graph through its edges, and a pose is a name (D8). Two things cost on the apex: a relation
+> standing there; and a failure (or partial stack error), a relation of the function that did not come true where
+> its call stands. A call is a node like any other: it is in the graph through its edges and costs nothing of its
+> own, whatever it covers (D53). In the dictionary a function costs its relations and one edge more, for its entry:
+> the edge the dictionary holds it by (D56). So one function of two relations costs less than two functions of one.
 >
 > | What | Edges |
 > |---|---|
 > | a bare activation on the apex | nothing of its own |
 > | a relation on the apex | `1` |
-> | a call on the apex | one per relation that did not come true, one per argument; nothing for itself (D12) |
+> | a call on the apex | one per relation that did not come true (and `error` per partial stack match); nothing for itself (D12) |
 > | a function in the dictionary, of `m` relations | `m + 1`: its relations, and one for its entry (D56) |
-> | a class or a parameter, in the dictionary | nothing |
 
 The precision `P` and the neuron capacity `N` are the hardware's (§3), not prices. Neither enters a cost. They
 set what can exist: how many neurons there are to allocate (R16), and how far an offset can reach.
@@ -871,8 +791,8 @@ the same thing two ways, A less B, and nothing else: a piece of the graph stated
 function (D22), a relation paid on the apex at every occurrence against held in the dictionary once (D57).
 Nothing is priced that is not in A and left out of B.
 
-**Covering an activation saves exactly what it cost.** A fixed node that came true saves the relations the
-function fixes at it. A variable that came true saves them too, and its binding is paid with the call.
+**Covering an activation saves exactly what it cost.** A node that came true saves the relations the function
+fixes at it.
 
 **Nothing about frequency enters a price.** A symbol costs the same however often it occurs. How often it
 occurs is what the worth measures (D57).
@@ -882,8 +802,7 @@ occurs is what the worth measures (D57).
 > **D54 — Fit (Strict `matches > misses` everywhere in Space & Time).** A function fits where stating what it names
 > through it costs less than stating it bare: **`matches > misses`** (strictly positive net savings, D22).
 > - **`matches`** = `Σ(1 - error)` over its matched board edges (each passing D34's hard gate and `error < 0.5`).
-> - **`misses`** = `Σ(error)` on matched edges + `1.0` for each unmatched relation in `FuncDef.rels` (+ `1.0` per
->   bound variable argument).
+> - **`misses`** = `Σ(error)` on matched edges + `1.0` for each unmatched relation in `FuncDef.rels`.
 >
 > **No half-lap cycle exception and no eager 1-edge temporal firing.** Strict `D54` (`matches > misses`) applies
 > identically to space, time, open threads, closed shapes, and advancing cycles:
@@ -908,20 +827,20 @@ occurs is what the worth measures (D57).
 >   Fitting continues round `lap = 0, 1, 2, …` in space (or extends frame by frame in time via Self-Stripping) while
 >   consecutive edges match, stopping cleanly when the streak ends (stopping after ≥1 full lap is not a miss).
 >
-> **Coming true.** Each relation of a function matches an active board edge where the hard gate (D34) passes,
-> `error < 0.5`, and the far activation matches what the bead admits (fixed neuron, class member D41, or parameter
-> D44). Competing fits over the same active edges are all measured, and Greedy Election picks among them (D28, R24).
+> **Coming true.** Each relation of a function matches an active board edge where the hard gate (D34) passes and
+> `error < 0.5`. Competing fits over the same active edges are all measured, and Greedy Election picks among them
+> (D28, R24).
 
 > **D22 — Savings.** What one fit saves on the board: **`matches - misses`**, where `matches = Σ(1 - error)` over
-> matched board edges (D34, D54) and `misses = Σ(error) + unmatched_rels + bindings` (D12). A fit is eligible iff
+> matched board edges (D34, D54) and `misses = Σ(error) + unmatched_rels` (D12). A fit is eligible iff
 > `matches > misses` (`savings > 0`).
 >
 > **A call's cost stays with the call.** What a call covers leaves the board exclusively: matched edges are covered
 > and removed, other active edges between covered activations are absorbed into `Observation.absorbed`, and outside
 > active edges lift in place onto the call (D55).
 
-**What a function's call stands in for is what it covers** (`matches`); what it pays is its errors, misses, and
-bindings (`misses`). An activation the fit does not cover cancels from both sides.
+**What a function's call stands in for is what it covers** (`matches`); what it pays is its errors and misses
+(`misses`). An activation the fit does not cover cancels from both sides.
 
 > **D57 — Worth (Unified `inside + beside` over the function's `H` calls).** Grouping and lifecycle rules (R50,
 > R54, R18) read a relation's worth over the **function's own `H` calls** (the rows of its interneuron's `history`,
@@ -960,75 +879,26 @@ bindings (`misses`). An activation the fit does not cover cancels from both side
 >    - **(3) deterministic tie-break** (lowest/oldest `NeuronId`, then lowest `ActId`).
 >    *(Note: a same-channel tie-breaker before cross-channel, legacy R50, is kept out of the core rule and reserved
 >    as an optional benchmark toggle.)*
-> 3. **Cover immediately (1-to-1):** Accepting a fit immediately creates (or extends) its Call, marks every fixed
+> 3. **Cover immediately (1-to-1):** Accepting a fit immediately creates (or extends) its Call, marks every
 >    activation in `fit.covers` covered (at most 1 Call per activation in both space and time, D24), removes matched
 >    edges from the board, absorbs any other active edges whose both ends are covered by that Call into
 >    `Observation.absorbed`, and pushes the Call onto the stack of every remaining outside active edge **in place**
->    (D55). Bound variable activations stay on the apex (D10).
+>    (D55).
 > 4. **Invalidate & Repeat:** Any remaining candidate fit whose matched activation or edge was just covered is
 >    re-checked against the remaining board (or skipped if invalid). Repeat until no eligible fit remains.
 
-## 3.11 Generalizing
-
-> **R52 — Generalizing.** Two functions are compared as graphs, and the comparison is a fit of one onto the
-> other with the names ignored (D15, D31): grown from one relation of each with the same dimension and offset,
-> through the nodes the relations share, until every relation of each has landed on one of the other. Where
-> that holds, the two have the same shape, and their nodes are paired. What is compared is what each
-> interneuron stands for, its expansion to base symbols (D36), since two functions that stand for the same
-> shape may hold it through different calls.
->
-> For each pair of nodes:
->
-> - where both hold the same neuron, the node is fixed;
-> - where they differ, the node is a parameter where the two neurons have each stood there with nothing in
->   common but the position (D44), and a class whose members are the two neurons otherwise (D41).
->
-> The general function is a new function over base symbols, with those variables at those nodes and the shape's
-> relations. It **stands for** every function in the dictionary of its shape that holds, at each node, the
-> neuron it holds there or a neuron its variable takes there: the two it was read from, and every other that
-> differs from them only at those nodes.
->
-> **It is taken where it saves more than the functions it stands for save together.** What each saves is its
-> worth, read over the same histories (D57). At one activation the general function covers what one of them
-> covers and pays one binding for each variable besides (D13), so it saves less there than they do. It has
-> more activations than they have: every occasion one of them held, and every occasion its relations held
-> with a neuron at a variable's node that none of them holds there (D47). And it is one entry in the
-> dictionary where they are several. Where its worth is higher than their worths together, it joins the
-> dictionary and they leave it. Its one entry against their several is in that comparison (D13). Where its
-> worth is not higher, it is not made, and they stay (R54).
->
-> So a general function that saves nothing at an activation is never taken: one relation for one binding, or
-> two relations for two. A class fits only its members (D41), so a function over a class has no occasion the
-> functions it stands for do not have, and is taken only where the entries it saves outweigh its bindings.
->
-> **The comparison is made when an interneuron fires and the index gives a function of the same shape**
-> (D36), over the histories as they then stand. A general function that was not taken is compared again at
-> the next such activation. Where the dictionary already holds the general function, it is not made again. A
-> function grouped beside it that it stands for is taken like any function, and leaves the dictionary as soon
-> as its interneuron fires and the index gives the general function, which already stands for it. The general
-> function is held like any function: find reaches it through its open ends (R53), the election takes it
-> where it pays (R24), and its worth is read like any function's (D57).
->
-> **The pairing runs along the threads.** Two open threads of the same length are paired end-to-end (testing
-> forward and reversed orientation); two loops are paired from any bead round the loop, and the pairing that lands
-> every relation is taken. *(Under construction: variable/non-static refactoring R52 alongside scaling relations
-> and higher-level inference/expansion.)*
-
-Generalizing needs two functions to start from, each built on something that recurred. After that, a
-new thing fits the general function directly: any neuron for a parameter, and a member for a class.
-
-## 3.12 The objective
+## 3.11 The objective
 
 The cost of the run is the cost of two things (D13): the dictionary, every function's relations; and the
 graph of the run, its edges with the calls standing for what they cover. There is one reading of it. A call is
-its cost, what the call covers stands inside it, and what it bound stands beside it. A neuron above prices
+its cost, and what the call covers stands inside it. A neuron above prices
 an interneuron at what it cost below, so nothing is saved by naming it again and nothing is gained by pricing
 it twice. The election takes nodes off the frontier and puts
 a call standing for them (R22). Grouping and the moves do the same to the dictionary, one relation at a time (R50,
 R54). Nothing computes the total: every quantity the design uses is a **difference**, which is finite however
 long the run is.
 
-## 3.13 Parameters
+## 3.12 Parameters
 
 > **R4 — `H` is the only free algorithm parameter.** One algorithmic knob is the designer's to pick: `H`, the depth
 > of every neuron's `Observation` history (D18). Nothing else in the algorithm is a tunable threshold. The alphabet
@@ -1040,9 +910,7 @@ long the run is.
 A base neuron sees one position because that is where every longer distance comes from. A relation across a
 stretch is a chain of relations of one, each a function of its own or part of one, and the interneuron over the
 chain sees one position beyond it, so its relations span the stretch in one offset. Every distance the
-dictionary holds is built this way, level by level, and none is declared. Where a stretch is unpredictable
-in its middle, a variable has to form there before the stretch can be covered (R52), and that is
-the price of seeing one position: a deeper hierarchy, never a number nobody can derive.
+dictionary holds is built this way, level by level, and none is declared—never a number nobody can derive.
 
 # 4. Neuron
 
@@ -1102,8 +970,7 @@ A neuron is a symbol, and a type (D2). **The machine reaches a neuron through it
 
 ## 4.3 Relations
 
-**A neuron records concrete edge observations** (never typed as static, periodic, or scaling). What is general
-across neighbors is built by the machine (R52).
+**A neuron records concrete edge observations** (never typed as static, periodic, or scaling).
 
 > **D47 — Relation indexes (`hist_index` & `inner_index`).**
 > - `hist_index: HashMap<(NeuronId, Offset), Vec<RowSeq>>` indexes outside `edges` across the last `H` rows by top
@@ -1183,11 +1050,6 @@ The index follows the rows (D47).
 
 **An admitted row adds its relations.** Every neighbor in the row gives one relation: that neuron, at its offset
 from the activation (D6). The relation's strength goes up by one.
-
-**A bound neighbor gives worthless relations where its binding covered it.** A neighbor bound in a variable at a
-lower level costs nothing in each relation its binding covered, so that relation is marked: it holds a node and
-covers nothing (D10, D22). A relation to it that its binding left open costs an offset, and costs like any
-other.
 
 **An evicted row takes its relations away.** Each edge it held is removed from `hist_index` (and `inner_index` for
 Calls).
@@ -1269,8 +1131,7 @@ Time, no special priority for `offset_t == 0`).
 > **R53 — Finding.** Finding is O(1) per active `Edge`, with zero whole-dictionary scans:
 > 1. **Outgoing `listeners` lookup (bidirectional):** For each active `Edge` `(end_a, end_b, offset)` touching a
 >    newly activated node, look up `end_a.top.neuron.listeners[(end_b.top.neuron, +offset)]` AND
->    `end_b.top.neuron.listeners[(end_a.top.neuron, -offset)]` (plus open-variable listener entries when variables
->    D38 are enabled).
+>    `end_b.top.neuron.listeners[(end_a.top.neuron, -offset)]`.
 > 2. **Self-Stripping notification for live Calls (D34 — including under cover):** Whenever an active `Edge` has a
 >    live Call `C1` of interneuron `F` at `C1`'s tip—either at the top of one end's stack, or underneath covering
 >    parent(s) when `C1` is a live advancing cycle—notify **`F` itself** directly as a self-extension candidate (no
@@ -1291,7 +1152,7 @@ Time, no special priority for `offset_t == 0`).
 >    (stopping at the first missing edge on either side—never jumping across a gap). On an advancing cycle, once
 >    at least 1 full lap matches, continue round `lap = 0, 1, 2, …` in space while consecutive edges match.
 > 3. **Eligibility (`D54`):** A brand-new Call is eligible **only** if `matches > misses` (`Σ(1 - error) > Σ(error) +
->    unmatched + bindings`), where every matched edge satisfies `error < 0.5`. The same match reached from two of
+>    unmatched`), where every matched edge satisfies `error < 0.5`. The same match reached from two of
 >    its relations produces one fit.
 
 > **R50 — Grouping (`Join` & `Create`).**
@@ -1398,15 +1259,15 @@ Time, no special priority for `offset_t == 0`).
 > | | |
 > |---|---|
 > | `matches` | `Σ(1 - error)` over its matched active board `Edge`s (each passing D34's hard gate and `error < 0.5`) |
-> | `misses` | `Σ(error)` on matched edges + `1.0` per unmatched relation in `FuncDef.rels` + `1.0` per bound variable argument |
+> | `misses` | `Σ(error)` on matched edges + `1.0` per unmatched relation in `FuncDef.rels` |
 > | net savings | `matches - misses` (must be strictly `> 0` by D54) |
 >
 > **A fit is not charged for lifted edges.** Outside active edges touching covered activations lift in place onto
 > the new Call (D55) and are not charged against the fit's price.
 >
 > **An edge and its activations are covered exclusively (1-to-1).** Every matched edge leaves the board, every
-> fixed activation in `fit.covers` is covered immediately (at most 1 Call per activation in both space and time,
-> D24), and any other active edge whose both ends are covered by the Call is absorbed into `Observation.absorbed`
+> activation in `fit.covers` is covered immediately (at most 1 Call per activation in both space and time, D24),
+> and any other active edge whose both ends are covered by the Call is absorbed into `Observation.absorbed`
 > (D55). Any competing fit touching an already-covered activation or edge is re-evaluated or skipped (D28).
 
 **The election proposes nothing.** Every fit comes from Finding (R53) or from `Create` (R50). The election only
@@ -1431,11 +1292,11 @@ accepts or declines fits by `matches - misses`; it never edits a function.
 > - **Inhibition & apex:** Because 1 Call covers an activation immediately, **covered** and **inhibited** coincide:
 >   a covered activation leaves the apex immediately, stops recording new future reward outcomes after its final
 >   update on the frame of coverage (D10), and falls through to vote only if no Call over it has recorded outcomes in
->   a neuron dimension (R48). Bound variable activations remain on the apex (D10). *(Covered advancing cycles may
->   still extend in place inside their covering parent, D34.)*
+>   a neuron dimension (R48). *(Covered advancing cycles may still extend in place inside their covering parent,
+>   D34.)*
 
 > **R23 — Fits against the active board.** Covering takes effect inside Greedy Election as each fit is accepted
-> (D28). Because every fixed activation in `fit.covers` is covered immediately (1-call-per-activation), no later
+> (D28). Because every activation in `fit.covers` is covered immediately (1-call-per-activation), no later
 > fit in the round can land on a covered activation or edge. All newly elected Calls of a round are activated
 > **together in batch** once Election finishes lifting all their edges on both ends (R1), so peer Calls (such as
 > adjacent `#WhiteRow` and `#BlackRow`) see symmetric lifted edges when writing their `Observation`s.
@@ -1645,7 +1506,7 @@ activation covered before a reward arrives takes none of it; its covering call t
 ## 7.2 Higher-Level Inference (`R36`) *(Under Construction)*
 
 > *Note: Higher-level interneuron inference (`R36`), standing multi-frame plans (`R45`), inference expansion
-> (`R28`/`R30`), and plan matching (`R49`) are still under construction, alongside scaling relations and variables.*
+> (`R28`/`R30`), and plan matching (`R49`) are still under construction.*
 
 > **R36 — Inference.** An activation reads the outcomes in its neuron's `H` `Observation`s (D25), naming base
 > symbols or interneurons at offsets within the declared board window `(T, X, Y, …)` (D9).
@@ -1656,7 +1517,7 @@ activation covered before a reward arrives takes none of it; its covering call t
 > activation dimension from its position, as a neighbor is read (R28). An inference that names a base symbol infers
 > it there. One that names a call neuron infers a call there, in the phase it names, weak (D37), and the call's
 > function hangs from it (R28): its nodes at the frames back from it, every one carrying the count and estimate of
-> the outcome it came from, its parameters bound from what stands at their nodes where those have happened (D44).
+> the outcome it came from.
 > What its expansion puts at the frame ahead is what it proposes there, and the machine expands no more of it than
 > that (R45): at distance 1 the last thing a function reaches, at distance ten the one ten from its end, and the
 > first only when its completion stands its whole length ahead. An inference is proposed only where its match holds
@@ -1700,13 +1561,13 @@ learns of the outcome only what actually happened (R32).
 ## 8.2 Expansion *(Under Construction)*
 
 > **R28 — Expansion.** A neuron above the base is not yet anything in the base alphabet. Expanding it recovers
-> what its function covered and bound, down to base symbols.
+> what its function covered, down to base symbols.
 >
 > **A recognized call expands to what its fit landed on.** The machine holds, with every call on the board,
-> the activations its fit landed on and bound, credited or not (D9, R24). Expanding the call is reading them:
-> each landed activation that is an interneuron is expanded the same way, through what its own fit landed on,
-> and each bound activation is the argument, the neuron that stood there (D37). Nothing is read from the
-> dictionary, so a function that has changed since the call fired changes nothing about what the call expands to.
+> the activations its fit landed on, credited or not (D9, R24). Expanding the call is reading them: each landed
+> activation that is an interneuron is expanded the same way, through what its own fit landed on. Nothing is read
+> from the dictionary, so a function that has changed since the call fired changes nothing about what the call
+> expands to.
 >
 > **An inferred call expands through its function**, since it covers nothing yet (R36): its interneuron's `FuncDef`
 > (`Neuron.def`). Because `FuncDef.rels` is an origin-free continuous thread or loop (D15), expansion walks **in
@@ -1717,23 +1578,15 @@ learns of the outcome only what actually happened (R32).
 > 2. **Follow** `FuncDef.rels` outward in both directions (negating offsets when walking backward). Round an
 >    advancing cycle the laps the phase says (or extrapolating forward from partial matches on the board); a closed
 >    shape is read once round (`lap = 0`, D15).
-> 3. **Expand** each expanded bead that is an interneuron the same way, through its function. Expand each variable
->    to its bound argument or most frequent member as below.
->
-> A fixed node expands to its neuron; a variable expands to its argument.
+> 3. **Expand** each expanded bead that is an interneuron the same way, through its function.
 >
 > **Every expansion is exact.** A node is read at its composed offset from the anchor node; nothing is rounded on
 > the way down. **Fitting and expansion are one rule read in two directions.** Fitting (D31) lands the function's
 > relations on the board; expansion starts at a node and lands the relations back on the board. **What travels down
 > with a symbol is what the outcome carried**: every base symbol an inference's expansion reads carries the count
-> and estimate of the outcome it came from, and nothing is re-weighted on the way down.
->
-> **Expansion substitutes the arguments.** A recognized call's arguments stand on the apex, bound, and need no
-> substituting. An inferred call brought none, so its variables are bound from what has happened: a parameter from
-> what stands at its node where that has happened, and expanded where the node is reached again; where it has not
-> happened it expands to its most frequent member. A class with no argument expands to its most frequent member,
-> the oldest on a tie. **Two words, never one.** A function is **expanded**, downward, into what it covers; an
-> observation outcome is **inferred**, forward, into the frames ahead (D25).
+> and estimate of the outcome it came from, and nothing is re-weighted on the way down. **Two words, never one.** A
+> function is **expanded**, downward, into what it covers; an observation outcome is **inferred**, forward, into
+> the frames ahead (D25).
 
 > **R30 — Execution is an expansion**, of the selected function (R47) through its nodes and relations in the
 > dictionary (R28). A high function becomes its nodes at the offsets it records, down to base symbols. Its base
@@ -1756,11 +1609,10 @@ learns of the outcome only what actually happened (R32).
 > the inference stands, over the part of the function that has come to lie in the past. Nothing competes in it,
 > nothing is credited and nothing is covered: it is the one valuation (D22) read over its third set (§3.10).
 >
-> **What is read.** The inferred interneuron's function, as it stands in the dictionary (R28): its fixed nodes,
-> each at an offset, and its variables, each at its node, read back from the completion the inference names, one
-> expansion down and no deeper. Whatever is read at the frame ahead or beyond is what the inference proposes, and
-> is not judged. Against them stands every activation of each frame inside the temporal board window `T`, covered
-> or not (D9, D24).
+> **What is read.** The inferred interneuron's function, as it stands in the dictionary (R28): its nodes, each at
+> an offset, read back from the completion the inference names, one expansion down and no deeper. Whatever is read
+> at the frame ahead or beyond is what the inference proposes, and is not judged. Against them stands every
+> activation of each frame inside the temporal board window `T`, covered or not (D9, D24).
 >
 > **What each expanded node is worth.**
 >
@@ -1768,7 +1620,6 @@ learns of the outcome only what actually happened (R32).
 > |---|---|
 > | a neighbor standing at its offset | credits what it cost |
 > | a neighbor standing nowhere at its offset | charges its relation, one failure (D13) |
-> | a variable | bound from what stands at its node where that has happened (D44), crediting its relations; a node holding nothing it could take charges its relation |
 >
 > **The test.** The inference is proposed when what the expanded nodes credit exceeds what they charge, and struck
 > otherwise. Proposed, the inference's nodes ahead contend for their positions (R46, R47). Struck, it leaves the
@@ -1866,10 +1717,9 @@ learns of the outcome only what actually happened (R32).
 > **R40 — An inference is weak until the input makes it strong.** Resolution leaves one winner per base dimension
 > per position (R47), and each is output for `f + 1`. When `f + 1` arrives, the input is checked first: where the
 > input reports that symbol, it fires strong; where the input has nothing in that dimension, the output fires weak
-> for that one frame (D40); where the input reports another symbol, the winner is overridden. Where an expansion
-> reaches a parameter, what fires is its value bound from what has happened (D44). A weak activation participates
-> in its frame's recognition as a neighbor and may vote once, but **covers nothing**, records no rewards, and is
-> never recorded as an outcome (R31).
+> for that one frame (D40); where the input reports another symbol, the winner is overridden. A weak activation
+> participates in its frame's recognition as a neighbor and may vote once, but **covers nothing**, records no
+> rewards, and is never recorded as an outcome (R31).
 >
 > **An inferred interneuron fires the same way *(under construction)*.** An interneuron an expansion passed through
 > fires weakly in the frame its expansion completes (R30), replaced by recognition's strong Call if recognized
@@ -1884,15 +1734,15 @@ is to be rewalked under this document, with its graph and its costs written out.
 
 | Case | File | The job |
 |---|---|---|
-| Alternation | [algorithm-xy.md](algorithm-xy.md) | A stream in which a pair of letters alternates: the two-node cycle it becomes, entered at either letter, one call per frame over the whole stretch, and why nothing general is made of the pairs. |
-| Addition | [algorithm-addition.md](algorithm-addition.md) | A request with each column, a function per case that writes the answer, and a carry the world shows while it teaches and the machine infers afterwards. |
-| Copy | [algorithm-copy.md](algorithm-copy.md) | Shown a digit and asked, the machine says it, by a parameter tying the digit shown to the digit said. |
-| Equal | [algorithm-equal.md](algorithm-equal.md) | Shown four digits in one frame and asked, the machine says the third where the first two are the same and the fourth where they differ. |
-| Hit | [algorithm-hit.md](algorithm-hit.md) | The machine hits whatever comes at it, wherever the two of them are, since a function is written in offsets and nothing else. |
-| Loop | [algorithm-loop.md](algorithm-loop.md) | The machine taps in the frame after every `go` and runs `done` after a `stop`: the cues a cycle, the second cue a function over its call, the actions held as connections under a neighborhood policy that makes no action a neighbor, with no counter. |
-| MNIST | [algorithm-mnist.md](algorithm-mnist.md) | An image channel with two spatial dimensions and two base neurons, black and white, every pixel firing one of them; runs of one color become lines, lines become strokes and corners, and so on up; a digit action taught by demonstration and resolved by a vote. |
-| Stocks | [algorithm-stocks.md](algorithm-stocks.md) | A price channel per instrument with own and disown as its actions, a world that runs the right action wherever the machine has none, and a reward scoped to the channel and the frame. |
-| Text | [algorithm-text.md](algorithm-text.md) | A stream of letters: triples at the base, a pair never paying, and stretches of any length, each letter's function naming the interneuron a frame before. |
+| Alternation | [algorithm-xy.md](examples/algorithm-xy.md) | A stream in which a pair of letters alternates: the two-node cycle it becomes, entered at either letter, one call per frame over the whole stretch, and why nothing general is made of the pairs. |
+| Addition | [algorithm-addition.md](examples/algorithm-addition.md) | A request with each column, a function per case that writes the answer, and a carry the world shows while it teaches and the machine infers afterwards. |
+| Copy | [algorithm-copy.md](examples/algorithm-copy.md) | Shown a digit and asked, the machine says it, by a parameter tying the digit shown to the digit said. |
+| Equal | [algorithm-equal.md](examples/algorithm-equal.md) | Shown four digits in one frame and asked, the machine says the third where the first two are the same and the fourth where they differ. |
+| Hit | [algorithm-hit.md](examples/algorithm-hit.md) | The machine hits whatever comes at it, wherever the two of them are, since a function is written in offsets and nothing else. |
+| Loop | [algorithm-loop.md](examples/algorithm-loop.md) | The machine taps in the frame after every `go` and runs `done` after a `stop`: the cues a cycle, the second cue a function over its call, the actions held as connections under a neighborhood policy that makes no action a neighbor, with no counter. |
+| MNIST | [algorithm-mnist.md](examples/algorithm-mnist.md) | An image channel with two spatial dimensions and two base neurons, black and white, every pixel firing one of them; runs of one color become lines, lines become strokes and corners, and so on up; a digit action taught by demonstration and resolved by a vote. |
+| Stocks | [algorithm-stocks.md](examples/algorithm-stocks.md) | A price channel per instrument with own and disown as its actions, a world that runs the right action wherever the machine has none, and a reward scoped to the channel and the frame. |
+| Text | [algorithm-text.md](examples/algorithm-text.md) | A stream of letters: triples at the base, a pair never paying, and stretches of any length, each letter's function naming the interneuron a frame before. |
 
 # 10. Further reading
 
@@ -1900,6 +1750,7 @@ Each document is written in the terms of this specification and references its k
 
 | Document | What it holds |
 |---|---|
-| [algorithm-remarks.md](algorithm-remarks.md) | The theorems, and the commentary on why the design is shaped this way, keyed by the same D and R numbers. |
-| [algorithm-evaluation.md](algorithm-evaluation.md) | The falsifiable claim, the risks with what would be done about each, and the open questions. |
-| [hippocampus.md](hippocampus.md) | An addendum: the second organ, running beside this machine over the same neurons, with rules keyed **H**. |
+| [algorithm-remarks.md](algorithm-remarks.md) | The theorems, the falsifiable claim, and the commentary on why the design is shaped this way, keyed by the same D and R numbers. |
+| [hippocampus.md](proposals/hippocampus.md) | An addendum: the second organ, running beside this machine over the same neurons, with rules keyed **H**. |
+| [generalization.md](proposals/generalization.md) | Proposal for generalization via variables, scaling relations, and emergent hierarchy (including the original `D38`/`D41`/`D44`/`R52` variable foundation). |
+| [phases.md](proposals/phases.md) | Earlier whole-number 2D geometric exploration of lines, corners, and curves as a foundation for generalization. |

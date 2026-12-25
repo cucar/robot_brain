@@ -1,6 +1,6 @@
 # An alternating pair
 
-A worked case for [algorithm.md](algorithm.md): how `x, y, x, y, …` is seen by the two neurons in it, the
+A worked case for [algorithm.md](../algorithm.md): how `x, y, x, y, …` is seen by the two neurons in it, the
 origin-free thread that becomes a 2-bead advancing cycle, how 1-call temporal coverage and the Self-Stripping Rule
 extend a single Call lap after lap, and how strict `D54` (`matches > misses`) works after a break. Nothing here
 is normative.

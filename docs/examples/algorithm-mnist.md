@@ -1,6 +1,6 @@
 # Digits from pixels
 
-A worked case for [algorithm.md](algorithm.md): an image channel, a digit action, and a machine that learns to
+A worked case for [algorithm.md](../algorithm.md): an image channel, a digit action, and a machine that learns to
 name what it sees. Nothing here is normative. It follows the definitions through what forms over an image,
 runs of one color first and the shapes over them after, through one small image level by level, and through
 how the digit is taught and then inferred. The recognition here is strict: every length and every offset is

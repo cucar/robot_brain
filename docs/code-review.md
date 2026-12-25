@@ -1,171 +1,192 @@
-# Code Review & Cleanup Tracker (`wavefront`)
+# Code Review Tracker (Frame Processing Order)
 
-Living checklist of every unreviewed change, open design decision, documentation update, rename, and structural refactor carried forward from the `wavefront` algorithm updates (`docs/algorithm-updates.md` + voting/silence refinements + bugs 1, 3, 4, 5).
-
-**How to use this file:**
-- Work through one section at a time in a fresh session.
-- **Review for correctness and design flaws first** (defer refactors to Sections 6–8).
-- Delete each section as soon as it is reviewed/resolved; delete this file when empty.
-
-**Checkpoint state at commit:**
-- 24/24 `brain-core` unit tests pass; zero warnings in debug, test, and release builds.
-- All 19 quick benchmarks pass (~24s total).
-- Note: `docs/benchmarks/output/` currently reflects the run *before* the `D2` tie-break (`create.rs`) and `PositionIndex` edits; re-record after review settles.
+Structured directly around `Brain::process_frame` ([brain.rs](../brain/brain-core/src/brain/brain.rs#L172-L207)) so each review session inspects one small, self-contained stage of the frame pipeline — including correctness checks, implemented algorithm updates, and the stage's single-threaded performance optimizations (rule: every optimization must preserve exact output across all benchmarks).
 
 ---
 
-## 1. Remaining `Board` & `Position` Review
+## Pipeline Progress
 
-Already reviewed in `brain-core/src/board/board.rs`: `Board::new` / `size` / `origin` / `policy`, `shift`, `start_frame`, `add_base_activation`, `is_inside`, `PositionIndex` (`board/position_index.rs`), `find_neighbors`, `insert_base_edge`, `orient_pair`, `Frame` field split, `ActivationDimensions` (`core/activation_dimensions.rs`).
-
-Still to review:
-- [ ] **`board.rs` — `cover_new_call` & `remove_edge`:** lifting outside edges in place, internal edge absorption, `covered_by` 1-to-1 coverage.
-- [ ] **`board.rs` — `extend_live_call` & `file_under_frame`:**
-  - Bug 4 fix: extended Call is filed under the frame its tip stands in.
-  - Option C (extension under cover): covered advancing cycle keeps extending; ancestor bounds grow while `pos` stays; exit edges lift onto ancestors.
-- [ ] **`board.rs` — `inline_child_calls` / `relabel_bare_child_call` / `absorb_child_call`:** live board rewrite during Seamless Inline-Merge.
-- [ ] **`board.rs` — Lookups & `prune_outside`:** `act`, `act_mut`, `edge`, `find_apex`, `list_covering_states`; window pruning keeps a Call while its `lo..=hi` meets the board, drops an edge when either base or top activation leaves, removes spatially scrolled base activations from `position_indexes`.
-- [ ] **`board/activation.rs` & `board/types.rs`:** removal of `reach_t`, `max_reach_t`, `span_s`, `Inference`, `Activation.inferences`; `lo`/`hi`/`pos`, `past_tips`, `LiveExtension`.
-- [ ] **`core/position.rs`:** `[Option<i32>; 4]` inline + `extra: Vec<Option<i32>>` (trimming trailing `None`s). Verify the places where a missing dimension still reads as `0`: Call bounds over children with different dimensions, outcome offset from a Call whose tip lacks a dimension, proposal/silence positions, JS output.
-- [ ] **Cleanup noted during `insert_base_edge` review:** `Board.edge_by_base` is now write-only (never read outside the duplicate guard in `insert_base_edge`, which is structurally unreachable since edges spawn before indexing in `position_indexes`), and `top_a_act == top_b_act` in `insert_base_edge` is also unreachable. Decide whether to remove both.
-
----
-
-## 2. Rewards, Outcomes & Live Voting (Priority 1 — Audit First)
-
-This scope drove the `ten-stocks` jump and the `tap` / `kgc` fixes; audit carefully for correctness and any accidental lookahead.
-
-- [ ] **Storage refactor (`storage/neuron.rs`, `storage/types.rs`, `storage/thalamus.rs`):**
-  - `HistoryRow` → `Observation` (holds both neighborhood and `Observation.rewards`).
-  - `Conn`, `ConnectionWrite`, `Neuron.connections`, `storage/conn.rs`, and `infer_board` deleted.
-  - Check unbounded `Observation.rewards` growth on an advancing Call that extends for a long time.
-- [ ] **Outcome & reward recording (`brain/connect.rs`):**
-  - `connect_board` replaced with `record_outcomes` / `record_rewards`.
-  - Outcomes recorded at age `1..=T`; past tips of an extended Call record outcomes, only the current tip votes.
-  - Check `RewardOutcome.frame` (extra field not in the spec tuple, used so delayed reward shares find the occurrence they pay).
-  - Check unscoped rewards: pays every recorded outcome of the frame (`§7.1` table) vs. `R33` text ("base actions").
-  - Check base targets only (interneuron targets skipped).
-- [ ] **Live Observation voting (`brain/selection.rs`):**
-  - Votes read live from `Observation.rewards` at age `0..T`.
-  - Verify the actual weighting/normalization in place (`wavefront_alpha` refinements — evolved from `max |r|` / equal weight to **mean `|r|` normalization + `sqrt(n) * (1 + height)` evidence/hierarchy weighting + `1 / (fno - hi[0] + 1)` recency decay**).
-  - Verify `R48` 1-to-1 electorate inhibition (silencing covered children) and dynamic vote-time `R37` (untried action exploration without writing an observation).
-- [ ] **`Silent(dim)` outcomes on `ActionPolicy::Nothing` dimensions (`connect.rs`, `selection.rs`, `neuron.rs`):**
-  - Check the three implementation choices:
-    1. Dimension silence tested against any strong action activation of that dimension in the frame (not apex-only).
-    2. A voter that observed only silence at a position adds no untried action (cannot trigger exploration).
-    3. `Output.voters`, `stats.connections`, and neuron descriptions include silent voters/outcomes (`silent dimN`).
-- [ ] **Design change — Remove `ActionPolicy`:** replace `ActionPolicy::LeastBad` / `ActionPolicy::Nothing` (and `Silent(dim)` special-casing) with an explicit `"no action"` action bucket. Evaluate impact on `tap`, stocks, and MNIST.
+| Stage | Entry Point | Status |
+| --- | --- | --- |
+| **0. `start_frame`** | `Brain::start_frame` | **Done** |
+| **1. `recognize_frame`** | `Brain::recognize_frame` | **Mostly done** (refactored; light checks + perf left) |
+| **2. `update_functions`** | `Brain::update_functions` | **Up next** (4 small sub-steps: Leave, Cut-Split, Inline-Merge, Join) |
+| **3. `create_functions`** | `Brain::create_functions` | Pending |
+| **4. `process_rewards`** | `Brain::process_rewards` | Pending |
+| **5. `prune_outside` & `decommission_neurons`** | `Board::prune_outside` → `Brain::decommission_neurons` | Pending |
+| **6. `infer`** | `Brain::infer` | Pending |
+| **7. `finish_frame`** | `Brain::finish_frame` | Pending |
+| **8. Post-Pipeline** | N-API, Backup, Tests, Docs, Refactors | After Stages 2–7 |
 
 ---
 
-## 3. Recognition Updates & Bug Fixes
+## Stage 0 — `start_frame` *(Done)*
 
-- [ ] **Seamless Inline-Merge (`learning/update.rs`, `storage/neuron.rs`, `board/board.rs`):**
-  - Bare and stacked stacks, live Call rewrite, live edge stack rewrite, and `Observation.rewards` phase remap.
-  - `hist_changed` set when `covered_by` changes.
-- [ ] **Extension under cover — Option C (`recognition/fitter.rs`, `recognition/elector.rs`, `recognition/recognize.rs`):**
-  - Covered advancing cycle continues extending under its cover; ancestor bounds grow and exit edges lift onto ancestors.
-- [ ] **Bug 1 fix (`recognition/recognize.rs`):**
-  - `mutated_defs` re-probes edges at live Calls whose definition changed in the previous frame's learning (`Update`).
-  - Note: currently triggers on *every* learning `Update` mutation (Leave, Cut-Split, Inline-Merge, Join), not only Join — verify whether that scope is intended.
-- [ ] **Bug 3 fix (`learning/create.rs`) — FLAGGED AS PROBLEMATIC:**
-  - Full stack equality condition (`end_a == end_b`) + `holds_stripped_self_relation` guard against building `F → F` when `F` already holds the stripped relation.
-  - **Check carefully:** this caused MNIST to converge later because a relation between two Calls of the same function at different laps is born a thread instead of a cycle and takes longer to close. Verify whether the fix is right or needs refinement.
-- [ ] **Tie-breaking & same-frame Join/Create notes:**
-  - `create.rs` now breaks ties by `D2` older neurons (`older_relation`), **but `fitter.rs` (`L78`, `L218`) still breaks equal-error edge ties by `EdgeId` (`eid < beid`)**, making `three-stocks`, `four-stocks`, and `two-six-bar-laps` sensitive to edge creation order.
-  - Learning `Join` + `Create` in the same frame: when a relation between two threads joins one of them, `Create` can also spawn a temporary function for the lifted relation on the same frame (which leaves/merges a few laps later).
+Already reviewed:
+- [x] `Brain::start_frame`, `admit_inputs`, `admit_pending_weak`, `observe_base_activations` ([brain.rs](../brain/brain-core/src/brain/brain.rs#L212-L353)).
+- [x] `Board::new`, `shift`, `start_frame`, `activate_input`, `activate_base`, `is_inside`, `find_neighbors`, `insert_base_edge`, `orient_pair` ([board.rs](../brain/brain-core/src/board/board.rs#L65-L410)), `PositionIndex` ([position_index.rs](../brain/brain-core/src/board/position_index.rs)), `Frame` split, `ActivationDimensions` ([activation_dimensions.rs](../brain/brain-core/src/core/activation_dimensions.rs)).
+- [x] **Sliding board window (`D9`):** Board window `(T, X, Y, …)` with per-frame time origin advance and explicit spatial `shift()`, dropping `reach_t`.
 
 ---
 
-## 4. N-API, Backup, Death, Tests & JS Jobs
+## Stage 1 — `recognize_frame` *(Mostly Done — Light Remaining Checks)*
 
-- [ ] **N-API boundary (`brain-napi/src/js_brain.rs`, `types.rs`, `convert.rs`, `index.d.ts`, `libs/node/src/job.js`):**
-  - `BrainOptions.t`, `BrainOptions.activationDimensions` (with required `size >= 1`), `processFrame` `shift`.
-  - Changed JS meanings to verify: `getLongestReach()` returns `T`, `stats.connections` is outcome count, `Output.estimate` is normalized estimate (`0` for events).
-- [ ] **Backup & Context (`backup/backup.rs`, `backup/neuron_dump.rs`, `backup/types.rs`):**
-  - `size >= 1` validation on load, `rebuild_position_indexes`, `Board::new(size, policy)`, compatibility of saved `brain.json` / `context.json`.
-- [ ] **Decommissioning (`brain/death.rs`):** liveness check against live Calls on the board.
-- [ ] **Unit tests (`brain-core/src/tests.rs`):** review the 17 new/rewritten tests (24 total) for accuracy and remove any dead or redundant tests.
-- [ ] **Spatial JS jobs (`apps/mnist/jobs/test.js`, `apps/shapes/jobs/shapes.js`, `moved-two.js`, `varied-two.js`):** verify declared spatial board sizes match each job's grid.
-- [ ] **Full `ten-stocks` verification:** re-run full 5,373-frame `ten-stocks` once code review is complete to confirm the result still holds after `D2` tie-break, `PositionIndex`, and any review fixes.
+Refactored significantly (fit assembly & `FitIndex` moved onto `Board`, stateless matching on `Thalamus`, per-wave recognition in `recognize.rs`). Only targeted verification and one Tier-2 perf item remain:
+
+- **Files:** [recognize.rs](../brain/brain-core/src/recognition/recognize.rs), [matcher.rs](../brain/brain-core/src/storage/matcher.rs), [fitter.rs](../brain/brain-core/src/board/fitter.rs), [fit_index.rs](../brain/brain-core/src/board/fit_index.rs), [fit_rank.rs](../brain/brain-core/src/board/fit_rank.rs), [board.rs](../brain/brain-core/src/board/board.rs#L448-L1299).
+- **Implemented updates to spot-check:**
+  - [ ] **Extension under cover (`D24`/`D54` — Option C):** `match_stack_calls` / `match_call_layer`, `extend_call_fit`, `extend_live_call` + `grow_ancestor_bounds` (ancestor `lo..=hi` expands while anchor `pos` stays fixed; exit edges lift onto ancestors), and `observe_call_extension` / `record_ancestor_extensions`.
+  - [ ] **Moved Call frame filing (fixed Bug 4):** `extend_live_call` → `file_under_frame(call_id, new_frame)` in [board.rs](../brain/brain-core/src/board/board.rs#L883-L885).
+  - [ ] **Unified Space = Time (`R26`):** No `offset_t == 0` priority; verify `same_channel_tiebreak` in `FitRank` ([fit_rank.rs](../brain/brain-core/src/board/fit_rank.rs)).
+  - [ ] **Mixed-dimension Call bounds (`position.rs`):** Check `lower_to` / `raise_to` ([position.rs](../brain/brain-core/src/core/position.rs#L100-L112)) when a Call covers children with different activation dimensions (missing dim reads as `0`).
+  - [ ] **Edge tie-breaking note:** `is_better_edge` ([fitter.rs](../brain/brain-core/src/board/fitter.rs#L38-L43)) still breaks equal-error edge ties by `EdgeId` (`edge_id < best_id`), making multi-stock runs sensitive to edge creation order — decide whether to replace with a deterministic `D2`/position tie-break.
+- **Performance (Tier 2 — partially resolved):**
+  - [ ] **Per-edge stack allocations & full-board refresh scan:**
+    - `match_single_edge` ([recognize.rs](../brain/brain-core/src/recognition/recognize.rs#L146-L171)) allocates two `Vec<NeuronState>`s (`end_a`, `end_b`) per matched edge before checking `function_index` or Call layers, and `collect_indexed_functions` ([matcher.rs](../brain/brain-core/src/storage/matcher.rs#L56-L85)) allocates a `Vec<NeuronId>` and clones `offset` / `negated_offset`.
+    - `refresh_interneuron_edge_matches` ([recognize.rs](../brain/brain-core/src/recognition/recognize.rs#L208-L229), called from Stage 2 on every `FuncDef` mutation) scans **every** standing edge in `self.board.edges` even when unrelated to `interneuron_id`.
+    - *Fix:* check `function_index` / Call layers on `&[ActivationState]` before allocating (or use a zero-allocation view in `match_oriented`), and filter standing edges by `interneuron_id`'s top relation endpoints or live Calls before matching.
 
 ---
 
-## 5. Documentation Updates
+## Stage 2 — `update_functions` *(Up Next)*
 
-- [ ] **Update `docs/algorithm.md`** with the refinements from `wavefront_alpha`:
-  - Mean `|r|` normalization + `sqrt(n) * (1 + height)` evidence/hierarchy weighting + `1 / (fno - hi[0] + 1)` recency decay.
-  - `Silent(dim)` outcomes on `ActionPolicy::Nothing` dimensions (or updated rule if `ActionPolicy` is replaced with `"no action"`).
-  - Verify `D9` (all activation dimensions require `size >= 1`) and `R50` (`D2` older neurons on tie — already updated at line 1326).
-- [ ] **Update `docs/bugs.md`:** mark Bugs 1, 3, 4, and 5 fixed once verified.
-- [ ] **Re-record `docs/benchmarks/output/`** and update demo tables in `docs/stock-demos.md`, `docs/shape-demos.md`, `docs/mnist-demos.md`, `docs/text-demos.md`, `docs/tap-demos.md`.
-- [ ] **Delete `docs/algorithm-updates.md`** once all scopes above are reviewed and committed.
+Entry point: `Brain::update_functions` ([update.rs](../brain/brain-core/src/learning/update.rs#L58-L97)). Split into 4 independent sub-steps so each can be reviewed cleanly on its own:
+
+### 2a. Candidate Set & `Leave` (`try_leave_interneuron`)
+- **Files:** [update.rs](../brain/brain-core/src/learning/update.rs#L58-L290), [neuron.rs](../brain/brain-core/src/storage/neuron.rs#L610-L937) (`relation_support`, `has_relation_support`) & [neuron.rs](../brain/brain-core/src/storage/neuron.rs#L1240-L1475) (`count_inside_beside`), [relation_index_data.rs](../brain/brain-core/src/storage/relation_index_data.rs).
+- [ ] Verify candidate selection (`recognized_interneuron_ids` union `used_by` of `frame_activated_neuron_ids`).
+- [ ] Verify `plan_leave_interneuron` / `evaluate_leave_relation` / `find_worst_leaving_relation` / `finish_leave_plan` (sole relation `< 3`, multi-relation end/loop `worth <= 0` or support `< 2`, loop rotation without renumbering).
+- [ ] Verify index sync, `refresh_interneuron_edge_matches`, and `queue_decommission` when empty.
+- **Performance (Tier 1 — ~30% of `three-stocks`, ~10% of `ten-stocks`):**
+  - [ ] **Whole-dictionary `Update` sweep (`update_functions`, [update.rs](../brain/brain-core/src/learning/update.rs#L58-L97)):** `check_set` takes `used_by` across **all stack depths** of every neuron that activated this frame, sweeping 360–504 interneurons/frame (99.9% unchanged).
+    - *Fix:* restrict non-firing `used_by` sweeps to interneurons whose endpoint support could actually have **decreased** this frame (an endpoint evicted an observation from `H` or had an observation newly covered by a different parent — if it only gained observations, passing relations cannot drop below `2.0` or `3.0`). Also check whether deep lower-stack `used_by` (`depth > 0`) needs to trigger `Leave` / `Cut-Split` when top-level endpoints (`depth == 0`) were untouched.
+
+### 2b. `Cut-Split` (`try_cut_split_interneuron` & `execute_cut_split`)
+- **Files:** [update.rs](../brain/brain-core/src/learning/update.rs#L292-L586), [neuron.rs](../brain/brain-core/src/storage/neuron.rs#L1557-L1585) (`rewrite_cut_split`).
+- [ ] Verify interior cut scoring (`is_dead` vs `failure_cost = bare_edges + misses_paid > 2.0`), half selection, and split-off `F2` liveness gate (`>= 3.0`).
+- [ ] Verify `inner` carry-over to `F2`, `rewrite_cut_split` across living neurons, and `rewrite_parent_defs_for_cut_split` bridge-seam handling.
+- [ ] Check whether live `Board` Calls/edges of `interneuron_id` need any update or if `refresh_interneuron_edge_matches` is sufficient.
+
+### 2c. `Inline-Merge` (`try_inline_merge_child`)
+- **Files:** [update.rs](../brain/brain-core/src/learning/update.rs#L588-L865), [neuron.rs](../brain/brain-core/src/storage/neuron.rs#L1587-L1720) & [L1884-L1915](../brain/brain-core/src/storage/neuron.rs#L1884-L1915), [board.rs](../brain/brain-core/src/board/board.rs#L1305-L1518) (`inline_child_calls`, `relabel_bare_child_call`, `absorb_child_call`, `update_parent_inline_tips`, `rebuild_inline_edge_stacks`).
+- [ ] **Seamless `Inline-Merge` (`R54`, fixed Bug 5):**
+  - Eligibility guards: open thread `!is_cycle`, 100% `covered_by == Some(parent)`, sole top-level (`depth == 0`) parent, single bead touching open ends only (no hairpin).
+  - `Observation` rewrites: both stacked `[..., child@p_i, parent@p_child, ...]` and bare `[..., child@p_i]` rewritten to `[..., parent@mapped_p_i, ...]`; `changed = true` set when `covered_by` changes; `Observation.rewards` `holder_phase` and `target` remapped.
+  - Live `Board` rewrite: covered child Calls absorbed into parent Call (`absorb_child_call`), bare child Calls relabeled in place (`relabel_bare_child_call`), parent tips updated, stale active edge stacks rebuilt, affected fits dropped, and `refresh_edge_matches(&stale_edges)` + `recognize_interneuron(parent_id)` run immediately.
+
+### 2d. `Join` (`try_join_interneuron`)
+- **Files:** [update.rs](../brain/brain-core/src/learning/update.rs#L867-L1559), [neuron.rs](../brain/brain-core/src/storage/neuron.rs#L939-L1238) (`score_outside_join`).
+- [ ] Verify eligibility precomputation (`collect_join_eligibility`, `can_join_gain_be_positive`) and ancestor cycle guard (`collect_ancestor_neurons`).
+- [ ] Verify candidate collection (`collect_join_candidates`: external front/back, self-neighbor advancing cycle closing, absorbed closed-shape cycle closing with `offset != 0` and `bead_count >= 3`).
+- [ ] Verify scoring (`score_join_candidate`, `score_outside_join`, `score_absorbed_join_candidate`, `any_function_holds_exact`).
+- [ ] **Implemented fix (fixed Bug 1):** Verify `apply_join_winner` calling `refresh_interneuron_edge_matches(interneuron_id)` + `recognize_interneuron(interneuron_id)` immediately on the same frame (replacing the old `mutated_defs` mechanism).
+- **Performance (Tier 1 — ~14% of `three-stocks`, ~7% of `ten-stocks`):**
+  - [ ] **`collect_join_candidates` scans full `history` × all edges ([update.rs](../brain/brain-core/src/learning/update.rs#L1296-L1337)):** scans every uncovered observation in `neuron.history` and every edge in `observation.edges`, allocating `Relation` (`Vec<NeuronState>` stacks) to probe `seen_keys`, even though `Neuron.edge_index` already partitions uncovered edges by `(None, attach_phase, neighbor_id, offset)`.
+    - *Fix:* collect non-absorbed `Join` candidates directly from the interneuron's uncovered `edge_index` partitions at `front_phase` and `back_phase` (skipping covered observations and unrelated phases, and pruning partitions whose entry count cannot pass `can_join_gain_be_positive` before building `Relation`).
+
+---
+
+## Stage 3 — `create_functions`
+
+- **Files:** [create.rs](../brain/brain-core/src/learning/create.rs), [neuron.rs](../brain/brain-core/src/storage/neuron.rs#L622-L710) (`uncovered_support_upper_bound`, `uncovered_relation_support_at_least`), [func_def.rs](../brain/brain-core/src/dictionary/func_def.rs).
+- [ ] **Wave loop & candidate ranking:** `collect_wave_candidate_groups`, `evaluate_wave_group`, `pick_and_prune_wave_winner` (standing count → `same_channel_tiebreak` → uncovered support `>= 3` → `D2` older-neuron tie-break `compare_relation_age`).
+- [ ] **1-bead self-cycle check (fixed Bug 3 — FLAGGED FOR CAREFUL CHECK):**
+  - `create_single_relation_interneuron` checks full stack equality `relation.end_a == relation.end_b && !relation.offset.is_zero()` plus `holds_stripped_self_relation`.
+  - **Review focus:** This fixed broken 1-bead cycles on `KGC`, but caused MNIST to converge later because two Calls of the same function at different laps start as a thread instead of a cycle. Decide whether `end_a == end_b` is right or needs refinement.
+- [ ] **Immediate recognition & same-frame Join+Create:** Verify `recognize_new_interneuron` (`matching_board_edge_ids` → `recognize_edges`), `remove_covered_edges`, and whether a temporary function spawned on the same frame a `Join` runs is acceptable.
+
+---
+
+## Stage 4 — `process_rewards`
+
+- **Files:** [connect.rs](../brain/brain-core/src/brain/connect.rs), [neuron.rs](../brain/brain-core/src/storage/neuron.rs#L1725-L1825) (`record_outcomes`, `record_single_outcome`, `share_outcome_reward`), [storage/types.rs](../brain/brain-core/src/storage/types.rs) (`Observation`, `RewardOutcome`, `OutcomeTarget`, `OutcomeWrite`), [outcome_index_data.rs](../brain/brain-core/src/storage/outcome_index_data.rs).
+- [ ] **`Observation` storage & window-based reward recording (`D18`/`D25`/`R33`):**
+  - `HistoryRow` → `Observation` (holding both neighborhood and `Observation.rewards`); `Conn` / `ConnectionWrite` / `Neuron.connections` / `storage/conn.rs` deleted.
+  - `process_rewards` replaces `connect_board`: records strong apex outcomes at `age = 1..=T` (window = `self.time_size()`) on strong activations not covered before `frame_no`, using both current tip and `past_tips`.
+  - Unscoped reward span defaults to `T` (`rw.frames == 0`).
+- [ ] **Specific correctness checks:**
+  - Check potential unbounded growth of `Observation.rewards` on a long-running advancing Call that keeps extending for many frames.
+  - Check `RewardOutcome.frame` (extra field used so delayed reward shares find the occurrence they pay).
+  - Check unscoped rewards paying every recorded neuron outcome of the frame (`§7.1` table) vs. `R33` text ("base actions").
+  - Check `make_outcome_offset` ([connect.rs](../brain/brain-core/src/brain/connect.rs#L35-L56)) when a holder Call's tip lacks a spatial dimension (`position.rs`).
+  - Check `Silent(dim)` recording under `ActionPolicy::Nothing`: silence is tested against any strong action activation of that dimension in the frame (not apex-only) and stored at `Offset::make(1, |_| Some(age))`.
+
+---
+
+## Stage 5 — `prune_outside` & `decommission_neurons`
+
+### 5a. `Board::prune_outside`
+- **Files:** [board.rs](../brain/brain-core/src/board/board.rs#L1687-L1805), [activation.rs](../brain/brain-core/src/board/activation.rs).
+- [ ] **Sliding board window & Call liveness (`D9`):**
+  - Unified Space = Time Call liveness (`is_inside(&a.activation_dimensions, &a.lo, &a.hi)`): keeps a Call while any covered position meets the window `[-(T-1)..=0] × [0..X) × [0..Y)`.
+  - Edge pruning drops edges when either `base_a`/`base_b` or `top_a`/`top_b` leaves the window.
+  - `expire_old_frames` carries surviving Calls forward onto the oldest kept frame; `prune_spatial_frame_positions` removes spatially scrolled-off base activations from `frame_positions`; `remove_dead_activations_and_trim` trims dead `covers` and aged-off `past_tips`; `remove_affected_fits` cleans `fit_index`.
+
+### 5b. `Brain::decommission_neurons`
+- **Files:** [death.rs](../brain/brain-core/src/brain/death.rs), [neuron.rs](../brain/brain-core/src/storage/neuron.rs#L1477-L1554) (`forget_neurons`).
+- [ ] Verify liveness guard (`collect_board_neuron_ids`): retired empty interneurons wait on `self.ledger` until no standing activation remains on the board.
+- [ ] Verify parent scrubbing (`scrub_dead_neuron_from_parent`, `scrub_top_neuron_from_def`, `strip_lower_stack_neuron`) and cascading decommissioning.
+- [ ] Verify `forget_neurons` across living neurons (`function_index`, `used_by`, `covered_by`, `edges`, `absorbed`, `rewards`, `edge_index` rebuild, `outcome_count` decrement). *(Note: `refresh_interneuron_edge_matches` is not called on parents mutated by `scrub_dead_neuron_from_parent` — verify whether any standing edge could hold a stale match for a mutated parent.)*
+- **Performance (Tier 1 — ~9% of `ten-stocks`):**
+  - [ ] **`forget_neurons` scans full `history` across every living neuron ([neuron.rs](../brain/brain-core/src/storage/neuron.rs#L1503-L1554)):** on every decommission batch, scans all `H` observations × all `edges`, `absorbed`, and `rewards` on every living neuron (1,000+ neurons on `ten-stocks`), even when a neuron's history never referenced any ID in `dead_ids`.
+    - *Fix:* track or index which neurons appear in a neuron's observations (or short-circuit when no dead ID appears in indexed keys / referenced neuron set) so untouched living neurons skip scanning `H`.
+
+---
+
+## Stage 6 — `infer`
+
+- **Files:** [selection.rs](../brain/brain-core/src/brain/selection.rs), [brain/types.rs](../brain/brain-core/src/brain/types.rs) (`Output`, `Proposal`, `Cand`), [neuron.rs](../brain/brain-core/src/storage/neuron.rs#L1814-L1821) (`tally_outcomes`), [outcome_index_data.rs](../brain/brain-core/src/storage/outcome_index_data.rs).
+- [ ] **Live `Observation` voting & exploration (`R37`/`R47`/`R48`):**
+  - `infer_board()`, `Activation.inferences`, and `Inference` removed; voters read `Observation.rewards` live at `(phase_id, offset_t = age + 1)` for `0 <= age < T`.
+  - `R48` 1-to-1 electorate inhibition: covered activation silenced in every dimension where any covering ancestor proposes.
+  - Dynamic vote-time `R37` exploration (no fake observations written): if all candidates have `norm_est < 0.0`, pick the first untried action bucket.
+  - Verify `wavefront_alpha` weighting/normalization currently in `selection.rs` (evolved from `algorithm.md`'s `max |r|` / equal weight): **`mean |r|` normalization + `sqrt(count) * (1 + height) * recency`** (`recency = 1 / (frame_no - hi[0] + 1)`), and verify `Output.estimate` returns raw expected reward (`raw_weighted / weight_sum`).
+- [ ] **Specific correctness & design checks:**
+  - Verify `list_proposals` position computation (`a.pos[d] + tally.offset[d]` and silent position at `0` in space — `position.rs` missing-dim behavior).
+  - Verify `Silent(dim)` behavior under `ActionPolicy::Nothing`: a voter observing only silence (`symbols == 0`) adds no untried action, and silence suppresses output when `silent > most`.
+  - Verify `stash_pending_weak` coordinate translation (`to_window_pos` → `to_board_pos`).
+  - **Open design decision — Remove `ActionPolicy`:** evaluate replacing `ActionPolicy::LeastBad` / `ActionPolicy::Nothing` (and `Silent(dim)` special-casing) with an explicit `"no action"` action bucket across `tap`, stocks, and MNIST.
+- **Performance (Tier 2 — primary cost inside `infer` on `ten-stocks`):**
+  - [ ] **Proposal & ballot map allocations ([selection.rs](../brain/brain-core/src/brain/selection.rs#L37-L98), [L187-L255](../brain/brain-core/src/brain/selection.rs#L187-L255)):** `list_proposals` allocates a fresh `FxHashMap` and sorts a new `Vec<Proposal>` per voting activation; `tally_ballots` allocates another `FxHashMap` (`scale`) per voter and repeatedly clones `Position`.
+    - *Fix:* reuse scratch buffers or index directly by `(NeuronDimensionId, Position)` without per-voter map rebuilds and redundant `Position` clones (especially for 1D time-only workloads where all proposals for `ahead` share a single position).
+
+---
+
+## Stage 7 — `finish_frame`
+
+- **Files:** [brain.rs](../brain/brain-core/src/brain/brain.rs#L355-L363), [brain/types.rs](../brain/brain-core/src/brain/types.rs#L21-L35) (`FrameStats`).
+- [ ] Verify `last_stats` fields: `base_activations`, `apex_activations`, `levels` (`recognize_frame` max height + 1, plus `create_functions` waves), `added`, `retired`, `neurons`, `patterns`, `connections` (now total recorded reward outcome count via `thalamus.count_outcomes()`), `voters`, `voters_above_base`, `elapsed_ms`.
+- [ ] Verify `last_inference` snapshot and inspection helpers (`describe_neurons`, `count_heights`, `get_dictionary_entries`).
+
+---
+
+## Stage 8 — Post-Pipeline Review, Docs & Deferred Refactors
+
+Work through these **after** Stages 2–7 are verified:
+
+### 8a. Boundaries, Backup, Tests & Benchmarks
+- [ ] **N-API boundary** ([js_brain.rs](../brain/brain-napi/src/js_brain.rs), [convert.rs](../brain/brain-napi/src/convert.rs), [types.rs](../brain/brain-napi/src/types.rs), `index.d.ts`, `libs/node/src/job.js`): `BrainOptions.t`, `activationDimensions` (`size >= 1`), `shift`, `getLongestReach()` returning `T`, `stats.connections` = outcome count, `Output.estimate` = expected reward (`0` for events), JS position output for missing dims.
+- [ ] **Backup & Context** ([backup.rs](../brain/brain-core/src/backup/backup.rs), [neuron_dump.rs](../brain/brain-core/src/backup/neuron_dump.rs), [backup/types.rs](../brain/brain-core/src/backup/types.rs)): `size >= 1` validation on load, `rebuild_frame_positions`, `refresh_all_edge_matches`, saved JSON compatibility.
+- [ ] **Unit tests** ([tests.rs](../brain/brain-core/src/tests.rs)): review tests for accuracy and remove dead/redundant ones.
+- [ ] **Spatial JS jobs** (`apps/mnist/jobs/test.js`, `apps/shapes/jobs/shapes.js`, `moved-two.js`, `varied-two.js`): verify declared spatial board sizes match each job's grid.
+- [ ] **Full `ten-stocks` verification:** re-run full 5,373-frame `ten-stocks` after review fixes settle.
+- [ ] **Delayed reward & regime-shift checks:** add a delayed multi-frame reward test for `R33` linear decay (both scoped span and default span `T`) and verify how quickly `H`-bounded `Observation.rewards` + `Leave`/`Create` adapt on a mid-run regime shift.
+
+### 8b. Documentation & Scratch Cleanup
+- [ ] **Update [docs/algorithm.md](algorithm.md):** sync `wavefront_alpha` voting refinements (`mean |r|`, `sqrt(count) * (1 + height) * recency`, `Silent(dim)` or `"no action"` decision) and `D9` `size >= 1`.
+- [ ] **Update stale doc notes** in [docs/demos/mnist-demos.md](demos/mnist-demos.md) and [docs/demos/stock-demos.md](demos/stock-demos.md) that still mention the deleted `bugs.md` / `performance.md`.
 - [ ] **Clean up untracked scratch outputs** in `apps/benchmarks/got/uncommitted/`.
 
----
+### 8c. Dead Code & Structural Refactors *(Separate Pass — Must Stay Byte-Identical on All 19 Benchmarks)*
+*(Already completed: `FuncRelation` → `Relation`, `JoinCand` → `JoinCandidate`, `CandidateFit`/`RankedFit` → `Fit`/`FitRank`, `ActivateItem`/`PendingCallData` removed, `Board` moved onto `Brain`, `Board.edge_by_base` removed, `recognition/fitter.rs` & `elector.rs` replaced by `board/fitter.rs` & `board/fit_index.rs`.)*
 
-## 6. Dead Code Removal
-
-- [ ] Remove dead tests and unused methods across `brain-core` and `brain-napi`.
-- [ ] Remove or resolve `brain/brain-core/src/brain/expansion.rs` (currently `#[allow(dead_code)]`).
-- [ ] Remove `Board.edge_by_base` (write-only) and unreachable `top_a_act == top_b_act` check in `insert_base_edge` (from Section 1).
-- [ ] Clean up any CRLF-only diff on `brain/.cargo/config.toml`.
-
----
-
-## 7. Class Renames & Moving Free Functions onto Classes (Separate Pass)
-
-Verify all 19 quick benchmarks are byte-identical before committing this pass.
-
-### Class renames
-| Current | Role | Target |
-|---|---|---|
-| `FuncRelation` / `FuncDef` | One directed relation link / one function definition owned by an interneuron | `Relation` / `FunctionDef` |
-| `Registry` / `NeuronFacts` | Read-only neuron metadata table (`kind`, `neuron_dimension`, `bucket`, `channel`, `alive`) | `NeuronRegistry` / `NeuronMetadata` |
-| `ActivateItem` | Batch payload carrying `(act, phase, edges, absorbed, inner)` to record an observation | `ObservationInput` |
-| `CandidateFit` / `RankedFit` | Scored fit on the board + thin `Ord` heap wrapper for Greedy Election | Merge `Ord` onto `CandidateFit` (or keep `RankedFit` private inside `Elector`) |
-| `FrameActivity` | Tracks neurons/interneurons touched during recognition so learning only inspects them | Keep `FrameActivity` |
-| `PendingCallData` | Temporary `{ inner, absorbed }` held between Election and batch activation | `PendingObservation` |
-| `JoinCand` | One candidate edge priced during learning `Join` | `JoinCandidate` |
-| `Group` | Local helper in learning `Create` grouping identical standing edges to pick best Create candidate | `CreateCandidate` |
-| `FrameStats` | Per-frame telemetry counters | Keep `FrameStats` |
-| `DictionaryEntry` | Read-only export of one living function | Keep `DictionaryEntry` |
-| `ApexEntry` | Internal snapshot of one strong apex activation during reward attribution | `ApexSnapshot` |
-| `Cand` | Local vote accumulator inside selection (`{ share, weighted }`) | `VoteCandidate` |
-| `BrainDump` / `ContextDump` / `NeuronDump` | JSON serialization snapshots (`NeuronDump` is already in `backup/neuron_dump.rs`) | Decide: `BrainBackup` / `ContextBackup` / `NeuronBackup` or keep `*Dump` |
-| `brain-napi` `*Spec` / `*Out` / `ApexCounts` / `ChannelIds` (18 structs) | Plain JS boundary DTOs required by `napi-rs` | Keep in `brain-napi/src/types.rs` (preserves JS API compatibility) |
-
-*(Already deleted: `Inference`, `ConnectionWrite`. Keep `listeners` vs. `used_by` distinct: `listeners` = recognition trigger map `(neighbor, offset) -> interneurons`; `used_by` = reverse parent list `(parent, stack_depth)` for learning & `R38` decommissioning.)*
-
-### Move free functions onto classes
-- [ ] **`dictionary/`:** Move `score_end_stack`, `match_oriented`, `match_snap_either` onto `Relation` (`dictionary/relation.rs`) — zero free functions.
-- [ ] **`recognition/`:** Move free functions in `fitter.rs` / `elector.rs` (`fit_open_thread`, `fit_closed_shape`, `fit_advancing_cycle`, `fit_extend_live_call`, `fit_extend_non_advancing_call`, `find_and_fit`, `elect_fits`) onto classes.
-- [ ] Run all 19 benchmarks (confirm identical) and commit.
-
----
-
-## 8. Split `Brain` & Move `Board` + `Registry` to `Brain` (Separate Pass)
-
-Verify all 19 quick benchmarks are byte-identical before committing this pass.
-
-- [ ] Break `fitter.rs` (~906 lines) and `elector.rs` into real classes:
-  - `Fitter` (`recognition/fitter.rs`, split into `thread_fitter.rs` / `cycle_fitter.rs` / `extension_fitter.rs` if needed)
-  - `Elector` (`recognition/elector.rs`)
-- [ ] Break `recognition/recognize.rs` and `learning/` (`learn.rs`, `update.rs` ~1,270 lines, `create.rs`) out of `impl Brain` into focused classes (~150–300 lines each):
-  - `Recognizer` (`recognition/recognizer.rs`) — recognition fixed-point loop
-  - `Pruner` (`learning/pruner.rs`) — `R18` Leave
-  - `Splitter` (`learning/splitter.rs`) — `R54` Cut-Split
-  - `Merger` (`learning/merger.rs`) — `R54` Inline-Merge
-  - `Joiner` (`learning/joiner.rs`) — `R50` Join
-  - `Creator` (`learning/creator.rs`) — `R50` learning Create waves
-- [ ] Extract remaining `impl Brain` files into dedicated classes:
-  - `Connector` (`brain/connector.rs`), `Selector` (`brain/selector.rs`), `Reaper` (`brain/reaper.rs`), `BackupManager` (`backup/backup_manager.rs`), and `Expander` (`brain/expander.rs`, if kept).
-- [ ] Slim `Brain` (`brain/brain.rs`) to one single `impl Brain` block (~350 lines) that wires and delegates.
-- [ ] **Move `Board` and `Registry` from `Thalamus` to `Brain`** (`Brain` coordinates memory/board and regions; `Thalamus` handles external translation / neuron dispatch).
-- [ ] Run all 19 benchmarks (confirm identical) and commit.
-
----
-
-## 9. Performance (`docs/performance.md` + `wavefront_alpha`)
-
-- [ ] Address scaling bottlenecks documented in `docs/performance.md` and observed on full 5,373-frame `ten-stocks` (dictionary grew to 3,172 functions, time per 100 frames rose from 12s to >4m; target is scaling to ~2,000 stocks/day).
+- [ ] **Dead code & under-construction `expansion.rs`:** resolve or remove [brain/expansion.rs](../brain/brain-core/src/brain/expansion.rs) (`#[allow(dead_code)]`) and any unused methods/tests. When higher-level inference expansion (`R28`/`R36`/`R45`/`R49`) is resumed, two known items remain in `expansion.rs`: (1) remove the `.unwrap_or(0)` bead-0 fallback in `find_def_and_anchor`, and (2) account for child Call spatial spans instead of adding direction-only touch-point offsets directly onto anchor positions.
+- [ ] **Remaining struct renames to decide:**
+  - `FuncDef` → `FunctionDef`
+  - `Registry` / `NeuronFacts` → `NeuronRegistry` / `NeuronMetadata`
+  - `Group` (`learning/types.rs`) → `CreateCandidate`
+  - `ApexEntry` / `Cand` (`brain/types.rs`) → `ApexSnapshot` / `VoteCandidate`
+  - `BrainDump` / `ContextDump` / `NeuronDump` → keep `*Dump` or rename to `*Backup`
+- [ ] **Move remaining free functions onto structs:** `score_end_stack`, `match_oriented`, `match_snap_either` onto `Relation` ([dictionary/relation.rs](../brain/brain-core/src/dictionary/relation.rs)).
+- [ ] **Split remaining `impl Brain` modules into dedicated structs:** `learning/` (`update.rs` into `Pruner`/`Splitter`/`Merger`/`Joiner`, `create.rs` into `Creator`), `connect.rs` (`Connector`), `selection.rs` (`Selector`), `death.rs` (`Reaper`), `backup.rs` (`BackupManager`), and optionally move `Registry` from `Thalamus` to `Brain`.
+- [ ] **Multi-threaded parallelization:** see [docs/proposals/parallelization.md](proposals/parallelization.md).

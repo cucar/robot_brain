@@ -211,4 +211,4 @@ To download new data or different timeframes, you need a free [Alpaca](https://a
 The included `1D` data covers ~21 years and is enough to reproduce every demo above without an account.
 
 The six-bar lap, the laps of the table above, the trading run and the sequence memorization are also benchmarks (see
-[Benchmarks](../README.md#benchmarks)).
+[Benchmarks](../../README.md#benchmarks)).

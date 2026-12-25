@@ -1,6 +1,6 @@
 # Tap Demos
 
-Tap while go, then done (the worked case of [algorithm-loop.md](algorithm-loop.md)): one channel over time alone, an
+Tap while go, then done (the worked case of [algorithm-loop.md](../examples/algorithm-loop.md)): one channel over time alone, an
 event dimension `cue` (go, stop) and an action dimension `act` (tap, done). For the other demos see
 [stock-demos.md](stock-demos.md), [text-demos.md](text-demos.md), [shape-demos.md](shape-demos.md) and
 [mnist-demos.md](mnist-demos.md).
@@ -42,5 +42,5 @@ dictionary: 2 functions
 | functions at the end | 2 |
 | run time | under 1 s |
 
-This is the `tap` benchmark; its full output is saved in [benchmarks/output/tap.out](benchmarks/output/tap.out)
-(see [Benchmarks](../README.md#benchmarks)).
+This is the `tap` benchmark; its full output is saved in [output/tap.out](output/tap.out)
+(see [Benchmarks](../../README.md#benchmarks)).

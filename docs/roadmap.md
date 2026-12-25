@@ -1,174 +1,50 @@
 # Short-Term Roadmap
 
-This is the **canonical ordered backlog**. Top-to-bottom is execution order. Each numbered section
-is one workstream; sub-bullets are the concrete steps inside it.
+Ordered backlog for completing **Version 2 (`wavefront`)**, shipping it to `main`, and building out applications
+on top of the Static Wavefront core.
+
+*(Longer-term workstreams — **Version 3: Generalization**, **Version 4: Hippocampus**, new modalities, Python/MPI
+bindings, and robotics — live in [future-work.md](future-work.md).)*
 
 ---
 
-## 1. Wave-Front (foundation)
+## 1. Version 2 (`wavefront`) Code Review & Performance
 
-Design in **wavefront.md**, migration plan in
-**wavefront-implementation.md**. Split out of the reuse project into its own
-foundation workstream — it is a large rearchitecture and reuse cannot be built without it. Keep the processing
-**structure** (spatial processing → apex handoff → temporal processing) but turn each stage into a **settling
-wave**, remove stored levels, make **all** corrections coordinate-less, and use **footprints** (the set of base
-neurons a correction covers) as the neighborhood primitive at every level. Coordinate-less corrections are what
-make multi-parent reuse legal. **Single-parent is the dividing wall**: this project stays one-correction-per-parent
-throughout and never touches multi-parent machinery (clustering, reuse-lookup, multi-depth state, refcounted
-reaping) — all of that is §2. The migration is four gated stages (impl plan §3): footprints (additive) → switch
-neighborhood to footprint adjacency → coordinate-less corrections → remove stored levels.
-**Not bit-exact** — characterized regression against fixed benchmarks (impl plan §2): a fast MNIST 7×7 run is the
-per-stage gate (stays ~70%), with stocks demo 3 + demo 4 as cross-domain confirmation (similar or better).
-
-Knock-on: the wave-front removes channel-neighbor filtering (replaced by footprints), which removes the
-cross-stream **isolation** knob parallel-stream learning relied on — that now needs a different primitive
-(see [future-work.md](./future-work.md)).
+- Complete the remaining frame-order review stages in [code-review.md](code-review.md) (`recognize_frame` checks →
+  `update_functions` → `create_functions` → `process_rewards` → `prune_outside` & `decommission_neurons` →
+  `infer` → `finish_frame` → N-API, backup, tests, and structural cleanup).
+- Land the stage-local single-threaded performance fixes tracked in [code-review.md](code-review.md) (and
+  selective multi-threaded passes from [proposals/parallelization.md](proposals/parallelization.md) where
+  benchmarks justify them).
+- Verify all benchmarks (including full 5,373-frame `ten-stocks`) and add delayed multi-frame reward (`R33`) and
+  regime-shift checks.
 
 ---
 
-## 2. Neuron Re-use
+## 2. Merge Version 2 to `main`
 
-Theory in **neuron-reuse.md**. Allocates capacity onto the error manifold
-(residual-fitting). On the wave-front foundation (§1), **reuse applies at all distances** (d=0 and d>0) — the
-spatial/temporal asymmetry is gone. The mechanism is **recognize → predict L0 → on misprediction,
-transitively-merge-cluster the requests by neighborhood → reuse/expand a matched pattern or mint one**, balanced
-by **merge** (clustering + reuse) vs **split** (refinement). **Built and validated in a reference simulation** — the merge/split equilibrium is characterized and
-the mechanism ports faithfully — before the brain port below.
-
-Build order — each phase behind its own gate (theory §6):
-
-1. **Phase A — Index**: **two** reverse connection indexes —
-   `spatial_connection_index` (no distance) and `temporal_connection_index` (distance-keyed), mirroring the
-   context-index split. Built, unit-tested, not yet consumed. Membership-only / strength-blind candidacy.
-2. **Phase B — Frame**: per-cluster mint at all distances (transitively merge
-   neighbor-connected requests, mint one coordinate-less correction with union footprint) **+ the multi-parent
-   machinery** (refcounted reaping, multi-parent serialization, shared-neuron activation). Heaviest reuse phase.
-3. **Phase C — Final**: reuse lookup + expansion on top of B + cross-frame accrual,
-   all distances. Light (reuse installs routing for next frame, so it needs no new same-frame tracking set).
-4. **Validation**: MNIST spatial reuse + transfer, stocks full-pipeline +
-   transfer, long-run.
-
-Design notes: reuse candidacy is **strength-blind** (the index is membership-only; strength governs
-voting/recognition and the death-ledger, not error correction — Phase A); a shared neuron routing-matched at
-several depths is **processed at each depth** (the wave-front's multi-depth memory holds it), with **no** new
-inhibition set. The clustering/anchor problem is gone (footprints + coordinate-less corrections); corrections
-install for next frame, not the mint frame. The split force is **refinement** — it both specializes patterns and
-drains references to reap unreferenced ones (no separate decay/forgetting).
+- Re-record final benchmark outputs in [docs/demos/output/](demos/output/) once code review and fixes settle.
+- Clean up scratch outputs and merge the `wavefront` branch (Version 2) into `main`.
 
 ---
 
-## 3. Context & connection refinement
+## 3. Documentation, Packaging & Publishing
 
-Design in **refinement.md**. The missing abstraction/generalization step: on a matched
-pattern, consolidate both its **sources** (context) and its **targets** (connections) toward the common
-core of the configs it matches, instead of leaving it frozen at mint-time identity. This is what turns
-one-off corrections into general detectors and lets the hierarchy climb past depth 2. Removed in commit
-`8a17f4d` to prevent pattern-identity drift; reintroduced here behind a flag.
-
-Steps:
-
-1. **Context (sources).** Add an option and put context refinement back into temporal processing; add the
-   same logic to spatial behind the same flag.
-2. **Targets (connections).** Apply the symmetric operation to event (prediction) connections; settle the
-   action-connection caveat (reward-smoothed, never-weakened) — restrict to event connections or guard
-   action connections so refinement never overrides reward-carried value (open design question, see doc).
-3. **Reproducibility guard.** Refine only during training, freeze for eval (or consolidate in a separate
-   pass).
-4. **Validate.** Test MNIST and stocks with context and target refinement, independently and combined, to
-   separate their contributions.
+- Sync [algorithm.md](algorithm.md) and [algorithm-remarks.md](algorithm-remarks.md) with any final Stage 6
+  voting / `ActionPolicy` decisions, and refresh demo tables in [docs/demos/](demos/).
+- Package and publish `robot-brain` to npm, and ensure apps can consume either the published npm package or the
+  local workspace package cleanly.
 
 ---
 
-## 4. Documentation & Publish
+## 4. Applications & High-Level Inference Phase
 
-- **Update all documentation** — sync docs with the current architecture post-Rust migration; update README demos and examples.
-- **npm package** — prepare and publish to the registry.
-- Refactor repo to have the apps be able to use npm or local packages.
+Even before Version 3 generalization, the Static Wavefront core supports real sequential and spatial
+applications. After the Version 2 merge and publish:
 
----
-
-## 5. Action composition
-
-See **action-composition.md**.
-
-**Inference-scope gate resolved.** The inference-scope experiment that previously gated this has been
-concluded and removed (see inference-level.md): `base` is the ground-truth-anchored
-default for *events*, and the compositional ambition relocates to the action side. Composition here does
-**not** depend on events predicting events — it rests on **action→action** backward composition plus
-**apex event ↔ apex action** coupling, anchored by reward and execution rather than by an event-side
-cascade. The `base`-for-events conclusion therefore leaves this intact; the gate is removed, not failed.
-
-Grow the action hierarchy by the same machinery as events, run backward in time (`d<0`): after an
-action fires it binds to its antecedents and mints an action pattern when backward inference error
-crosses the existing Welford threshold (**mint by structure, survive by value** — the advantage test
-lives in the Death Ledger, not the mint gate). Plus action-moment neurons (the `d=0` action-spatial
-pass), the per-frame offset pipeline, commitment / call-stack arbitration, and a later reverse-replay
-credit accelerator.
-
-The test harness is the long pole: no current domain exercises action composition — plan to convert the
-**text channel to action-based output (a chatbot)** so emitting tokens becomes a composable action
-sequence. Open questions and full dependencies are in the doc.
-
----
-
-## 6. Global rewards
-
-See **global-rewards.md**. **Independent** of action composition (§5) — the reward
-distribution policy holds with or without action composition, and can be decided separately. It meets
-composition at exactly one point: reward credits the **apex active action**, not base neurons.
-
-Move from the current **last-frame** policy to **per-span global rewards**: distribute reward back
-across the apex actions active throughout the context span, weighted by **linear** (not exponential)
-decay so distant frames keep nonzero credit under long-latency reward. Watch the length-bias assumption
-(see doc) — span-normalized application may be needed if pattern spans vary widely.
-
-Rewards are **global** in the sense that they apply across all channels, not just the channel that
-produced the action, with a clean separation between immediate per-frame rewards and delayed
-outcome-based rewards. This is foundational: everything downstream (imitation rewards, hippocampal
-experimentation) benefits from the richer reward signal. The current per-frame system is sufficient for
-stocks and MNIST but becomes a bottleneck for more complex behaviors.
-
-Reference: https://claude.ai/share/f9732e46-a95c-44d2-8dee-b7217392834c
-
----
-
-## 7. Calculate up/down accuracy separately
-
-Report directional accuracy (up vs down) independently to identify prediction bias.
-
----
-
-## 8. Neuron Limits
-
-### Max neuron count hyperparameter
-- Add a configurable cap on neuron count per region/column.
-
-### Capacity enforcement
-- When capacity is reached, stop learning new patterns.
-- Once forgetting frees space, resume learning automatically.
-
-### Overflow warning
-- Emit a warning when capacity is hit so the operator knows the brain is saturated.
-- Test that learning resumes correctly after decay opens capacity.
-
-> Note: this is an opt-in *capacity* cap on neuron count, distinct from spatial-depth `MAX_LEVEL`
-> caps — which we deliberately do **not** add (see Status snapshot).
-
----
-
-## 9. Exponential Temporal Binning Test
-
-Implement the cortical temporal binning scheme in
-experiment-temporal-binning.md.
-
-Higher-level patterns currently store context at exact frame distances — meaningless precision at
-their timescale. Exponential bins give every level the same number of bins but scale bin width with
-level, letting higher-level patterns represent long-range temporal relationships without context
-explosion.
-
-- Context struct stores bin index instead of exact distance.
-- Bin conversion: `distanceToBin(distance, level, contextLength, numBins)`.
-- Pattern matching and voting use bin-space comparison.
-- **Validation:** level-1 patterns behave nearly identically to current (regression); higher-level
-  patterns form with fewer, coarser context entries; accuracy on existing benchmarks does not
-  regress.
+- **Higher-level inference, expansion & action composition (`R28`, `R30`, `R36`, `R45`, `R49`):** finish and test
+  inferring interneurons, expanding inferred Calls down to base actions and events (`brain/brain-core/src/brain/expansion.rs`),
+  and matching standing multi-frame plans.
+- **Applications & worked examples:** implement and test concrete applications (including cases from
+  [docs/examples/](examples/) and practical static-pattern domains; exact set to be decided upon entering this
+  phase).

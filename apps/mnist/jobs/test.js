@@ -1,5 +1,5 @@
 /**
- * MNIST (docs/algorithm-mnist.md): an image channel over x, y and time with one event dimension, a pixel's value in
+ * MNIST (docs/examples/algorithm-mnist.md): an image channel over x, y and time with one event dimension, a pixel's value in
  * `buckets` steps, every pixel firing in every frame; a digit channel over time alone with ten digit actions.
  *
  * A training run shows two frames per image: the image, then the image's digit, run as a lesson and rewarded +1,

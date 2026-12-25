@@ -1,7 +1,7 @@
 """Split-MNIST vanilla-MLP baseline — the catastrophic-forgetting contrast figure.
 
 A plain 2-layer MLP trained under the *identical* class-incremental protocol used by the
-brain's Split-MNIST demo (docs/mnist-demos.md): 5 tasks x 2 classes ({0,1} {2,3} {4,5}
+brain's Split-MNIST demo (docs/demos/mnist-demos.md): 5 tasks x 2 classes ({0,1} {2,3} {4,5}
 {6,7} {8,9}), strictly sequential, each task seen once and never revisited, no task IDs,
 the output layer spanning all 10 classes throughout. After each task the net is frozen and
 tested on the full 10-class test set to build a retention matrix. Standard SGD with no

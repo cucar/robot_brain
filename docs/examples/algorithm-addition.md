@@ -1,6 +1,6 @@
 # Addition, as a machine that could be built
 
-A worked case for [algorithm.md](algorithm.md): a machine that adds two binary numbers, written out neuron by
+A worked case for [algorithm.md](../algorithm.md): a machine that adds two binary numbers, written out neuron by
 neuron. Nothing here is normative, and the machine is shown running: its dictionary and connections are as
 listed, and its histories already hold sums like this one. It shows the parts of the design doing one small
 job: a request with each column; a neuron for each case that can be asked; a function per case that writes

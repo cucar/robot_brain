@@ -1,6 +1,6 @@
 # Phases: one function for every line, one for every corner, one rule for every curve
 
-A design note for [algorithm.md](algorithm.md), on generalizing what the machine recognizes. It is not yet a
+A design note for [algorithm.md](../algorithm.md), on generalizing what the machine recognizes. It is not yet a
 design. It is the part of one that has been worked out and checked, written as close to a design as it gets
 today. Nothing here is normative, and none of it is in `brain/brain-core`.
 
@@ -22,13 +22,13 @@ shape to any size, rotation and slant (§11).
 failure: 131,056 pixel patterns for single lines, 245,964 corners, 5,528 squares, 46,831 circles and 8,896
 ovals drawn, and 4,020 circles read back as one arc each. The arc reader agrees with brute force on every one
 of 7,992 drawn chains and on all 65,536 chains of five steps (§10.5). The checks, the runs on today's machine
-and the pictures are one file beside this one, [algorithm-phases.js](algorithm-phases.js), with no
+and the pictures are one file beside this one, [phases.js](phases.js), with no
 dependencies:
 
 ```
-node docs/algorithm-phases.js           the pictures, in a browser: a line, a corner, a square, a stroke with a bend, a face in a frame, an arc read back
-node docs/algorithm-phases.js check     every check quoted here, run again (about 17 seconds)
-node docs/algorithm-phases.js brain     lines, corners, circles and a face shown to today's machine (libs/node has to be built)
+node docs/proposals/phases.js           the pictures, in a browser: a line, a corner, a square, a stroke with a bend, a face in a frame, an arc read back
+node docs/proposals/phases.js check     every check quoted here, run again (about 17 seconds)
+node docs/proposals/phases.js brain     lines, corners, circles and a face shown to today's machine (libs/node has to be built)
 ```
 
 Every statement here carries one of five marks:
@@ -111,7 +111,7 @@ The line of thought, in order:
 
 **The run.** `H` = 256, the `eventsToActions` policy, one image channel with an x and a y axis and four pixel
 buckets, called colours here. Each picture is one frame. Each stage shows six pictures, moved about a little,
-and the context is reset after each. `node docs/algorithm-phases.js brain` prints everything quoted below.
+and the context is reset after each. `node docs/proposals/phases.js brain` prints everything quoted below.
 
 **How to read a function.**
 
@@ -484,7 +484,7 @@ For the new pixel `(x, y)` work out `r = a·x − b·y`.
 | `m + b` | one place out on the side that has turned least: the same line, finer | `a/b` is read from `LF` to this pixel; `UF` becomes `UL`; this pixel becomes `LL`; `m` is its remainder less `b − 1` |
 | anything else | no line fits | the call ends at the pixel before. This is a corner |
 
-The whole of it, as it stands in `algorithm-phases.js`:
+The whole of it, as it stands in `phases.js`:
 
 ```js
 function feed(s, dir) {
@@ -1615,7 +1615,7 @@ Steps 3 and 5 are what is expected. Neither has been run.
 
 # 14. Every check, in one place
 
-`node docs/algorithm-phases.js check` prints all of this. Each count is a number of failures unless it says
+`node docs/proposals/phases.js check` prints all of this. Each count is a number of failures unless it says
 otherwise.
 
 **Reading one line.** Every pattern of 1 to 13 steps over two neighbouring directions, in each of the 8

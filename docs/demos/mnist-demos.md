@@ -166,7 +166,7 @@ brain forgets 5.4 points: 26.6% with the digits mixed, 21.2% in turn.
 
 Four runs at 14×14 on the first training images in the file's order with `--silent-black` (black pixels silent,
 disconnected white pieces joined), each image taught, no test images. They are benchmarks (see
-[Benchmarks](../README.md#benchmarks)); their full outputs are saved in [benchmarks/output](benchmarks/output).
+[Benchmarks](../../README.md#benchmarks)); their full outputs are saved in [output](output).
 
 ```bash
 node apps/mnist/jobs/test.js --image-size 14 --silent-black --train-images <n> --episodes <e>

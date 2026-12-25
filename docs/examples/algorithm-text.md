@@ -1,6 +1,6 @@
 # A stream of letters
 
-A worked case for [algorithm.md](algorithm.md): one channel of letters, one letter per frame, and the stretches
+A worked case for [algorithm.md](../algorithm.md): one channel of letters, one letter per frame, and the stretches
 that come to be named from them. Nothing here is normative. It follows the definitions from the base, where a
 letter sees only the letter before it, to the interneurons that stand for the stretches that recur.
 

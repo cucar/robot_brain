@@ -1,6 +1,6 @@
 # The hippocampus
 
-An addendum to [algorithm.md](algorithm.md). The machine there — UCAR — is one organ, the cortex: it compresses
+An addendum to [algorithm.md](../algorithm.md). The machine there — UCAR — is one organ, the cortex: it compresses
 what it observes into a hierarchy of patterns and acts on the best reward estimate it holds. This document adds
 the second organ, and it is written in the spec's terms and cites the spec's keys. Where it adds a rule of its
 own the rule carries an **H** key. It comes after UCAR, and where it departs from the spec it says so where it
@@ -107,7 +107,7 @@ memories lose incidental detail and survive as gist.
 
 ### The three-tier graph
 
-![The Three-Tier Graph: The Brain](../images/graph.png)
+![The Three-Tier Graph: The Brain](../../images/graph.png)
 
 The full architecture forms a graph with three tiers:
 
@@ -554,7 +554,7 @@ When a voluntary think-action arrives mid-forecast, the forecast is pushed onto 
 
 ## The think-action interface (voluntary thinking)
 
-The cortex fires think-actions as ordinary actions: "remember", "think of" and the rest are members of the declared action alphabet in a channel of their own, so selection reaches them like any action and the exploration walk can try them ([algorithm.md](algorithm.md), R35, R37). Each of them means "run an experiment." The cortex does not address moments by id — its world is neurons and patterns. A think-action takes the currently active neighborhood as its cue, or the content it names; the hippocampus resolves the cue to candidate moments by driving the cue and reading off which moments fire, and the experiment begins with an event step from that set.
+The cortex fires think-actions as ordinary actions: "remember", "think of" and the rest are members of the declared action alphabet in a channel of their own, so selection reaches them like any action and the exploration walk can try them ([algorithm.md](../algorithm.md), R35, R37). Each of them means "run an experiment." The cortex does not address moments by id — its world is neurons and patterns. A think-action takes the currently active neighborhood as its cue, or the content it names; the hippocampus resolves the cue to candidate moments by driving the cue and reading off which moments fire, and the experiment begins with an event step from that set.
 
 ```
 think_action {
@@ -635,7 +635,7 @@ Trajectories share a visited-moments structure so that exploration doesn't redun
 
 ### One imagined frame — an event step and an action step
 
-An experiment advances by imagined frames, and an imagined frame is the machine's own two-frame cycle run over connections instead of input: infer, then execute, then read the consequence ([algorithm.md](algorithm.md), R29). Every read is a connection, and every connection was written the same way — while a neuron's activation is open and uncovered it connects to what follows it, an event neuron to the action that ran with its reward (D25, R31) and an action neuron to the events that followed (H4), in the one `connect` call (§8.1). Nothing is built for replay that the neuron did not already hold.
+An experiment advances by imagined frames, and an imagined frame is the machine's own two-frame cycle run over connections instead of input: infer, then execute, then read the consequence ([algorithm.md](../algorithm.md), R29). Every read is a connection, and every connection was written the same way — while a neuron's activation is open and uncovered it connects to what follows it, an event neuron to the action that ran with its reward (D25, R31) and an action neuron to the events that followed (H4), in the one `connect` call (§8.1). Nothing is built for replay that the neuron did not already hold.
 
 1. **Active set.** Read the currently active set — moments and patterns — from the top of the experiment stack.
 2. **Event step: what should I do next?** Read the action connections of every member of the active set at the offset ahead, place and expand them to base actions carrying their estimates, and resolve one action per action dimension by largest estimate — the same vote selection runs on a real frame (R36). A trajectory running as-original takes that winner; a counterfactual trajectory takes its substituted alternative instead. **Score** the step: the winner's estimate is what this step is expected to earn, and it is added to the trajectory's running total. This is the event→action direction of the record, read as a question.
@@ -689,7 +689,7 @@ The as-original baseline is the reference for whether thinking changed the *reco
 
 Writeback walks the winning trajectory **backward** from its end. Walking back is what gives each step its **return-to-go** — that step's own reward plus everything downstream — rather than the trajectory's flat total. This matters: a moment ten steps before the payoff and one right before it must record *different* values, or the offset structure is corrupted. Return-to-go is computed naturally by the backward walk (each step = its immediate reward + the running downstream sum), and it lands at the offset the step's distance from the moment rounds to (D6) — the offset a real reward for that action would have reached.
 
-**Replay writes activations, not estimates.** For every moment in each step, the step is re-presented to that moment as an activation: an entry in its history carrying what the step reconstructs at negative offsets, the action the trajectory took at the offset it ran, and this step's return-to-go beside that action as the reward. The activation is tagged as imagined, and otherwise it is an activation like any other — it enters the history, evicts the oldest, and the moment's connections are re-read from the history ([algorithm.md](algorithm.md), D29, R31). No scalar on any connection is written directly. What the vote then sees follows from the history:
+**Replay writes activations, not estimates.** For every moment in each step, the step is re-presented to that moment as an activation: an entry in its history carrying what the step reconstructs at negative offsets, the action the trajectory took at the offset it ran, and this step's return-to-go beside that action as the reward. The activation is tagged as imagined, and otherwise it is an activation like any other — it enters the history, evicts the oldest, and the moment's connections are re-read from the history ([algorithm.md](../algorithm.md), D29, R31). No scalar on any connection is written directly. What the vote then sees follows from the history:
 
 - The connection's **strength** is the number of activations in the history, real or imagined, in which that action followed at that offset. It grows with every exposure and falls only when an exposure is evicted; nothing lowers it for an action not being chosen.
 - The connection's **estimate** is the plain mean of the rewards those activations carry. Every exposure counts equally, real and imagined alike, so the estimate converges on the action's expected return and moves in **either** direction. This is what lets the hippocampus learn *not* to do something: a tempting action whose rollouts end badly gathers imagined activations with bad returns, and its estimate falls until the moment stops voting for it. The hippocampus is a value-estimate *corrector*, not a positive-reward seeker — finding a bad outcome and correcting an estimate down is the same machinery as finding a good one, run symmetrically.
@@ -700,7 +700,7 @@ This is the complementary-learning-systems rationale made literal: the hippocamp
 
 **What imagined activations cost.** They occupy the history. A moment that is replayed often holds a history that is mostly imagined, and its real exposures are evicted by its rehearsals. That is the price of re-presentation and it is bounded by `H`; whether replay should be rationed per moment so real evidence keeps a share of the history is open (see "Open questions").
 
-**Estimate vs consensus.** Keep the two readings distinct. The *estimate* above is stored nowhere: it is read off the moment's history at voting time. The *consensus* is computed fresh each frame from the apex voters' connections, placed and expanded to base actions, one winner per action dimension by largest estimate ([algorithm.md](algorithm.md), R36). Replay changes histories; the consensus only reads them.
+**Estimate vs consensus.** Keep the two readings distinct. The *estimate* above is stored nowhere: it is read off the moment's history at voting time. The *consensus* is computed fresh each frame from the apex voters' connections, placed and expanded to base actions, one winner per action dimension by largest estimate ([algorithm.md](../algorithm.md), R36). Replay changes histories; the consensus only reads them.
 
 Generalization is left to the substrate. Don't write the lesson onto multiple moments simultaneously — write it onto the moments the trajectory actually visited. Over time, when those moments reactivate in similar contexts and vote their corrected actions successfully, the cortex builds patterns over the situations where the vote helped, and those patterns inherit the lesson through normal cortical abstraction.
 
@@ -898,7 +898,7 @@ loop:
 
 ## Implementation phases
 
-Built on the machine [algorithm.md](algorithm.md) specifies, since every phase below reads action connections.
+Built on the machine [algorithm.md](../algorithm.md) specifies, since every phase below reads action connections.
 
 ### Phase 1 — Skeleton and parallel clocks
 
@@ -1128,7 +1128,7 @@ discovered empirically from a working level-1 system.
    moments between them to step through? Probably every few thousand cortex frames. Whether the period can be
    derived rather than set is open.
 3. **How far one step reaches.** A step reads a connection at one offset of the stepping neuron's level, so one
-   step at level `k` advances the horizon by that level's offset and no further ([algorithm.md](algorithm.md),
+   step at level `k` advances the horizon by that level's offset and no further ([algorithm.md](../algorithm.md),
    D4, D6). A long horizon is many steps, and a coarse one is a walk over coarse moments. Whether an experiment
    should be allowed to choose which level it steps at, and so its grain, is open.
 4. **Cross-channel moments.** Can a single moment name patterns from multiple channels (stock + text + vision)?

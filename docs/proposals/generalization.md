@@ -1,8 +1,10 @@
-# Variables, Scaling, and Emergent Hierarchy
+# Generalization: Variables, Scaling, and Emergent Hierarchy
 
-A design proposal for [algorithm.md](algorithm.md) on how generalization can emerge directly from UCAR's own compression mechanics—without domain-specific geometry engines or separate generalization rules per data type.
+A design proposal for [algorithm.md](../algorithm.md) on how generalization can emerge directly from UCAR's own compression mechanics—without domain-specific geometry engines or separate generalization rules per data type.
 
 **Status:** Proposed (nothing implemented in `brain/brain-core` yet).
+
+**Foundations:** Builds on two earlier foundations: (1) the original UCAR variable specification (`D38`, `D41`, `D44`, `R52`, and binding rules), moved out of `algorithm.md` into [Appendix A](#appendix-a-original-variable-foundation-moved-from-algorithmmd) below and substantially revised by Sections 2–3, and (2) the earlier whole-number 2D geometric exploration in [phases.md](phases.md).
 
 **Core thesis:** Structures form through recurring local relationships. Uncompressed parts of a relation become variables. Repeated bindings become compressed. Uncompressed state survives upward lifting. General functions replace the specific functions they subsume. Higher levels compress the relationships between those surviving open values.
 
@@ -29,6 +31,7 @@ Every rule here is **domain-independent**: none mentions pixels, angles, circles
 5. [Spec and Code Map](#5-spec-and-code-map)
 6. [Implementation Order and Positive/Negative Tests](#6-implementation-order-and-positivenegative-tests)
 7. [Open Questions](#7-open-questions)
+8. [Appendix A — Original Variable Foundation (Moved from `algorithm.md`)](#appendix-a-original-variable-foundation-moved-from-algorithmmd)
 
 ---
 
@@ -42,7 +45,7 @@ Today's machine in `brain/brain-core` already generalizes **translation** (edges
 - Corners freeze both arm directions and the first arm's exact departure lap (`#14@l3`, `#14@l5`).
 - As measured in [proposal-generalization.md](proposal-generalization.md), flat `-1.0` binding costs in `D13` prevent R52 neuron variables from ever breaking even on 1-relation functions (`1 − 1 = 0`).
 
-An earlier exploration ([algorithm-phases.md](algorithm-phases.md)) solved 2D lines, corners, and curves using specialized 2D digital geometry (Bresenham remainders, a 14-integer digital straight-line reader, a 17-case circular arc reader, and affine frames). While mathematically sound in isolation, that approach embeds a 2D computer-vision engine into UCAR's universal core.
+An earlier exploration ([phases.md](phases.md)) solved 2D lines, corners, and curves using specialized 2D digital geometry (Bresenham remainders, a 14-integer digital straight-line reader, a 17-case circular arc reader, and affine frames). While mathematically sound in isolation, that approach embeds a 2D computer-vision engine into UCAR's universal core.
 
 This proposal takes the opposite path: keep UCAR's local graph hierarchy intact and ask **what minimal, domain-independent changes to compression, matching, and lifting allow generalization—including 2D lines, scaling, and shading—to emerge naturally.**
 
@@ -102,7 +105,7 @@ A single Call can therefore participate in a relation as a whole while being con
 
 Operational meaning by variable type:
 - **Non-neuron variables (`lap`, `phase`, `dir`):** Call variables (`dir`, `stretch`) live on the Call's `Activation`; per-edge Relation state (`phase_id`, `lap`, `step`) is stamped onto each lifted outside edge's `ActivationState` (extending how `brain-core` already works). A parent above `run` sees both Call state (`call_a.dir`, `call_b.dir`, `stretch_a`, `stretch_b`) and Relation state (`r_i` at each contact), and can compress relationships between them (`dir_b == dir_a`, `turn = +1`, `stretch_b / stretch_a = 1:1`, or `r_i = 1/2` for a `T`).
-- **Neuron variables (`X`):** Follow "bound is half covered" ([algorithm.md](algorithm.md#L792-L794)). In `c — X — t` matching `cat`, the absorbed horizontal edges leave the board, `c` and `t` are inhibited, and `a` remains audible on the apex and linked as `bound[X]` on the Call. In a cycle `run(X)` over `red — red — red — red`, **only one** `red` represents the uncompressed binding `X = red` (the other three matched `X` and are compressed/inhibited), while Call `stretch = 4` preserves the multiplicity so parents still distinguish runs of 3, 4, and 10.
+- **Neuron variables (`X`):** Follow "bound is half covered" ([Appendix A, `D10`](#foundational-variable-mechanics-across-the-machine)). In `c — X — t` matching `cat`, the absorbed horizontal edges leave the board, `c` and `t` are inhibited, and `a` remains audible on the apex and linked as `bound[X]` on the Call. In a cycle `run(X)` over `red — red — red — red`, **only one** `red` represents the uncompressed binding `X = red` (the other three matched `X` and are compressed/inhibited), while Call `stretch = 4` preserves the multiplicity so parents still distinguish runs of 3, 4, and 10.
 
 ---
 
@@ -112,7 +115,7 @@ Keeping general and specific functions side by side in the dictionary causes two
 1. **No dictionary savings:** keeping 4 specific directions *plus* 1 general `run` uses 5 entries instead of 4.
 2. **Hierarchy fragmentation:** if exact `#14` wins flat lines while general `run` wins unseen directions/colors, Level-2 functions above them see a mix of `#14` and `run` and fail to pool evidence.
 
-Following [algorithm.md R52](algorithm.md#L990-L997), when a general function's total worth (including saved dictionary entries) beats the combined worth of the specific functions it stands for, **the general function enters the dictionary and the subsumed specific functions leave it**. Higher layers then see one uniform neuron (`run`) with its open bindings flowing upward.
+Following [`R52`](#r52--generalizing), when a general function's total worth (including saved dictionary entries) beats the combined worth of the specific functions it stands for, **the general function enters the dictionary and the subsumed specific functions leave it**. Higher layers then see one uniform neuron (`run`) with its open bindings flowing upward.
 
 ---
 
@@ -181,7 +184,7 @@ Because Finding (`R53`) must remain strictly **O(1)**—never scanning the whole
    - Example: `#14` (`red —(→)— red`) exists, and `blue —(→)— blue —(→)— blue` arrives.
    - Because `red` and `blue` share zero neurons, `#14` does **not** wake up on `blue` (preserving O(1) Finding).
    - `Create` builds `#15` (`blue —(→)— blue`).
-   - A structural **`shape_index`** (already envisioned in [algorithm.md:724](algorithm.md#L724)) indexes functions by topology and offsets—e.g. `(is_cycle = true, rel_offsets = [→])`. Looking up `#15`'s shape returns `[#14]` in **O(1)**.
+   - A structural **`shape_index`** (already envisioned in [`D36`](#foundational-variable-mechanics-across-the-machine)) indexes functions by topology and offsets—e.g. `(is_cycle = true, rel_offsets = [→])`. Looking up `#15`'s shape returns `[#14]` in **O(1)**.
    - `R52` compares `#14` and `#15`, sees they differ only in the bead neuron (`end_a == end_b`), merges them into `run_flat: X —(→)— X` (retiring `#14` and `#15`), and registers `run_flat` in `listeners[→].same_open`.
    - When `green —(→)— green —(→)— green` arrives (never seen before), it hits `listeners[→].same_open` in **O(1)** and is recognized immediately on its first appearance with zero new functions.
    - *(Similarly, if directions are also opened, `shape_index` over `(is_cycle = true, 1 rel, plane = (X, Y))` pairs `flat` and `upright` in O(1) and merges them into `run(X, dir)` in `listeners_plane[(X, Y)].same_open`.)*
@@ -231,7 +234,7 @@ listeners[offset]
 
 Generalization is symmetric and reversible via UCAR's `H`-bounded observation ring (`D18`):
 - Every variable slot records the values that actually filled it within the last `H` observations.
-- **Single member remaining:** If only one value (e.g., `red`) has filled `X` over the last `H` frames, all older members age out and the variable **dissolves automatically back into a fixed `red` node** (`0` binding error, matching [algorithm.md:651-652](algorithm.md#L651-L652)).
+- **Single member remaining:** If only one value (e.g., `red`) has filled `X` over the last `H` frames, all older members age out and the variable **dissolves automatically back into a fixed `red` node** (`0` binding error, matching [`D41`](#d41--class)).
 - **Overwhelming dominant member:** If one value accounts for nearly all hits (e.g., 99% `red`, 1% `blue`), the same `D13` worth check closes the slot back to fixed `red` (1 error on `blue`, 0 on 99 `red`s beats paying binding error on all 100 Calls), guarded by a hysteresis margin (like `R54` Cut-Split/Inline-Merge) to prevent oscillation.
 
 ---
@@ -259,7 +262,7 @@ This bears a strong structural resemblance to **continued fractions** (Sturmian 
 
 ## 5. Spec and Code Map
 
-| Area | Spec ([algorithm.md](algorithm.md)) | Code (`brain/brain-core/src/`) |
+| Area | Spec ([algorithm.md](../algorithm.md)) | Code (`brain/brain-core/src/`) |
 |---|---|---|
 | **Ordered dimensions** | **D1:** Add `ordered: bool` (scalar vs. categorical) to `NeuronDimension` | `types.rs`: add `pub ordered: bool` to `NeuronDimension` |
 | **Open slots, pair-variables & scaling** | **D34, D38:** Allow `Relation` frames to hold variable `ActivationState` slots, joint pair-variables `V(state_a, state_b)` (ratio, turn, `X_a == X_b`), and canonical internal/external ratios | `dictionary/relation.rs`, `core/offset.rs`: extend `Relation` and `Offset` with variable descriptors & ratios |
@@ -322,3 +325,139 @@ Build one invariant at a time. **Every step requires both positive tests (desire
 16. **Exact structure and discovery of pair-variables `V(state_a, state_b)`:** Which invariants belong inside a joint pair-variable (`stretch_b / stretch_a`, `dir_b − dir_a`, `X_a == X_b`, phase delta), how is partial error scored when only part of the pair-variable matches, and how does `R52` decide to form one pair-variable rather than two separate single-end variables?
 17. **Cross-function Class sharing:** A Class pays best when shared across multiple functions (`"the [Animal] ran"`, `"fed the [Animal]"`). How does Pass 2 detect in O(1) that two independent variable slots in different functions have accumulated the same member set and unify them into one shared Class (`D41`)?
 18. **Exact `D13` promotion threshold for live error-fit Classes:** When `c — a — t` logs recurring mismatches `o` and `u` at `p1` (§3.1 Path A), what exact `D13` worth formula compares keeping `p1` fixed vs. promoting `p1` to a Class—including accounting for specific functions (`cot`, `cut`) that would otherwise be created?
+
+---
+
+## Appendix A — Original Variable Foundation (Moved from `algorithm.md`)
+
+The definitions and rules below were originally part of [algorithm.md](../algorithm.md). They form the conceptual foundation for variables in UCAR—open nodes, classes, parameters, binding on the apex, and generalizing across functions—and are superseded/modified where noted by Sections 2–3 above (in particular: flat `-1.0` binding costs in `D12`/`D13`/`D54` are replaced by unified error fit in §2.1, separate `D41`/`D44` machinery is unified in §3.2, and indexing is revised in §3.3).
+
+### D38 — Variables
+
+**A function's body is its relations, and the nodes they name.** Some nodes are fixed, a particular neuron; some are **variables**, nodes where the function is general. A variable is a hole in the graph: it names the position and leaves open what stands in it. What stands in a variable on one occasion is the variable's **value**, and the values of a call's variables are its arguments (`D37`). A variable exists only inside a function, is never fit alone, and promotes no interneuron: what stands in it stays on the apex, bound (`D10`).
+
+> **D38 — Variables.** A variable is an open node: a node of a function that leaves open which neuron stands at
+> its position. The machine makes variables, never a neuron (R52): a variable says what is general across several
+> functions, which no one activation shows. It is of one of two types, closed in opposite ways:
+>
+> | Variable | In the dictionary, once | In the call, each time | Closed on |
+> |---|---|---|---|
+> | a class (D41) | which class, and the class's members | the member that stood, one number | its members: a neuron that is not a member does not fit, and any function may use the class at any node |
+> | a parameter (D44) | the node, open | the neuron that stood, one number | nothing: any neuron fits, seen before or not |
+>
+> **A variable is one node, like any node.** Where the same thing has to stand at two positions, the function says
+> so the way it says anything twice: the node is reached again, by a cycle (D15). So a parameter is listed at
+> most twice, the second time as the node that closes the cycle, and the fit reads it as many times as the
+> cycle runs: `a` after `P` and `P` after `a` is `P a P a …` for as long as it holds. Nothing ties positions but
+> the graph.
+>
+> **A function holds nothing but its nodes and relations**: no branch, no loop but a cycle. What branches is
+> which function fires; what loops is the frame; what a variable held is on the apex, bound beside the call
+> neuron. On every occasion it is priced as part of the call (D12, D22).
+
+### D41 — Class
+
+> **D41 — Class.** A set of neurons the dictionary holds, its **members**, and nothing else: **one of these
+> stands here**. In the dictionary it costs nothing (D13). A function has it at a node as a variable
+> (D38); several functions may have one class, and a function may have one class at several nodes, a member
+> bound at each. Members stand for one another: two neurons that have stood together where the class is
+> used are never both members.
+>
+> **Its value**, at a node, is the member that stood there, which stays on the apex, bound (D10). Where no
+> member stands at a node the class is at, that node's relations did not come true (D22), and the variable does
+> not hold there.
+>
+> **A class is not a neuron.** It is made by generalizing functions that differ at that node (R52). A neuron
+> joins it when it stands at the node in an occurrence where the rest of a function using the class holds, and
+> leaves when that no longer recurs in the histories (R18). So what is
+> learned about a member at one position holds at every other. A class is deleted when no function has it, or when
+> it is left with one member, which is an ordinary fixed node.
+
+### D44 — Parameter
+
+> **D44 — Parameter.** An open node of one function that any neuron may fill: **whatever stands here**. Beside
+> it the function keeps its **members**, the neurons that have stood there within the window. The list is a
+> record and not a condition. It says nothing about what may stand, and it prices nothing (D13).
+>
+> **Its value** is the neuron that stood at the node. It stays on the apex, bound (D10). Where the node is
+> reached again by a cycle and holds something else, the value is the neuron that stood the first time, and the
+> relation that reached it again did not come true (D22).
+>
+> **It is open on its members and closed on where.** Any neuron fits, seen before or not: a thing that comes for
+> the first time is the parameter's value the first time, and is a member from then on. It is made by
+> generalizing functions that differ at that node (R52).
+>
+> **Bound from what has happened, expanded at what has not.** When an inferred call is expanded with no argument
+> for a parameter (R28), and the node is reached once in frames that have happened and again in frames to come,
+> it takes its value from what stood the first time and expands to it the second. That is how a value is carried
+> forward in time, and it is the whole of copying.
+
+### R52 — Generalizing
+
+> **R52 — Generalizing.** Two functions are compared as graphs, and the comparison is a fit of one onto the
+> other with the names ignored (D15, D31): grown from one relation of each with the same dimension and offset,
+> through the nodes the relations share, until every relation of each has landed on one of the other. Where
+> that holds, the two have the same shape, and their nodes are paired. What is compared is what each
+> interneuron stands for, its expansion to base symbols (D36), since two functions that stand for the same
+> shape may hold it through different calls.
+>
+> For each pair of nodes:
+>
+> - where both hold the same neuron, the node is fixed;
+> - where they differ, the node is a parameter where the two neurons have each stood there with nothing in
+>   common but the position (D44), and a class whose members are the two neurons otherwise (D41).
+>
+> The general function is a new function over base symbols, with those variables at those nodes and the shape's
+> relations. It **stands for** every function in the dictionary of its shape that holds, at each node, the
+> neuron it holds there or a neuron its variable takes there: the two it was read from, and every other that
+> differs from them only at those nodes.
+>
+> **It is taken where it saves more than the functions it stands for save together.** What each saves is its
+> worth, read over the same histories (D57). At one activation the general function covers what one of them
+> covers and pays one binding for each variable besides (D13), so it saves less there than they do. It has
+> more activations than they have: every occasion one of them held, and every occasion its relations held
+> with a neuron at a variable's node that none of them holds there (D47). And it is one entry in the
+> dictionary where they are several. Where its worth is higher than their worths together, it joins the
+> dictionary and they leave it. Its one entry against their several is in that comparison (D13). Where its
+> worth is not higher, it is not made, and they stay (R54).
+>
+> So a general function that saves nothing at an activation is never taken: one relation for one binding, or
+> two relations for two. A class fits only its members (D41), so a function over a class has no occasion the
+> functions it stands for do not have, and is taken only where the entries it saves outweigh its bindings.
+>
+> **The comparison is made when an interneuron fires and the index gives a function of the same shape**
+> (D36), over the histories as they then stand. A general function that was not taken is compared again at
+> the next such activation. Where the dictionary already holds the general function, it is not made again. A
+> function grouped beside it that it stands for is taken like any function, and leaves the dictionary as soon
+> as its interneuron fires and the index gives the general function, which already stands for it. The general
+> function is held like any function: find reaches it through its open ends (R53), the election takes it
+> where it pays (R24), and its worth is read like any function's (D57).
+>
+> **The pairing runs along the threads.** Two open threads of the same length are paired end-to-end (testing
+> forward and reversed orientation); two loops are paired from any bead round the loop, and the pairing that lands
+> every relation is taken.
+
+Generalizing needs two functions to start from, each built on something that recurred. After that, a new thing fits the general function directly: any neuron for a parameter, and a member for a class.
+
+### Foundational Variable Mechanics Across the Machine
+
+The remaining variable clauses originally distributed across `algorithm.md`:
+
+- **Call arguments & strength (`D37`, `D40`, `D48`):** A Call carries its **arguments** (bound variables) alongside `covers`. An accepted interneuron is strong when any activation it covers **or binds** is strong.
+- **Inhibition — Bound is half covered (`D10`, `D7`, `D24`, `D28`):** An activation standing in a variable of an accepted function is **bound**. The call covers the relations to it; its binding is paid with the call. It stays on the apex, it is heard, and it connects to what follows: a call hides what is fixed and leaves visible what varies. An activation bound in a variable is a neighbor like any other (the neuron that stood, at its own position; which variable it stood in is the call's business, not the neighbor's).
+- **Dictionary & indexes (`D56`, `D36`, `R53`):** `FuncDef` holds `open nodes & members` (class ID or parameter + member records, costing nothing), and each class holds `members` (costing nothing). The dictionary is additionally indexed by `(neuron, ?, offset)` / `(?, neuron, offset)` for Finding open-variable relations (`R53`), and by what an interneuron stands for (functions of the same shape) for generalizing (`R52`).
+- **Original flat binding cost (`D12`, `D13`, `D22`, `D31`, `D54`, `R22`):** On the apex, a Call originally paid `1` edge per bound variable argument (added into `misses`), while the bound activation itself cost nothing of its own and classes/parameters cost nothing in the dictionary. *(Revised by §2.1's unified error fit.)*
+- **Bound neighbor relations (`§5.2`):** A neighbor bound in a variable at a lower level costs nothing in each relation its binding covered, so that relation is marked (holds a node and covers nothing); a relation to it that its binding left open costs like any other.
+- **Inference, expansion, match & activation (`R36`, `R28`, `R49`, `R40`):**
+  - A recognized Call's arguments stand on the apex, bound, and expand directly to the neuron that stood there (`R28`).
+  - An inferred Call brings no arguments, so expansion binds its parameters from what stood at their nodes in frames that have happened and substitutes that value where reached again in frames to come (`R36`, `R28`, `R40`); where not yet observed, a parameter or class expands to its most frequent member (oldest on a tie).
+  - In `R49` (Match), a variable is bound from what stands at its node where that has happened (crediting its relations), or charges its relation when nothing stands there.
+
+### Conceptual Notes (Moved from `algorithm-remarks.md`)
+
+- **Memorizing and equalizing are one rule (`D38`):** A fixed node says what neuron stands at an offset; a class says one of its members does; a parameter says the same neuron stands at several positions. Putting a class or parameter where examples differ is anti-unification (Plotkin, Reynolds, 1970)—the fixed nodes that remain are what the examples agreed on.
+- **Carrying a value forward is copying (`D44`):** A function with a parameter spanning an earlier frame and a later frame, inferred with no argument and expanded, binds the value from what stood in the earlier frame and places it at the later frame. Nothing in the design copies anything else: `a => a` is a function of one parameter over time.
+- **Branching is dispatch (`D38`):** There is no `if` inside a function body. Two situations are two functions, and which one fires is the whole of branching ("if there is a carry, write 1" is a carry function with one outcome and a no-carry function with another; nothing inspects a condition because recognition already did).
+- **Attention vs. place-addressed slots (`D38`):** A transformer's attention head does with vectors what a variable slot does with symbols—query as the slot, key as what fits it, value as the binding, softmax picking where the cover picks one. Induction heads ("find the earlier `A`, read what followed it, emit that") implement the same primitive behind in-context learning. Two differences run the other way: attention is content-addressed at any distance whereas UCAR slots are place/offset-addressed, and attention binds softly (weighted sums that can blur) whereas a UCAR variable binds a discrete neuron.
+- **Joint combinations of bound variables:** Where an outcome depends on a *combination* of multiple open variables (such as adding two digits in [algorithm-addition.md](../examples/algorithm-addition.md)) rather than each variable independently, separate per-variable apex votes only sum marginal tendencies. Resolving joint combinations requires either conjunctive higher-level Calls or higher-level inference expansion and matching (`R28`/`R49`).
+- **Near-duplicate patterns prior to generalization:** In the Static core (Version 2), two patterns differing by one symbol, color, or direction become separate interneurons; Version 3's `shape_index` + `R52` unification is specifically designed to pool these without losing distinguishing bindings.

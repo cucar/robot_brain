@@ -1,5 +1,5 @@
 /**
- * The six-bar lap (docs/algorithm-stocks.md §4): one instrument, `rise` and `fall`, the bars +1% −2% −3% +2% +3% −1%
+ * The six-bar lap (docs/examples/algorithm-stocks.md §4): one instrument, `rise` and `fall`, the bars +1% −2% −3% +2% +3% −1%
  * repeated, and the action `own` or `disown` for the bar ahead.
  * Where the brain says nothing the world runs the right action.
  * Each frame's reward is the bar's change signed by the action that stood over it, scoped to the channel and that one frame.

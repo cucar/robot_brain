@@ -1,6 +1,6 @@
 # Hit whatever comes at you, as a machine that could be built
 
-A worked case for [algorithm.md](algorithm.md): a machine that hits whatever is coming at it, wherever the two
+A worked case for [algorithm.md](../algorithm.md): a machine that hits whatever is coming at it, wherever the two
 of them are, written out neuron by neuron. Nothing here is normative, and the machine is shown running: its
 dictionary and its connections are as listed, and its histories already hold moments like this one. It shows
 where the design does its reference-frame calculation: the machine subtracts coordinates when it assembles a

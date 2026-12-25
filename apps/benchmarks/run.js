@@ -1,6 +1,6 @@
 /**
  * The benchmarks: run each benchmark's JS job, strip the timings from what it printed, keep its result lines, and
- * compare them with the result lines of the output saved in docs/benchmarks/output.
+ * compare them with the result lines of the output saved in docs/demos/output.
  * Prints "same" or "different" per benchmark with its run time, and exits non-zero where any benchmark differs.
  * Only stdout is compared: stderr holds progress and traces, which are no part of the results.
  *
@@ -21,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { BENCHMARKS } from './list.js';
 
 const REPOSITORY = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const SAVED = path.join(REPOSITORY, 'docs', 'benchmarks', 'output');
+const SAVED = path.join(REPOSITORY, 'docs', 'demos', 'output');
 const MNIST_FILES = ['train-images-idx3-ubyte', 'train-labels-idx1-ubyte', 't10k-images-idx3-ubyte', 't10k-labels-idx1-ubyte'];
 const MNIST_MIRROR = 'https://storage.googleapis.com/cvdf-datasets/mnist';
 

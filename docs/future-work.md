@@ -1,6 +1,21 @@
 # Future Work
 
-Long-term plan, listed in implementation order.
+Long-term plan beyond the Version 2 roadmap ([roadmap.md](roadmap.md)), listed in implementation order.
+
+---
+
+## Version 3: Generalization (Variables, Scaling, and Emergent Hierarchy)
+
+See: [Generalization Proposal](./proposals/generalization.md) (building on the earlier 2D geometric foundation in
+[phases.md](./proposals/phases.md)).
+
+### Core concept
+- Extend Version 2's Static Wavefront core so UCAR generalizes across **values/colors, directions, slopes, and
+  spatial/temporal proportions** using the same domain-independent graph compression machinery — without
+  hardcoded geometry engines or per-modality rules.
+- Key mechanisms: variables as uncompressed slots in unified error fit, upward preservation of bound `ActivationState`
+  and Call/Relation state, `R52` general-replaces-specific refactoring via `shape_index`, degenerate 0-lap cycle
+  matching, internal/external whole-number scaling ratios, and continuity priority on ordered dimensions.
 
 ---
 
@@ -208,11 +223,11 @@ Expose the Rust core to Python for broader adoption.
 
 ---
 
-## Hippocampal Region (Thinking, Long-Term Memory, Metacognition)
+## Version 4: Hippocampal Region (Thinking, Long-Term Memory, Metacognition)
 
 The largest remaining architectural component. A second organ — the **executor** — that operates on cortical neurons in parallel with the cortex's own perception/action loop. Implements long-term memory, thinking-as-action, and offline policy improvement.
 
-See: [Hippocampus Design and Implementation Plan](./hippocampus.md)
+See: [Hippocampus Design and Implementation Plan](./proposals/hippocampus.md)
 
 ### Generalized replay and thinking
 
@@ -235,7 +250,7 @@ This is the architectural commitment that separates Robot Brain from sequence-mo
 Built on hippocampal indexing theory (Teyler & DiScenna 1986; Teyler & Rudy 2007), complementary learning systems (McClelland et al. 1995), Mattar & Daw's expected-value-of-backup model (2018), and Kahneman dual-process theory implemented as architecture rather than metaphor.
 
 The design, its neuron kinds, the executor's operations and its implementation phases are in the
-[design document](./hippocampus.md).
+[design document](./proposals/hippocampus.md).
 
 ---
 
@@ -285,7 +300,7 @@ Reference: https://claude.ai/share/e319c25b-5323-4313-adf2-d1720e068b16
 ### Architecture
 
 * Brain runs constantly (always-on processing)
-* Thinking happens in the Hippocampal Region (see [Hippocampus design](./hippocampus.md)) — not as a feedback text channel, but as a second organ (the executor) running counterfactual experiments over moment and class neurons that live in cortical columns
+* Thinking happens in the Hippocampal Region (see [Hippocampus design](./proposals/hippocampus.md)) — not as a feedback text channel, but as a second organ (the executor) running counterfactual experiments over moment and class neurons that live in cortical columns
 * Inner monologue / stream of consciousness emerges from the always-on involuntary forecast pass plus voluntary think-actions, both surfacing and writing decided actions back onto moment/class neurons
 * System 2 → System 1 enrichment: deliberated conclusions become cortical neurons that fire reflexively on context match — over a robot's lifetime, its experience-shaped reflexes are exactly what its hippocampus has decided
 * Rewards given throughout experiences by owner/trainer via remote

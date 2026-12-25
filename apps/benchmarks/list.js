@@ -1,5 +1,5 @@
 /**
- * The 23 benchmarks: each one's name (its saved output is docs/benchmarks/output/<name>.out), its job, the job's
+ * The 23 benchmarks: each one's name (its saved output is docs/demos/output/<name>.out), its job, the job's
  * arguments (`<mnist>` stands for the MNIST data folder), and what of its output is no part of its results.
  * `drop` names the lines of diagnostics the build no longer prints, and the TRADER lines the stock jobs print since;
  * `edit` takes such a diagnostic out of a result line that also carried one.
