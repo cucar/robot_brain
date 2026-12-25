@@ -323,14 +323,14 @@ impl Brain {
         new_interneuron_id
     }
 
-    /// Collect active board edges whose top neurons and offset match `relation` in either orientation.
-    fn matching_board_edges(&self, relation: &Relation) -> Vec<&Edge> {
+    /// Collect active board edge IDs whose top neurons and offset match `relation` in either orientation.
+    fn matching_board_edge_ids(&self, relation: &Relation) -> Vec<EdgeId> {
 
         // Precompute the hard top-neuron and offset gate in both orientations.
         let neuron_a_id = relation.top_a().neuron_id;
         let neuron_b_id = relation.top_b().neuron_id;
         let negated_offset = relation.offset.negated();
-        let mut edges = Vec::new();
+        let mut edge_ids = Vec::new();
 
         // Keep only standing edges that can pass `match_oriented` in forward or reversed orientation.
         for edge in self.board.edges.values() {
@@ -341,19 +341,18 @@ impl Brain {
             let matches_reverse =
                 top_a_id == neuron_b_id && top_b_id == neuron_a_id && edge.offset == negated_offset;
             if matches_forward || matches_reverse {
-                edges.push(edge);
+                edge_ids.push(edge.id);
             }
         }
-        edges
+        edge_ids
     }
 
-    /// Immediately fit and elect a newly created interneuron across its matching active board edges.
+    /// Immediately fit and cover a newly created interneuron across its matching active board edges.
     fn recognize_new_interneuron(&mut self, interneuron_id: NeuronId, relation: &Relation) -> Vec<ActivationId> {
 
-        // Narrow probing to board edges matching the new interneuron's top-neuron and offset gate.
-        let matching_edges = self.matching_board_edges(relation);
-        let fits = self.find_and_fit(&matching_edges, Some(interneuron_id));
-        self.elect_fits(fits, None)
+        // Match and apply the new interneuron over all matching active edges on the board.
+        let matching_edge_ids = self.matching_board_edge_ids(relation);
+        self.recognize_edges(&matching_edge_ids, Some(interneuron_id), None)
     }
 
     /// Helper to allocate one interneuron slot in `Thalamus` and bump `self.alive`.

@@ -10,6 +10,8 @@ pub struct Activation {
     pub id: ActivationId,
     pub neuron_id: NeuronId,
     pub kind: NeuronKind,
+    /// Declared base channel (`None` for interneuron Calls), used for same-channel tie-breaking.
+    pub channel: Option<ChannelId>,
     pub activation_dimensions: ActivationDimensions,
     /// Anchor position where the current `phase_id` matched: the stance of reward outcomes.
     pub pos: Position,
@@ -38,7 +40,6 @@ pub struct Activation {
     /// Age (in frames) at which this activation was covered (`None` until covered).
     pub covered_at: Option<u32>,
     /// Frame in which this activation was covered (`None` until covered).
-    #[serde(default)]
     pub covered_frame: Option<FrameNumber>,
     /// `ObservationId` of this activation's `Observation` on its neuron (`None` when `learning == false`).
     pub observation_id: Option<ObservationId>,

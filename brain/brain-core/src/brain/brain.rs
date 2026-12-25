@@ -200,6 +200,8 @@ impl Brain {
 
     /// Process one frame of world inputs and rewards; returns inferred outputs for `frame_no + 1`.
     pub fn process_frame(&mut self, inputs: &[Input], rewards: Vec<Reward>) -> Vec<Output> {
+
+        // Start frame timing and reset per-frame statistics.
         let start = std::time::Instant::now();
         self.frame_no += 1;
         self.last_stats = FrameStats { frame: self.frame_no, ..Default::default() };
@@ -207,22 +209,20 @@ impl Brain {
         // Advance the board's time origin and activate reported inputs and weak predictions on the board.
         let (base_activations, activity) = self.start_frame(inputs, rewards);
 
-        // Recognition: recognize known functions on the board to a fixed point (no definition changes).
+        // Recognition: match active edges against `Thalamus` and apply winning fits on `Board` to a fixed point.
         let activity = self.recognize_frame(base_activations, activity);
 
+        // Learning: update active functions, create new functions, and attribute rewards.
         if self.learning {
-            // Learning: update active functions and create new functions from remaining standing edges.
             self.learn_frame(&activity);
-
-            // Record apex outcomes and distribute current and multi-frame rewards onto live observations.
             self.process_rewards();
         }
 
         // Prune activations and edges that fell outside the board window in time or space.
         self.board.prune_outside();
 
+        // Decommission retired interneurons once no activations remain on the board.
         if self.learning {
-            // Decommission retired interneurons once no activations remain on the board.
             self.decommission_neurons();
         }
 
@@ -242,12 +242,9 @@ impl Brain {
         // Advance the board's time origin to `frame_no`, open a new frame record, and reset per-frame slot tracking.
         self.board.start_frame(self.frame_no, rewards);
 
+        // Activate reported world inputs first so strong activations claim slots before weak predictions.
         let mut admitted = Vec::new();
-
-        // Activate reported world inputs first so strong activations claim their `(neuron_dimension, pos)` slots before predictions.
         self.admit_inputs(inputs, &mut admitted);
-
-        // Activate last frame's inferred predictions as weak activations in any slots left unclaimed by strong inputs.
         self.admit_pending_weak(&mut admitted);
 
         // Let the admitted base activations and their live prior-frame neighbors observe each other.
@@ -276,9 +273,14 @@ impl Brain {
             let activation_dimensions = self.channels[neuron_dim.channel as usize].activation_dimensions.clone();
 
             // Translate window coordinates and activate on the board.
-            if let Some(activation_id) =
-                self.board.activate_input(neuron_id, inp.neuron_dimension, kind, activation_dimensions, &inp.pos)
-            {
+            if let Some(activation_id) = self.board.activate_input(
+                neuron_id,
+                inp.neuron_dimension,
+                kind,
+                Some(neuron_dim.channel),
+                activation_dimensions,
+                &inp.pos,
+            ) {
                 admitted.push(activation_id);
             }
         }
@@ -306,7 +308,15 @@ impl Brain {
             let activation_dimensions = self.neuron_dimension_activation_dimensions(dim_id).clone();
 
             // Activate as weak (`strong = false`) if inside the window and unclaimed.
-            if let Some(activation_id) = self.board.activate_base(neuron_id, dim_id, facts.kind, activation_dimensions, pos, false) {
+            if let Some(activation_id) = self.board.activate_base(
+                neuron_id,
+                dim_id,
+                facts.kind,
+                facts.channel,
+                activation_dimensions,
+                pos,
+                false,
+            ) {
                 admitted.push(activation_id);
             }
         }

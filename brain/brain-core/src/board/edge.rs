@@ -16,6 +16,9 @@ pub struct Edge {
     pub offset: Offset,
     pub a_stack: Vec<ActivationState>,
     pub b_stack: Vec<ActivationState>,
+    /// Live relations currently matched by this edge (full-stack and Call-layer matches).
+    #[serde(skip)]
+    pub relation_matches: Vec<RelationMatch>,
 }
 
 impl Edge {

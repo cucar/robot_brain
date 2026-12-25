@@ -39,6 +39,9 @@ All newly added or modified Rust code under `brain/` must satisfy these rules
 `.agents/hooks.json` `Stop` hook):
 
 - **One struct per file** (except plain data-only `types.rs` files).
+- **Stepdown Rule** (reading order): declare methods top-down in execution
+  order, with each method's private helpers placed directly below the caller
+  that invokes them (caller before callee).
 - **Doc comment before every function**: at least one `///` line immediately
   above every `fn` (public or private).
 - **Logical code blocks (paragraphs) inside functions > 5 lines**:
@@ -60,6 +63,9 @@ All newly added or modified Rust code under `brain/` must satisfy these rules
   `loop`, sequential or nested) in the same function — extract a helper.
 - **No nested `if` statements**: never put an `if` inside another `if` — use
   early returns / `continue`, combined conditions, or extract a helper.
+- **`else` / `else if` on a new line**: never write `} else {` or
+  `} else if ... {` on the same line as the closing brace — put `else` /
+  `else if` on its own line after `}`.
 - **Keep scoped `{ ... }` blocks short (<= 5 lines)**: never write a large
   scoped `{ ... }` or `let x = { ... };` block — extract a helper function
   instead.

@@ -9,6 +9,7 @@ use crate::core::{ActivationDimensions, Position};
 pub type NeuronId = u32;
 pub type ActivationId = u64;
 pub type EdgeId = u64;
+pub type FitId = u64;
 pub type PhaseId = u32;
 pub type RelationId = u32;
 pub type ObservationId = u64;
@@ -96,4 +97,35 @@ pub struct NeuronState {
     pub neuron_id: NeuronId,
     pub phase_id: PhaseId,
     pub lap: u32,
+}
+
+/// One relation matched by a live `Edge` on `Board`.
+#[derive(Clone, Copy, Debug)]
+pub struct RelationMatch {
+    /// Function interneuron owning the matched relation.
+    pub interneuron_id: NeuronId,
+    /// Local `RelationId` within `interneuron_id`'s `FuncDef`.
+    pub relation_id: RelationId,
+    /// Position of this relation in `FuncDef.relations` (`0..relation_count`).
+    pub relation_idx: u16,
+    /// Total relation count `K` in `FuncDef.relations`.
+    pub relation_count: u16,
+    /// Bead phase at `relation.end_a`.
+    pub phase_a: PhaseId,
+    /// Bead phase at `relation.end_b`.
+    pub phase_b: PhaseId,
+    /// Whether the owning `FuncDef` is a cycle (`is_cycle`).
+    pub is_cycle: bool,
+    /// Whether the owning `FuncDef` is a closed spatial shape (`is_closed_shape`).
+    pub is_closed_shape: bool,
+    /// For full-stack matches (`extend_call == None`): `true` if `edge.a -> edge.b` matches `end_a -> end_b`,
+    /// `false` if `edge.b -> edge.a` matches `end_a -> end_b`.
+    /// For Call-layer matches (`extend_call == Some(_)`): `true` if `call -> other` matches `end_a -> end_b`,
+    /// `false` if `other -> call` matches `end_a -> end_b`.
+    pub forward: bool,
+    /// Stack-alignment error in `[0.0, 0.5)`.
+    pub error: f32,
+    /// `None` for a full top-stack match; `Some((call_id, call_phase, call_step, call_on_a))` when matched
+    /// at Call `call_id`'s stack layer (`call_on_a == true` means `call_id` sits in `edge.a_stack`).
+    pub extend_call: Option<(ActivationId, PhaseId, u32, bool)>,
 }

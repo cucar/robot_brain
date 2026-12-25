@@ -184,6 +184,7 @@ pub(crate) fn build_ref_map(board: &Board) -> FxHashMap<ActivationId, ActRefOut>
     map
 }
 
+/// Convert one board `Activation` into its JS-facing `ActivationOut` inspection record.
 pub(crate) fn describe_activation(
     frame: i64,
     index: usize,
@@ -193,6 +194,8 @@ pub(crate) fn describe_activation(
     with_relations: bool,
     activation_dim_count: usize,
 ) -> ActivationOut {
+
+    // Compute per-dimension span (`reach`) covered by `a`.
     let window_t = board.size[0];
     let reach: Vec<i32> = (0..activation_dim_count)
         .map(|d| {
@@ -206,9 +209,10 @@ pub(crate) fn describe_activation(
         })
         .collect();
 
+    // Optionally collect active outward board relations touching `a`.
     let relations = if with_relations {
         board
-            .edges_by_activation
+            .activation_edges
             .get(&a.id)
             .map(|edge_ids| {
                 edge_ids.iter()
@@ -235,6 +239,7 @@ pub(crate) fn describe_activation(
         Vec::new()
     };
 
+    // Assemble the JS-facing activation summary record.
     ActivationOut {
         index: index as u32,
         neuron: a.neuron_id,

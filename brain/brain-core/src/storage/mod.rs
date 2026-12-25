@@ -1,6 +1,7 @@
 /// Durable neuron storage: `Thalamus -> Region[R] -> Column[C] -> Neuron`, plus the `Registry` of fixed neuron facts.
 mod column;
 mod edge_index_data;
+mod matcher;
 mod neuron;
 mod outcome_index_data;
 mod region;

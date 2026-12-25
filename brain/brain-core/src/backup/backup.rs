@@ -3,11 +3,9 @@ use std::fs::{self, File};
 use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 
-use rustc_hash::FxHashMap;
-
 use super::neuron_dump::NeuronDump;
 use super::types::{BrainDump, ContextDump};
-use crate::board::Board;
+use crate::board::{Activation, Board, Edge};
 use crate::brain::{Brain, FrameStats, DEFAULT_T};
 use crate::core::Position;
 use crate::storage::Neuron;
@@ -206,33 +204,48 @@ impl Brain {
         Ok(folder)
     }
 
+    /// Restore serialized activations into `board`.
+    fn restore_board_activations(board: &mut Board, activations: Vec<Activation>) {
+        for activation in activations {
+            board.activations.insert(activation.id, activation);
+        }
+    }
+
+    /// Restore serialized active edges into `board` and rebuild `activation_edges`.
+    fn restore_board_edges(board: &mut Board, edges: Vec<Edge>) {
+
+        // Insert each edge and register its ID under both top-of-stack endpoint activations.
+        for edge in edges {
+            let edge_id = edge.id;
+            board.activation_edges.entry(edge.top_a().activation_id).or_default().push(edge_id);
+            board.activation_edges.entry(edge.top_b().activation_id).or_default().push(edge_id);
+            board.edges.insert(edge_id, edge);
+        }
+    }
+
     /// Load an active board context from `<job_dir>/contexts/<label>/context.json`.
     pub fn load_context(&mut self, job_dir: &Path, label: &str) -> Result<(), String> {
+
+        // Read and parse the serialized board context snapshot from disk.
         let folder = find_folder(&job_dir.join("contexts"), label)?;
         let path = folder.join("context.json");
         let file = File::open(&path).map_err(|e| format!("Failed to read {}: {}", path.display(), e))?;
         let dump: ContextDump = serde_json::from_reader(BufReader::new(file))
             .map_err(|e| format!("Failed to parse {}: {}", path.display(), e))?;
 
+        // Reconstruct the board, its activations, its edges, and its spatial position indexes.
         let mut board = Board::new(self.board.size.clone(), self.policy.clone());
         board.origin = Position::make(board.size.len(), |d| Some(dump.origin[d]));
         board.next_activation_id = dump.next_activation_id;
         board.next_edge_id = dump.next_edge_id;
         board.frames = VecDeque::from(dump.frames);
-        for activation in dump.activations {
-            board.activations.insert(activation.id, activation);
-        }
-        let mut edges_by_activation: FxHashMap<ActivationId, Vec<EdgeId>> = FxHashMap::default();
-        for edge in dump.edges {
-            let edge_id = edge.id;
-            edges_by_activation.entry(edge.top_a().activation_id).or_default().push(edge_id);
-            edges_by_activation.entry(edge.top_b().activation_id).or_default().push(edge_id);
-            board.edges.insert(edge_id, edge);
-        }
-        board.edges_by_activation = edges_by_activation;
-        // Rebuild `position_indexes` from restored base activations
-        board.rebuild_position_indexes();
+        Self::restore_board_activations(&mut board, dump.activations);
+        Self::restore_board_edges(&mut board, dump.edges);
+        board.rebuild_frame_positions();
+
+        // Install the restored board and recompute stored edge relation matches against `Thalamus`.
         self.board = board;
+        self.refresh_all_edge_matches();
         self.pending_weak = dump.pending_weak;
         Ok(())
     }

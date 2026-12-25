@@ -5,6 +5,29 @@ use serde::{Deserialize, Serialize};
 use crate::core::EdgeSnapshot;
 use crate::types::*;
 
+/// Result of applying the winning `Fit` onto `Board` via `Board::apply_best_fit`.
+#[derive(Clone, Debug)]
+pub struct AppliedFit {
+    /// Interneuron of the applied fit.
+    pub interneuron_id: NeuronId,
+    /// `Some(call_id)` when an existing live Call was extended in place; `None` for a brand-new Call.
+    pub extended_call: Option<ActivationId>,
+    /// Apex Call standing on top of the placed/extended Call (`call_id` itself when uncovered).
+    pub apex: ActivationId,
+    /// Covered child `(activation_id, neuron_id, kind, observation_id)` captured before covering.
+    pub covered_children: Vec<(ActivationId, NeuronId, NeuronKind, Option<ObservationId>)>,
+    /// Matched edges `(edge_id, relation_id, error)` removed from the board.
+    pub matched_edges: Vec<(EdgeId, RelationId, f32)>,
+    /// Absorbed internal edge snapshots for the new or extended Call.
+    pub absorbed: Vec<EdgeSnapshot>,
+    /// Covering ancestors of an extended Call (empty for a new Call).
+    pub covering: Vec<ActivationId>,
+    /// Edges absorbed inside covering ancestors of an extended Call.
+    pub ancestor_absorbed: Vec<(ActivationId, EdgeSnapshot)>,
+    /// Lifted peer `(edge_id, peer_activation_id)` pairs whose live observations must take the lifted edge.
+    pub lifted_peers: Vec<(EdgeId, ActivationId)>,
+}
+
 /// What extending a live Call in place did to the edges around it.
 #[derive(Clone, Debug, Default)]
 pub struct LiveExtension {

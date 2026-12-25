@@ -1508,7 +1508,7 @@ fn test_position_index_handles_full_half_partial_and_time_only_neighbors() {
     let board = brain.get_board();
     let strip_activation_id = board.frames.back().unwrap().events[0];
     let strip_neighbors: Vec<Position> = board
-        .edges_by_activation
+        .activation_edges
         .get(&strip_activation_id)
         .map(|edge_ids| {
             edge_ids.iter()

@@ -14,6 +14,10 @@ mod activation;
 mod activation_state;
 mod board;
 mod edge;
+mod fit;
+mod fit_index;
+mod fit_rank;
+mod fitter;
 mod position_index;
 mod types;
 
@@ -22,4 +26,4 @@ pub use activation_state::ActivationState;
 pub use board::Board;
 pub use edge::Edge;
 pub(crate) use position_index::PositionIndex;
-pub use types::{Frame, LiveExtension};
+pub use types::{AppliedFit, Frame, LiveExtension};

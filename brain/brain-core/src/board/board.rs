@@ -1,82 +1,121 @@
 use std::collections::VecDeque;
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use serde::{Deserialize, Serialize};
 
-use crate::board::{Activation, ActivationState, Edge, Frame, LiveExtension, PositionIndex};
+use super::fit::Fit;
+use super::fit_index::{fit_dedup_key, FitIndex};
+use super::fit_rank::FitRank;
+use crate::board::{Activation, ActivationState, AppliedFit, Edge, Frame, LiveExtension, PositionIndex};
 use crate::core::{ActivationDimensions, EdgeSnapshot, Offset, Policy, Position};
 use crate::types::*;
 
 /// Ephemeral working memory spanning the declared board window `(T, X, Y, …)`.
 ///
-/// Only two primary things live on the board:
+/// Three primary things live on the board:
 /// - `activations`: base leaves and covering interneuron Calls (a forest of trees whose roots are the apex).
 /// - `edges`: active radius-1 links between adjacent base leaves sitting under different apex trees.
+/// - `fits`: currently valid candidate fits over the active board.
 ///
-/// Everything below (`frames`, `edges_by_activation`, `position_indexes`, `frame_slots`) is an index.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// Everything below (`frames`, `activation_edges`, `frame_positions`, `current_frame_positions`, `fit_index`, `interneuron_match_counts`) is an index.
+#[derive(Clone, Debug)]
 pub struct Board {
     // ── Window geometry & policy ─────────────────────────────────────────────
     /// Board size (number of points, `>= 1`) per activation dimension: `T` frames for time, extent for each spatial dimension.
-    #[serde(default)]
     pub size: Vec<i32>,
     /// Cumulative origin of the sliding board: the current frame in time, the summed sensor shift in space.
-    #[serde(default)]
     pub origin: Position,
     /// Neighborhood policy governing which base neuron kinds may form edges.
     policy: Policy,
 
     // ── ID counters ──────────────────────────────────────────────────────────
-    /// Monotonic ID allocators for newly created activations and edges.
+    /// Monotonic ID allocators for newly created activations, edges, and fits.
     pub next_activation_id: ActivationId,
     pub next_edge_id: EdgeId,
+    next_fit_id: FitId,
 
     // ── Primary state ────────────────────────────────────────────────────────
     /// All live activations on the board (base leaves and interneuron Calls).
     pub activations: FxHashMap<ActivationId, Activation>,
     /// Active edges on the board (on the board = active; covered/absorbed = removed).
     pub edges: FxHashMap<EdgeId, Edge>,
+    /// Currently valid candidate fits on the board.
+    fits: FxHashMap<FitId, Fit>,
 
-    // ── Indexes over activations and edges ───────────────────────────────────
+    // ── Indexes over activations, edges, and fits ────────────────────────────
     /// Recent frame records in chronological order, used for listing, reward attribution, and pruning.
     pub frames: VecDeque<Frame>,
     /// Active edges indexed by the top-of-stack `ActivationId` on each end.
-    pub edges_by_activation: FxHashMap<ActivationId, Vec<EdgeId>>,
+    pub activation_edges: FxHashMap<ActivationId, Vec<EdgeId>>,
     /// Per-frame spatial trie indexing base activations by position for radius-1 neighbor lookup.
-    position_indexes: FxHashMap<FrameNumber, PositionIndex>,
+    frame_positions: FxHashMap<FrameNumber, PositionIndex>,
     /// `(neuron_dimension, board_position)` slots already claimed on the current frame (at most one base activation per slot).
-    #[serde(skip)]
-    frame_slots: FxHashSet<(NeuronDimensionId, Position)>,
+    current_frame_positions: FxHashSet<(NeuronDimensionId, Position)>,
+    /// ID-only secondary index over `self.fits` (by rank, dedup key, activation, and edge).
+    fit_index: FitIndex,
+    /// Number of active edges on the board currently holding a full-stack match for each interneuron.
+    interneuron_match_counts: FxHashMap<NeuronId, u32>,
 }
 
 impl Board {
     // ══════════════════════════════════════════════════════════════════════════
-    // 0. Setup
+    // 1. Setup
     // ══════════════════════════════════════════════════════════════════════════
 
     /// Create a fresh board with the declared size (`>= 1`) per activation dimension (index `0` is time `T`) and policy.
     pub fn new(size: Vec<i32>, policy: Policy) -> Self {
+
+        // Validate that at least the time dimension is present and every dimension has size >= 1.
         assert!(!size.is_empty(), "board must have at least the time dimension");
         assert!(size.iter().all(|&s| s >= 1), "board size must be >= 1 in every activation dimension");
         let dim_count = size.len();
+
+        // Initialize empty board storage and all indexes.
         Board {
             size,
             origin: Position::zeros(dim_count),
             policy,
             next_activation_id: 0,
             next_edge_id: 0,
+            next_fit_id: 0,
             activations: FxHashMap::default(),
             edges: FxHashMap::default(),
+            fits: FxHashMap::default(),
             frames: VecDeque::new(),
-            edges_by_activation: FxHashMap::default(),
-            position_indexes: FxHashMap::default(),
-            frame_slots: FxHashSet::default(),
+            activation_edges: FxHashMap::default(),
+            frame_positions: FxHashMap::default(),
+            current_frame_positions: FxHashSet::default(),
+            fit_index: FitIndex::default(),
+            interneuron_match_counts: FxHashMap::default(),
         }
     }
 
     // ══════════════════════════════════════════════════════════════════════════
-    // 1. Slide the board window
+    // 2. Start frame & slide the board window
     // ══════════════════════════════════════════════════════════════════════════
+
+    /// Advance the board's time origin to `no` and start a new frame record and spatial position index.
+    pub fn start_frame(&mut self, no: FrameNumber, rewards: Vec<Reward>) {
+
+        // Advance time origin, clear single-frame position tracking, and register the new frame record.
+        self.origin = self.origin.with(0, no as i32);
+        self.current_frame_positions.clear();
+        self.frames.push_back(Frame {
+            no,
+            events: Vec::new(),
+            actions: Vec::new(),
+            inferred_events: Vec::new(),
+            inferred_actions: Vec::new(),
+            calls: Vec::new(),
+            rewards,
+        });
+        self.frame_positions.insert(no, PositionIndex::new(self.size.len()));
+    }
+
+    /// Current frame number (stored in `origin[0]`).
+    #[inline]
+    pub fn frame_no(&self) -> FrameNumber {
+        self.origin[0] as FrameNumber
+    }
 
     /// Slide the spatial board origin by `offset` (`d >= 1`). Time (`d = 0`) is owned by `start_frame`
     /// and must be `0` or absent. Live activations keep their coordinates and the origin moves, so every
@@ -126,30 +165,8 @@ impl Board {
     }
 
     // ══════════════════════════════════════════════════════════════════════════
-    // 2. Start frame & admit base activations
+    // 3. Admit base activations & spawn radius-1 edges
     // ══════════════════════════════════════════════════════════════════════════
-
-    /// Advance the board's time origin to `no` and start a new frame record and spatial position index.
-    pub fn start_frame(&mut self, no: FrameNumber, rewards: Vec<Reward>) {
-        self.origin = self.origin.with(0, no as i32);
-        self.frame_slots.clear();
-        self.frames.push_back(Frame {
-            no,
-            events: Vec::new(),
-            actions: Vec::new(),
-            inferred_events: Vec::new(),
-            inferred_actions: Vec::new(),
-            calls: Vec::new(),
-            rewards,
-        });
-        self.position_indexes.insert(no, PositionIndex::new(self.size.len()));
-    }
-
-    /// Current frame number (stored in `origin[0]`).
-    #[inline]
-    pub fn frame_no(&self) -> FrameNumber {
-        self.origin[0] as FrameNumber
-    }
 
     /// Translate a strong world input's window-relative position into board coordinates for the current
     /// frame and admit it onto the board.
@@ -161,11 +178,12 @@ impl Board {
         neuron_id: NeuronId,
         neuron_dimension: NeuronDimensionId,
         kind: NeuronKind,
+        channel: Option<ChannelId>,
         activation_dimensions: ActivationDimensions,
         window_pos: &Position,
     ) -> Option<ActivationId> {
         let pos = self.to_board_pos(window_pos, self.frame_no(), &activation_dimensions);
-        self.activate_base(neuron_id, neuron_dimension, kind, activation_dimensions, pos, true)
+        self.activate_base(neuron_id, neuron_dimension, kind, channel, activation_dimensions, pos, true)
     }
 
     /// Add a base activation at board-coordinate `pos` on the current (latest) frame and wire its
@@ -173,11 +191,13 @@ impl Board {
     ///
     /// Returns `None` if `pos` falls outside the board or its `(neuron_dimension, pos)` slot was
     /// already claimed on this frame; otherwise inserts the activation and returns `Some(activation_id)`.
+    #[allow(clippy::too_many_arguments)]
     pub fn activate_base(
         &mut self,
         neuron_id: NeuronId,
         neuron_dimension: NeuronDimensionId,
         kind: NeuronKind,
+        channel: Option<ChannelId>,
         activation_dimensions: ActivationDimensions,
         pos: Position,
         strong: bool,
@@ -192,7 +212,7 @@ impl Board {
         }
 
         // Enforce at most one base activation per `(neuron_dimension, position)` on the current frame.
-        if !self.frame_slots.insert((neuron_dimension, pos.clone())) {
+        if !self.current_frame_positions.insert((neuron_dimension, pos.clone())) {
             return None;
         }
 
@@ -203,6 +223,7 @@ impl Board {
             id,
             neuron_id,
             kind,
+            channel,
             activation_dimensions: activation_dimensions.clone(),
             lo: pos.clone(),
             hi: pos.clone(),
@@ -238,9 +259,9 @@ impl Board {
         // Wire radius-1 edges to all adjacent activations already on frames `t - 1` and `t` before indexing `id`.
         self.spawn_edges_for_base(id, frame_no, kind, &pos);
 
-        // Index in `position_indexes` so later activations on frames `t` and `t + 1` find this activation.
+        // Index in `frame_positions` so later activations on frames `t` and `t + 1` find this activation.
         let dim_count = self.size.len();
-        self.position_indexes
+        self.frame_positions
             .get_mut(&frame_no)
             .expect("position_index missing")
             .insert(&pos, dim_count, id);
@@ -294,10 +315,10 @@ impl Board {
 
         // Gather radius-1 spatial neighbors from frame `t - 1` (if on the board) and earlier entries of frame `t`.
         let mut neighbors = Vec::new();
-        if let Some(prev) = self.position_indexes.get(&(frame_no - 1)) {
+        if let Some(prev) = self.frame_positions.get(&(frame_no - 1)) {
             prev.collect_neighbors(pos, &mut neighbors);
         }
-        let curr = self.position_indexes.get(&frame_no).expect("position_index missing");
+        let curr = self.frame_positions.get(&frame_no).expect("position_index missing");
         curr.collect_neighbors(pos, &mut neighbors);
 
         // Keep only neighbors permitted by `policy.past`.
@@ -346,10 +367,18 @@ impl Board {
         // Allocate the edge and register it in primary state and the per-activation lookup index.
         let edge_id = self.next_edge_id;
         self.next_edge_id += 1;
-        let edge = Edge { id: edge_id, a_base_activation_id, b_base_activation_id, offset, a_stack, b_stack };
+        let edge = Edge {
+            id: edge_id,
+            a_base_activation_id,
+            b_base_activation_id,
+            offset,
+            a_stack,
+            b_stack,
+            relation_matches: Vec::new(),
+        };
         self.edges.insert(edge_id, edge);
-        self.edges_by_activation.entry(neighbor_top).or_default().push(edge_id);
-        self.edges_by_activation.entry(new_activation_id).or_default().push(edge_id);
+        self.activation_edges.entry(neighbor_top).or_default().push(edge_id);
+        self.activation_edges.entry(new_activation_id).or_default().push(edge_id);
     }
 
     /// Whether `x_id` precedes `y_id` in canonical edge orientation: earlier time, then
@@ -408,54 +437,216 @@ impl Board {
     }
 
     // ══════════════════════════════════════════════════════════════════════════
-    // 4. Grow & rewrite Call trees (recognition & learning)
+    // 4. Recognition: apply fits & grow Call trees
     // ══════════════════════════════════════════════════════════════════════════
 
-    /// Create a brand-new Call covering `covered_slots` and `matched_edges`, absorbing all remaining
+    /// Attach `edge_matches` onto their edges, assemble any new/extension `Fit`s directly on `Board`,
+    /// pick and apply the single highest-ranked valid `Fit`, re-assemble any invalidated fits on
+    /// untouched surviving edges internally, and return the `AppliedFit`.
+    ///
+    /// Returns `None` once no eligible fits remain in the current wave on the board.
+    pub fn apply_best_fit(
+        &mut self,
+        edge_matches: Vec<(EdgeId, Vec<RelationMatch>)>,
+        only_interneuron_id: Option<NeuronId>,
+        frame_no: FrameNumber,
+        same_channel_tiebreak: bool,
+    ) -> Option<AppliedFit> {
+
+        // Store incoming edge matches and assemble fits from those edges into `self.fits` + `self.fit_index`.
+        if !edge_matches.is_empty() {
+            let updated_ids = self.apply_incoming_edge_matches(edge_matches, only_interneuron_id);
+            let assembled = self.assemble_fits_for_edges(&updated_ids, only_interneuron_id);
+            self.insert_fits(assembled, same_channel_tiebreak);
+        }
+
+        // Pick and remove the single highest-ranked live fit on the board.
+        let best_id = self.fit_index.best_fit_id()?;
+        let best = self.remove_fit(best_id)?;
+        #[cfg(debug_assertions)]
+        self.debug_assert_fit_valid(&best);
+
+        // Snapshot covered child metadata before mutating board coverage.
+        let covered_children = self.snapshot_covered_children(&best.slots);
+
+        // Apply either a live-Call extension or a brand-new Call and return the `AppliedFit`.
+        if let Some(call_id) = best.extend_call {
+            return Some(self.apply_extension_fit(
+                call_id,
+                best,
+                only_interneuron_id,
+                frame_no,
+                same_channel_tiebreak,
+                covered_children,
+            ));
+        }
+        Some(self.apply_new_fit(
+            best,
+            only_interneuron_id,
+            frame_no,
+            same_channel_tiebreak,
+            covered_children,
+        ))
+    }
+
+    /// Attach incoming `edge_matches` onto their edges and return the updated `EdgeId`s.
+    fn apply_incoming_edge_matches(
+        &mut self,
+        edge_matches: Vec<(EdgeId, Vec<RelationMatch>)>,
+        only_interneuron_id: Option<NeuronId>,
+    ) -> Vec<EdgeId> {
+
+        // Merge matches for `only_interneuron_id` on edges that already carry other functions' matches; replace otherwise.
+        let mut updated_ids = Vec::with_capacity(edge_matches.len());
+        for (edge_id, matches) in edge_matches {
+            let has_existing = self.edges.get(&edge_id).map_or(false, |edge| !edge.relation_matches.is_empty());
+            if let Some(interneuron_id) = only_interneuron_id.filter(|_| has_existing) {
+                self.replace_interneuron_edge_matches(edge_id, interneuron_id, matches);
+            } else {
+                self.set_edge_matches(edge_id, matches);
+            }
+            updated_ids.push(edge_id);
+        }
+        updated_ids
+    }
+
+    /// Insert every eligible `Fit` in `fits` into `self.fits` and `self.fit_index`.
+    fn insert_fits(&mut self, fits: Vec<Fit>, same_channel_tiebreak: bool) {
+
+        // Add each eligible fit individually so deduplication keeps the highest-ranked version.
+        for fit in fits {
+            self.insert_fit(fit, same_channel_tiebreak);
+        }
+    }
+
+    /// Insert a single eligible `Fit` into `self.fits` and `self.fit_index`.
+    fn insert_fit(&mut self, fit: Fit, same_channel_tiebreak: bool) {
+
+        // Ignore ineligible fits that fail `matches > misses` or match no edges.
+        if !fit.is_eligible() {
+            return;
+        }
+
+        // Compute provisional rank and dedup key, replacing any weaker same-key fit.
+        let fit_id = self.next_fit_id;
+        let rank = FitRank::from_fit(&fit, fit_id, same_channel_tiebreak);
+        let key = fit_dedup_key(&fit);
+        let Some(replace_id) = self.fit_index.dedup_action(&key, &rank) else {
+            return;
+        };
+        if let Some(old_id) = replace_id {
+            self.remove_fit(old_id);
+        }
+        self.next_fit_id += 1;
+
+        // Store the fit in primary state and register its ID in `self.fit_index`.
+        self.fit_index.insert(fit_id, &fit, rank, key);
+        self.fits.insert(fit_id, fit);
+    }
+
+    /// Remove `fit_id` from `self.fits` and `self.fit_index`, returning the removed `Fit`.
+    fn remove_fit(&mut self, fit_id: FitId) -> Option<Fit> {
+
+        // Remove from primary storage first, then unindex its ID from `self.fit_index`.
+        let fit = self.fits.remove(&fit_id)?;
+        self.fit_index.remove(fit_id, &fit);
+        Some(fit)
+    }
+
+    /// Debug-only invariant check verifying that `self.fit_index` never yields a stale `Fit`.
+    #[cfg(debug_assertions)]
+    fn debug_assert_fit_valid(&self, fit: &Fit) {
+
+        // Every matched edge must remain active, every target slot uncovered, and any base Call alive.
+        let edges_ok = fit.matched_edges.iter().all(|&(edge_id, _, _)| self.edges.contains_key(&edge_id));
+        let slots_ok = fit
+            .slots
+            .iter()
+            .all(|&(activation_id, _, _)| self.activations.get(&activation_id).map_or(false, |a| a.covered_by.is_none()));
+        let extension_ok = fit.extend_call.map_or(true, |call_id| self.activations.contains_key(&call_id));
+        debug_assert!(
+            edges_ok && slots_ok && extension_ok,
+            "Board FitIndex yielded stale fit for interneuron {} (edges_ok={}, slots_ok={}, extension_ok={})",
+            fit.interneuron_id,
+            edges_ok,
+            slots_ok,
+            extension_ok
+        );
+    }
+
+    /// Capture `(activation_id, neuron_id, kind, observation_id)` for each slot before covering.
+    fn snapshot_covered_children(
+        &self,
+        slots: &[(ActivationId, PhaseId, u32)],
+    ) -> Vec<(ActivationId, NeuronId, NeuronKind, Option<ObservationId>)> {
+
+        // Read pre-cover metadata from `self.activations` for observation syncing in `Brain`.
+        slots
+            .iter()
+            .filter_map(|&(activation_id, _, _)| {
+                let activation = self.activations.get(&activation_id)?;
+                Some((activation_id, activation.neuron_id, activation.kind, activation.observation_id))
+            })
+            .collect()
+    }
+
+    /// Apply a winning brand-new Call `Fit`, invalidate affected fits, re-assemble surviving fits
+    /// internally, and return `AppliedFit`.
+    fn apply_new_fit(
+        &mut self,
+        fit: Fit,
+        only_interneuron_id: Option<NeuronId>,
+        frame_no: FrameNumber,
+        same_channel_tiebreak: bool,
+        covered_children: Vec<(ActivationId, NeuronId, NeuronKind, Option<ObservationId>)>,
+    ) -> AppliedFit {
+
+        // Place the new Call on the board and remove all fits invalidated by its covered slots and edges.
+        let interneuron_id = fit.interneuron_id;
+        let matched_edge_ids: Vec<EdgeId> = fit.matched_edges.iter().map(|&(edge_id, _, _)| edge_id).collect();
+        let (call_id, absorbed, lifted_peers) =
+            self.cover_new_call(interneuron_id, frame_no, &fit.slots, &matched_edge_ids);
+        let covered_ids: Vec<ActivationId> = fit.slots.iter().map(|&(cid, _, _)| cid).collect();
+        let mut affected_edges = matched_edge_ids;
+        affected_edges.extend(absorbed.iter().map(|snap| snap.edge_id));
+        affected_edges.extend(lifted_peers.iter().map(|&(edge_id, _)| edge_id));
+        let invalidated = self.remove_affected_fits(&covered_ids, &affected_edges);
+
+        // Re-assemble surviving fits from untouched stored edge matches directly inside `Board`.
+        let refits = self.reassemble_invalidated_fits(&invalidated, only_interneuron_id);
+        self.insert_fits(refits, same_channel_tiebreak);
+        AppliedFit {
+            interneuron_id,
+            extended_call: None,
+            apex: call_id,
+            covered_children,
+            matched_edges: fit.matched_edges,
+            absorbed,
+            covering: Vec::new(),
+            ancestor_absorbed: Vec::new(),
+            lifted_peers,
+        }
+    }
+
+    /// Create a brand-new Call covering `covered_slots` and `matched_edge_ids`, absorbing all remaining
     /// internal active edges between covered activations into `absorbed`, and lifting all outside active
     /// edges onto the new Call **in place**.
     ///
-    /// Returns `(call_activation_id, absorbed_snapshots, newly_lifted_other_ends)` where `newly_lifted_other_ends`
-    /// is `(EdgeId, other_top_activation_id)` for any already-activated peer activation whose edge was lifted.
-    pub fn cover_new_call(
+    /// Returns `(call_activation_id, absorbed_snapshots, lifted_peers)`.
+    fn cover_new_call(
         &mut self,
         neuron_id: NeuronId,
         frame_no: FrameNumber,
         covered_slots: &[(ActivationId, PhaseId, u32 /* lap */)],
         matched_edge_ids: &[EdgeId],
     ) -> (ActivationId, Vec<EdgeSnapshot>, Vec<(EdgeId, ActivationId)>) {
-        // Compute stretch, activation dimensions, bounding box, tip pos/phase/lap, height, strength
+
+        // Compute aggregate Call bounds, tip position/phase/lap, height, and allocate the Call activation.
         let stretch = covered_slots.len().max(1) as u32;
-        let mut activation_dimensions = ActivationDimensions::time();
-        let mut lo = Position::zero();
-        let mut hi = Position::zero();
-        let mut strong = false;
-        let mut max_child_height = 0u32;
-        // Tip is the slot with the latest time (and on a tie, the last slot in `covered_slots`),
-        // guaranteeing `call_activation.pos` is ALWAYS the exact position of `call_activation.phase_id`.
-        let mut tip_idx = covered_slots.len().saturating_sub(1);
-        let mut tip_t = i32::MIN;
-        for (idx, &(cid, _, _)) in covered_slots.iter().enumerate() {
-            let c = &self.activations[&cid];
-            activation_dimensions = activation_dimensions.union(&c.activation_dimensions);
-            if idx == 0 {
-                lo = c.lo.clone();
-                hi = c.hi.clone();
-            } else {
-                lo = lo.lower_to(&c.lo);
-                hi = hi.raise_to(&c.hi);
-            }
-            if c.pos[0] >= tip_t {
-                tip_t = c.pos[0];
-                tip_idx = idx;
-            }
-            strong |= c.strong;
-            max_child_height = max_child_height.max(c.height);
-        }
+        let (activation_dimensions, lo, hi, tip_idx, strong, max_child_height) =
+            self.compute_new_call_metadata(covered_slots);
         let (tip_cid, tip_phase, tip_lap) = covered_slots[tip_idx];
         let tip_pos = self.activations[&tip_cid].pos.clone();
-        let tip_step = tip_idx as u32;
-
         let height = max_child_height + 1;
         assert!(
             (height as usize) <= MAX_CALL_DEPTH,
@@ -463,15 +654,16 @@ impl Board {
             height,
             MAX_CALL_DEPTH
         );
-
         let call_id = self.next_activation_id;
         self.next_activation_id += 1;
 
+        // Insert the Call activation and file it under its tip frame record.
         let tip_frame = tip_pos[0] as FrameNumber;
         let call_activation = Activation {
             id: call_id,
             neuron_id,
             kind: NeuronKind::Inter,
+            channel: None,
             activation_dimensions,
             pos: tip_pos,
             lo,
@@ -481,7 +673,7 @@ impl Board {
             height,
             phase_id: tip_phase,
             lap: tip_lap,
-            step: tip_step,
+            step: tip_idx as u32,
             stretch_count: stretch,
             covers: covered_slots.iter().map(|&(c, _, _)| c).collect(),
             past_tips: Vec::new(),
@@ -497,21 +689,66 @@ impl Board {
             fr.calls.push(call_id);
         }
 
-        // 1. Remove matched edges from the active board
-        for &edge_id in matched_edge_ids {
-            self.remove_edge(edge_id);
+        // Remove matched edges, mark covered children, and absorb or lift remaining neighbor edges.
+        self.remove_edges(matched_edge_ids);
+        let slot_by_activation_id = self.mark_new_call_children(call_id, neuron_id, frame_no, covered_slots);
+        let touching = self.take_touching_edges(covered_slots);
+        let mut absorbed = Vec::new();
+        let mut lifted_peers = Vec::new();
+        for edge_id in touching {
+            self.lift_or_absorb_new_call_edge(
+                edge_id,
+                call_id,
+                &slot_by_activation_id,
+                &mut absorbed,
+                &mut lifted_peers,
+            );
         }
+        (call_id, absorbed, lifted_peers)
+    }
 
-        // 2. Mark all covered activations covered immediately (1-to-1) and compute each parent ActivationState
+    /// Compute bounding box, dimensions, tip index, strength, and max child height across `covered_slots`.
+    fn compute_new_call_metadata(
+        &self,
+        covered_slots: &[(ActivationId, PhaseId, u32)],
+    ) -> (ActivationDimensions, Position, Position, usize, bool, u32) {
+
+        // Scan each covered child once to build the union bounds and locate the latest-time tip.
+        let mut activation_dimensions = ActivationDimensions::time();
+        let mut lo = Position::zero();
+        let mut hi = Position::zero();
+        let mut strong = false;
+        let mut max_child_height = 0u32;
+        let mut tip_idx = covered_slots.len().saturating_sub(1);
+        let mut tip_t = i32::MIN;
+        for (idx, &(cid, _, _)) in covered_slots.iter().enumerate() {
+            let child = &self.activations[&cid];
+            activation_dimensions = activation_dimensions.union(&child.activation_dimensions);
+            lo = if idx == 0 { child.lo.clone() } else { lo.lower_to(&child.lo) };
+            hi = if idx == 0 { child.hi.clone() } else { hi.raise_to(&child.hi) };
+            if child.pos[0] >= tip_t {
+                tip_t = child.pos[0];
+                tip_idx = idx;
+            }
+            strong |= child.strong;
+            max_child_height = max_child_height.max(child.height);
+        }
+        (activation_dimensions, lo, hi, tip_idx, strong, max_child_height)
+    }
+
+    /// Mark all children in `covered_slots` as covered by `call_id` and return their parent `ActivationState` map.
+    fn mark_new_call_children(
+        &mut self,
+        call_id: ActivationId,
+        neuron_id: NeuronId,
+        frame_no: FrameNumber,
+        covered_slots: &[(ActivationId, PhaseId, u32)],
+    ) -> FxHashMap<ActivationId, ActivationState> {
+
+        // Record 1-to-1 `covered_by` metadata on each child activation.
         let mut slot_by_activation_id: FxHashMap<ActivationId, ActivationState> = FxHashMap::default();
         for (step_idx, &(cid, phase_id, lap)) in covered_slots.iter().enumerate() {
-            let state = ActivationState {
-                activation_id: call_id,
-                neuron_id,
-                phase_id,
-                lap,
-                step: step_idx as u32,
-            };
+            let state = ActivationState { activation_id: call_id, neuron_id, phase_id, lap, step: step_idx as u32 };
             slot_by_activation_id.insert(cid, state);
             if let Some(child) = self.activations.get_mut(&cid) {
                 let age = (frame_no - child.pos[0] as i64).max(0) as u32;
@@ -520,77 +757,147 @@ impl Board {
                 child.covered_frame = Some(frame_no);
             }
         }
+        slot_by_activation_id
+    }
 
-        // 3. Collect all remaining active edges touching any covered child:
-        //    - both ends covered by this Call -> ABSORB (remove from board, snapshot into `absorbed`)
-        //    - one end covered -> LIFT IN PLACE (push Call frame onto that end's stack)
-        let mut touching: FxHashSet<EdgeId> = FxHashSet::default();
-        for &(cid, _, _) in covered_slots {
-            if let Some(list) = self.edges_by_activation.remove(&cid) {
-                touching.extend(list);
-            }
+    /// Lift or absorb a single active edge touching newly covered children of `call_id`.
+    fn lift_or_absorb_new_call_edge(
+        &mut self,
+        edge_id: EdgeId,
+        call_id: ActivationId,
+        slot_by_activation_id: &FxHashMap<ActivationId, ActivationState>,
+        absorbed: &mut Vec<EdgeSnapshot>,
+        lifted_peers: &mut Vec<(EdgeId, ActivationId)>,
+    ) {
+
+        // Push the new Call state onto whichever endpoint(s) were covered, clearing stale relation matches first.
+        let Some((top_a, top_b)) = self.edges.get(&edge_id).map(|e| (e.top_a().activation_id, e.top_b().activation_id)) else {
+            return;
+        };
+        let a_slot = slot_by_activation_id.get(&top_a).copied();
+        let b_slot = slot_by_activation_id.get(&top_b).copied();
+        if a_slot.is_none() && b_slot.is_none() {
+            return;
         }
-        let mut absorbed = Vec::new();
-        let mut lifted_peers: Vec<(EdgeId, ActivationId)> = Vec::new();
+        self.clear_edge_relation_matches(edge_id);
+        let Some(edge) = self.edges.get_mut(&edge_id) else {
+            return;
+        };
+        match (a_slot, b_slot) {
+            (Some(sa), Some(sb)) => {
+                edge.a_stack.push(sa);
+                edge.b_stack.push(sb);
+                absorbed.push(edge.snapshot());
+                self.edges.remove(&edge_id);
+            }
+            (Some(sa), None) => {
+                edge.a_stack.push(sa);
+                self.activation_edges.entry(call_id).or_default().push(edge_id);
+                lifted_peers.extend(edge.b_stack.iter().map(|state| (edge_id, state.activation_id)));
+            }
+            (None, Some(sb)) => {
+                edge.b_stack.push(sb);
+                self.activation_edges.entry(call_id).or_default().push(edge_id);
+                lifted_peers.extend(edge.a_stack.iter().map(|state| (edge_id, state.activation_id)));
+            }
+            (None, None) => {}
+        }
+    }
+
+    /// Apply a winning live-Call extension `Fit`, invalidate affected fits, re-assemble surviving fits
+    /// internally, and return `AppliedFit`.
+    fn apply_extension_fit(
+        &mut self,
+        call_id: ActivationId,
+        fit: Fit,
+        only_interneuron_id: Option<NeuronId>,
+        frame_no: FrameNumber,
+        same_channel_tiebreak: bool,
+        covered_children: Vec<(ActivationId, NeuronId, NeuronKind, Option<ObservationId>)>,
+    ) -> AppliedFit {
+
+        // Extend `call_id` in place and remove all fits invalidated by the extended chain, new slots, and edges.
+        let interneuron_id = fit.interneuron_id;
+        let matched_edge_ids: Vec<EdgeId> = fit.matched_edges.iter().map(|&(edge_id, _, _)| edge_id).collect();
+        let extension = self.extend_live_call(call_id, frame_no, &fit.slots, &matched_edge_ids);
+        let mut affected_activations = vec![call_id];
+        affected_activations.extend(extension.covering.iter().copied());
+        affected_activations.extend(fit.slots.iter().map(|&(cid, _, _)| cid));
+        let mut affected_edges = matched_edge_ids;
+        affected_edges.extend(extension.absorbed.iter().map(|snap| snap.edge_id));
+        affected_edges.extend(extension.ancestor_absorbed.iter().map(|(_, snap)| snap.edge_id));
+        affected_edges.extend(extension.lifted_peers.iter().map(|&(edge_id, _)| edge_id));
+        let invalidated = self.remove_affected_fits(&affected_activations, &affected_edges);
+
+        // Re-assemble invalidated fits on untouched surviving edges inside the current wave.
+        let refits = self.reassemble_invalidated_fits(&invalidated, only_interneuron_id);
+        self.insert_fits(refits, same_channel_tiebreak);
+        AppliedFit {
+            interneuron_id,
+            extended_call: Some(call_id),
+            apex: extension.apex,
+            covered_children,
+            matched_edges: fit.matched_edges,
+            absorbed: extension.absorbed,
+            covering: extension.covering,
+            ancestor_absorbed: extension.ancestor_absorbed,
+            lifted_peers: extension.lifted_peers,
+        }
+    }
+
+    /// Extend an existing live Call `call_id` in place with newly covered activations & matched edges
+    /// (uncovered or under its covering Calls), returning the `LiveExtension`.
+    fn extend_live_call(
+        &mut self,
+        call_id: ActivationId,
+        frame_no: FrameNumber,
+        new_slots: &[(ActivationId, PhaseId, u32 /* lap */)],
+        matched_edge_ids: &[EdgeId],
+    ) -> LiveExtension {
+
+        // Read existing Call metadata and its covering ancestor chain up to the apex.
+        let call = &self.activations[&call_id];
+        let (call_neuron_id, base_step, old_frame) = (call.neuron_id, call.stretch_count, call.pos[0] as FrameNumber);
+        let ancestors = self.list_covering_states(call_id);
+        let apex = ancestors.last().map_or(call_id, |s| s.activation_id);
+        let mut chain: Vec<ActivationId> = vec![call_id];
+        chain.extend(ancestors.iter().map(|s| s.activation_id));
+
+        // Remove matched edges, mark new children covered, update the Call and its covering ancestors.
+        self.remove_edges(matched_edge_ids);
+        let (slot_by_activation_id, lo, hi, extra_dimensions, any_strong, max_height, tip_new) =
+            self.mark_extended_children(call_id, call_neuron_id, base_step, frame_no, new_slots);
+        let new_frame = self.apply_extension_to_call(
+            call_id,
+            old_frame,
+            new_slots,
+            &lo,
+            &hi,
+            &extra_dimensions,
+            any_strong,
+            max_height,
+            tip_new,
+        );
+        if new_frame != old_frame {
+            self.file_under_frame(call_id, new_frame);
+        }
+        self.grow_ancestor_bounds(&ancestors, &lo, &hi, &extra_dimensions, any_strong, max_height);
+
+        // Lift or absorb every remaining active edge touching the newly covered children.
+        let touching = self.take_touching_edges(new_slots);
+        let mut extension = LiveExtension { apex, covering: chain[1..].to_vec(), ..Default::default() };
         for edge_id in touching {
-            let Some(edge) = self.edges.get_mut(&edge_id) else {
-                continue;
-            };
-            let a_slot = slot_by_activation_id.get(&edge.top_a().activation_id).copied();
-            let b_slot = slot_by_activation_id.get(&edge.top_b().activation_id).copied();
-            match (a_slot, b_slot) {
-                (Some(sa), Some(sb)) => {
-                    // Both ends covered by this Call -> absorb off the board and snapshot!
-                    edge.a_stack.push(sa);
-                    edge.b_stack.push(sb);
-                    let snap = edge.snapshot();
-                    absorbed.push(snap);
-                    // Clean up board maps
-                    self.edges.remove(&edge_id);
-                }
-                (Some(sa), None) => {
-                    edge.a_stack.push(sa);
-                    self.edges_by_activation.entry(call_id).or_default().push(edge_id);
-                    // Update every level on the opposite stack at its own height.
-                    for frame in &edge.b_stack {
-                        lifted_peers.push((edge_id, frame.activation_id));
-                    }
-                }
-                (None, Some(sb)) => {
-                    edge.b_stack.push(sb);
-                    self.edges_by_activation.entry(call_id).or_default().push(edge_id);
-                    // Update every level on the opposite stack at its own height.
-                    for frame in &edge.a_stack {
-                        lifted_peers.push((edge_id, frame.activation_id));
-                    }
-                }
-                (None, None) => {}
-            }
+            self.lift_or_absorb_extended_edge(
+                edge_id,
+                call_id,
+                apex,
+                &ancestors,
+                &chain,
+                &slot_by_activation_id,
+                &mut extension,
+            );
         }
-        (call_id, absorbed, lifted_peers)
-    }
-
-    /// Remove an active edge cleanly from all board maps.
-    fn remove_edge(&mut self, edge_id: EdgeId) -> Option<Edge> {
-        let edge = self.edges.remove(&edge_id)?;
-        let top_a = edge.top_a().activation_id;
-        let top_b = edge.top_b().activation_id;
-        if let Some(list) = self.edges_by_activation.get_mut(&top_a) {
-            list.retain(|&id| id != edge_id);
-        }
-        if let Some(list) = self.edges_by_activation.get_mut(&top_b) {
-            list.retain(|&id| id != edge_id);
-        }
-        Some(edge)
-    }
-
-    /// Remove matched edges from the active board before lifting or absorbing remaining neighbor edges.
-    fn remove_edges(&mut self, edge_ids: &[EdgeId]) {
-
-        // Drop each matched edge from both `self.edges` and `self.edges_by_activation`.
-        for &edge_id in edge_ids {
-            self.remove_edge(edge_id);
-        }
+        extension
     }
 
     /// Mark newly extended children as covered by `call_id` and compute updated Call bounds, height, and tip.
@@ -696,6 +1003,20 @@ impl Board {
         new_frame
     }
 
+    /// List Call `activation_id` in the frame record of `frame` and in no other.
+    fn file_under_frame(&mut self, activation_id: ActivationId, frame: FrameNumber) {
+
+        // Remove `activation_id` from any prior frame record, then append it to `frame` (or the latest frame).
+        for fr in self.frames.iter_mut() {
+            fr.calls.retain(|&id| id != activation_id);
+        }
+        if let Some(fr) = self.frames.iter_mut().rev().find(|f| f.no == frame) {
+            fr.calls.push(activation_id);
+        } else if let Some(fr) = self.frames.back_mut() {
+            fr.calls.push(activation_id);
+        }
+    }
+
     /// Expand every covering ancestor Call's bounds, dimensions, strength, and height while preserving its anchor `pos`.
     fn grow_ancestor_bounds(
         &mut self,
@@ -728,17 +1049,53 @@ impl Board {
         }
     }
 
-    /// Detach all remaining active edge IDs touching `new_slots` from `edges_by_activation`.
-    fn take_touching_edges(&mut self, new_slots: &[(ActivationId, PhaseId, u32)]) -> FxHashSet<EdgeId> {
+    /// Lift one edge touching newly covered children through `chain` (`[call_id, ancestors...]`),
+    /// absorbing it at the lowest Call standing on both ends or re-indexing it onto `apex`.
+    fn lift_or_absorb_extended_edge(
+        &mut self,
+        edge_id: EdgeId,
+        call_id: ActivationId,
+        apex: ActivationId,
+        ancestors: &[ActivationState],
+        chain: &[ActivationId],
+        slot_by_activation_id: &FxHashMap<ActivationId, ActivationState>,
+        extension: &mut LiveExtension,
+    ) {
 
-        // Remove each newly covered child's adjacency bucket and deduplicate shared edges.
-        let mut touching: FxHashSet<EdgeId> = FxHashSet::default();
-        for &(child_id, _, _) in new_slots {
-            if let Some(list) = self.edges_by_activation.remove(&child_id) {
-                touching.extend(list);
-            }
+        // Push the new Call state and covering ancestors onto whichever end(s) were newly covered.
+        let Some((top_a, top_b)) = self.edges.get(&edge_id).map(|e| (e.top_a().activation_id, e.top_b().activation_id)) else {
+            return;
+        };
+        let a_new = slot_by_activation_id.get(&top_a).copied();
+        let b_new = slot_by_activation_id.get(&top_b).copied();
+        if a_new.is_some() || b_new.is_some() {
+            self.clear_edge_relation_matches(edge_id);
         }
-        touching
+        let Some(edge) = self.edges.get_mut(&edge_id) else {
+            return;
+        };
+        if let Some(sa) = a_new {
+            edge.a_stack.push(sa);
+            edge.a_stack.extend(ancestors.iter().copied());
+        }
+        if let Some(sb) = b_new {
+            edge.b_stack.push(sb);
+            edge.b_stack.extend(ancestors.iter().copied());
+        }
+
+        // Absorb the edge if both ends now pass through any Call in `chain`.
+        let depth_a = chain.iter().position(|id| edge.a_stack.iter().any(|f| f.activation_id == *id));
+        let depth_b = chain.iter().position(|id| edge.b_stack.iter().any(|f| f.activation_id == *id));
+        if let (Some(da), Some(db)) = (depth_a, depth_b) {
+            self.absorb_extended_edge(edge_id, call_id, apex, chain[da.max(db)], extension);
+            return;
+        }
+
+        // Otherwise keep the edge on `apex` and notify both stacks.
+        self.activation_edges.entry(apex).or_default().push(edge_id);
+        let other_stack = if a_new.is_some() { &edge.b_stack } else { &edge.a_stack };
+        extension.lifted_peers.extend(other_stack.iter().map(|frame| (edge_id, frame.activation_id)));
+        extension.lifted_peers.extend(chain.iter().map(|&cid| (edge_id, cid)));
     }
 
     /// Absorb an extended edge into `absorber` (either `call_id` or a covering ancestor) and remove it from `self.edges`.
@@ -760,7 +1117,7 @@ impl Board {
         let cut_b = edge.b_stack.iter().position(|f| f.activation_id == absorber).map_or(snap.end_b.len(), |i| i + 1);
         snap.end_a.truncate(cut_a);
         snap.end_b.truncate(cut_b);
-        if let Some(list) = self.edges_by_activation.get_mut(&apex) {
+        if let Some(list) = self.activation_edges.get_mut(&apex) {
             list.retain(|&id| id != edge_id);
         }
 
@@ -772,119 +1129,179 @@ impl Board {
         }
     }
 
-    /// Lift one edge touching newly covered children through `chain` (`[call_id, ancestors...]`),
-    /// absorbing it at the lowest Call standing on both ends or re-indexing it onto `apex`.
-    fn lift_or_absorb_extended_edge(
+    /// Remove and return every live `Fit` touching any activation in `activations` or edge in `edges`.
+    fn remove_affected_fits(&mut self, activations: &[ActivationId], edges: &[EdgeId]) -> Vec<Fit> {
+
+        // Query affected IDs from `self.fit_index` in deterministic order and remove each from `self.fits`.
+        let affected_ids = self.fit_index.affected_fit_ids(activations, edges);
+        let mut removed = Vec::with_capacity(affected_ids.len());
+        for fit_id in affected_ids {
+            if let Some(fit) = self.remove_fit(fit_id) {
+                removed.push(fit);
+            }
+        }
+        removed
+    }
+
+    /// Detach all remaining active edge IDs touching `new_slots` from `activation_edges`.
+    fn take_touching_edges(&mut self, new_slots: &[(ActivationId, PhaseId, u32)]) -> FxHashSet<EdgeId> {
+
+        // Remove each newly covered child's adjacency bucket and deduplicate shared edges.
+        let mut touching: FxHashSet<EdgeId> = FxHashSet::default();
+        for &(child_id, _, _) in new_slots {
+            if let Some(list) = self.activation_edges.remove(&child_id) {
+                touching.extend(list);
+            }
+        }
+        touching
+    }
+
+    /// Remove matched edges from the active board before lifting or absorbing remaining neighbor edges.
+    fn remove_edges(&mut self, edge_ids: &[EdgeId]) {
+
+        // Drop each matched edge from both `self.edges` and `self.activation_edges`.
+        for &edge_id in edge_ids {
+            self.remove_edge(edge_id);
+        }
+    }
+
+    /// Remove an active edge cleanly from all board maps and match counts.
+    fn remove_edge(&mut self, edge_id: EdgeId) -> Option<Edge> {
+
+        // Remove the edge, unindex its relation match counts, and drop it from both endpoint buckets.
+        let edge = self.edges.remove(&edge_id)?;
+        if !edge.relation_matches.is_empty() {
+            self.adjust_match_counts(&edge.relation_matches, false);
+        }
+        let top_a = edge.top_a().activation_id;
+        let top_b = edge.top_b().activation_id;
+        if let Some(list) = self.activation_edges.get_mut(&top_a) {
+            list.retain(|&id| id != edge_id);
+        }
+        if let Some(list) = self.activation_edges.get_mut(&top_b) {
+            list.retain(|&id| id != edge_id);
+        }
+        Some(edge)
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════
+    // 5. Edge relation match maintenance
+    // ══════════════════════════════════════════════════════════════════════════
+
+    /// Number of active edges currently holding at least one full-stack match for `interneuron_id`.
+    #[inline]
+    pub(super) fn matched_edge_count(&self, interneuron_id: NeuronId) -> u32 {
+        self.interneuron_match_counts.get(&interneuron_id).copied().unwrap_or(0)
+    }
+
+    /// Replace all stored `relation_matches` on `edge_id` and keep `interneuron_match_counts` in sync.
+    pub fn set_edge_matches(&mut self, edge_id: EdgeId, matches: Vec<RelationMatch>) {
+
+        // Increment counts for incoming matches, swap onto the edge, and decrement old match counts.
+        if !self.edges.contains_key(&edge_id) {
+            return;
+        }
+        if !matches.is_empty() {
+            self.adjust_match_counts(&matches, true);
+        }
+        let old_matches = std::mem::replace(&mut self.edges.get_mut(&edge_id).unwrap().relation_matches, matches);
+        if !old_matches.is_empty() {
+            self.adjust_match_counts(&old_matches, false);
+        }
+    }
+
+    /// Replace only `interneuron_id`'s stored `relation_matches` on `edge_id`, preserving other functions' matches.
+    pub fn replace_interneuron_edge_matches(
         &mut self,
         edge_id: EdgeId,
-        call_id: ActivationId,
-        apex: ActivationId,
-        ancestors: &[ActivationState],
-        chain: &[ActivationId],
-        slot_by_activation_id: &FxHashMap<ActivationId, ActivationState>,
-        extension: &mut LiveExtension,
+        interneuron_id: NeuronId,
+        new_matches: Vec<RelationMatch>,
     ) {
 
-        // Push the new Call state and covering ancestors onto whichever end(s) were newly covered.
+        // Swap `interneuron_id`'s entries in place and update its edge count if full-stack presence changed.
         let Some(edge) = self.edges.get_mut(&edge_id) else {
             return;
         };
-        let a_new = slot_by_activation_id.get(&edge.top_a().activation_id).copied();
-        let b_new = slot_by_activation_id.get(&edge.top_b().activation_id).copied();
-        if let Some(sa) = a_new {
-            edge.a_stack.push(sa);
-            edge.a_stack.extend(ancestors.iter().copied());
+        let had_full = edge
+            .relation_matches
+            .iter()
+            .any(|m| m.interneuron_id == interneuron_id && m.extend_call.is_none());
+        let has_full = new_matches.iter().any(|m| m.extend_call.is_none());
+        edge.relation_matches.retain(|m| m.interneuron_id != interneuron_id);
+        edge.relation_matches.extend(new_matches);
+        if had_full != has_full {
+            self.adjust_single_match_count(interneuron_id, has_full);
         }
-        if let Some(sb) = b_new {
-            edge.b_stack.push(sb);
-            edge.b_stack.extend(ancestors.iter().copied());
-        }
+    }
 
-        // Absorb the edge if both ends now pass through any Call in `chain`.
-        let depth_a = chain.iter().position(|id| edge.a_stack.iter().any(|f| f.activation_id == *id));
-        let depth_b = chain.iter().position(|id| edge.b_stack.iter().any(|f| f.activation_id == *id));
-        if let (Some(da), Some(db)) = (depth_a, depth_b) {
-            self.absorb_extended_edge(edge_id, call_id, apex, chain[da.max(db)], extension);
+    /// Strip all stored `relation_matches` belonging to `interneuron_id` across every active edge on the board.
+    pub fn clear_relation_matches(&mut self, interneuron_id: NeuronId) {
+
+        // Remove `interneuron_id`'s entries from every active edge and drop its edge count.
+        self.interneuron_match_counts.remove(&interneuron_id);
+        for edge in self.edges.values_mut() {
+            if !edge.relation_matches.is_empty() {
+                edge.relation_matches.retain(|m| m.interneuron_id != interneuron_id);
+            }
+        }
+    }
+
+    /// Clear all stored `relation_matches` on `edge_id` (used before lifting or absorbing an edge).
+    fn clear_edge_relation_matches(&mut self, edge_id: EdgeId) {
+
+        // Take the edge's stored matches and decrement `interneuron_match_counts` accordingly.
+        let Some(edge) = self.edges.get_mut(&edge_id) else {
+            return;
+        };
+        if edge.relation_matches.is_empty() {
             return;
         }
-
-        // Otherwise keep the edge on `apex` and notify all stack levels on both ends.
-        self.edges_by_activation.entry(apex).or_default().push(edge_id);
-        let other_stack = if a_new.is_some() { &edge.b_stack } else { &edge.a_stack };
-        extension.lifted_peers.extend(other_stack.iter().map(|frame| (edge_id, frame.activation_id)));
-        extension.lifted_peers.extend(chain.iter().map(|&cid| (edge_id, cid)));
+        let old_matches = std::mem::take(&mut edge.relation_matches);
+        self.adjust_match_counts(&old_matches, false);
     }
 
-    /// Extend an existing live Call `call_id` in place with newly covered activations & matched edges
-    /// (uncovered or under its covering Calls).
-    pub fn extend_live_call(
-        &mut self,
-        call_id: ActivationId,
-        frame_no: FrameNumber,
-        new_slots: &[(ActivationId, PhaseId, u32 /* lap */)],
-        matched_edge_ids: &[EdgeId],
-    ) -> LiveExtension {
+    /// Increment or decrement `self.interneuron_match_counts` once per distinct full-stack interneuron in `matches`.
+    fn adjust_match_counts(&mut self, matches: &[RelationMatch], increment: bool) {
 
-        // Read existing Call metadata and its covering ancestor chain up to the apex.
-        let call = &self.activations[&call_id];
-        let (call_neuron_id, base_step, old_frame) = (call.neuron_id, call.stretch_count, call.pos[0] as FrameNumber);
-        let ancestors = self.list_covering_states(call_id);
-        let apex = ancestors.last().map_or(call_id, |s| s.activation_id);
-        let mut chain: Vec<ActivationId> = vec![call_id];
-        chain.extend(ancestors.iter().map(|s| s.activation_id));
-
-        // Remove matched edges, mark new children covered, update the Call and its covering ancestors.
-        self.remove_edges(matched_edge_ids);
-        let (slot_by_activation_id, lo, hi, extra_dimensions, any_strong, max_height, tip_new) =
-            self.mark_extended_children(call_id, call_neuron_id, base_step, frame_no, new_slots);
-        let new_frame = self.apply_extension_to_call(
-            call_id,
-            old_frame,
-            new_slots,
-            &lo,
-            &hi,
-            &extra_dimensions,
-            any_strong,
-            max_height,
-            tip_new,
-        );
-        if new_frame != old_frame {
-            self.file_under_frame(call_id, new_frame);
-        }
-        self.grow_ancestor_bounds(&ancestors, &lo, &hi, &extra_dimensions, any_strong, max_height);
-
-        // Lift or absorb every remaining active edge touching the newly covered children.
-        let touching = self.take_touching_edges(new_slots);
-        let mut extension = LiveExtension { apex, covering: chain[1..].to_vec(), ..Default::default() };
-        for edge_id in touching {
-            self.lift_or_absorb_extended_edge(
-                edge_id,
-                call_id,
-                apex,
-                &ancestors,
-                &chain,
-                &slot_by_activation_id,
-                &mut extension,
-            );
-        }
-        extension
-    }
-
-    /// List Call `activation_id` in the frame record of `frame` and in no other.
-    fn file_under_frame(&mut self, activation_id: ActivationId, frame: FrameNumber) {
-        for fr in self.frames.iter_mut() {
-            fr.calls.retain(|&id| id != activation_id);
-        }
-        if let Some(fr) = self.frames.iter_mut().rev().find(|f| f.no == frame) {
-            fr.calls.push(activation_id);
-        } else if let Some(fr) = self.frames.back_mut() {
-            fr.calls.push(activation_id);
+        // Deduplicate full-stack interneuron IDs on this single edge before updating counts.
+        let mut seen: Vec<NeuronId> = matches
+            .iter()
+            .filter(|relation_match| relation_match.extend_call.is_none())
+            .map(|relation_match| relation_match.interneuron_id)
+            .collect();
+        seen.sort_unstable();
+        seen.dedup();
+        for interneuron_id in seen {
+            self.adjust_single_match_count(interneuron_id, increment);
         }
     }
+
+    /// Increment or decrement `self.interneuron_match_counts` for a single `interneuron_id`.
+    fn adjust_single_match_count(&mut self, interneuron_id: NeuronId, increment: bool) {
+
+        // Increment directly, or decrement and remove the entry once it reaches zero.
+        if increment {
+            *self.interneuron_match_counts.entry(interneuron_id).or_insert(0) += 1;
+            return;
+        }
+        let Some(count) = self.interneuron_match_counts.get_mut(&interneuron_id) else {
+            return;
+        };
+        if *count <= 1 {
+            self.interneuron_match_counts.remove(&interneuron_id);
+        } else {
+            *count -= 1;
+        }
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════
+    // 6. Learning: rewrite Call trees (Inline-Merge)
+    // ══════════════════════════════════════════════════════════════════════════
 
     /// Rewrite live Calls and active edge stacks after open thread `child` was spliced into `parent` via Inline-Merge.
     /// A live Call of `child` under a Call of `parent` hands its covered activations to that Call and leaves.
     /// A live Call of `child` standing bare becomes a Call of `parent` in place.
+    /// Returns the `EdgeId`s whose stacks were rebuilt so `Brain` can refresh their `relation_matches`.
     pub fn inline_child_calls(
         &mut self,
         child: NeuronId,
@@ -892,12 +1309,40 @@ impl Board {
         parent_child_phase: PhaseId,
         child_to_parent_phase: &FxHashMap<PhaseId, PhaseId>,
         tip_phase: PhaseId,
-    ) {
+    ) -> Vec<EdgeId> {
+
+        // Collect all live Calls of `child` in deterministic order and splice or relabel them.
         let mut child_calls: Vec<ActivationId> =
             self.activations.values().filter(|a| a.neuron_id == child).map(|a| a.id).collect();
         child_calls.sort_unstable();
+        self.apply_inline_to_child_calls(&child_calls, parent, parent_child_phase, child_to_parent_phase);
 
-        for cid in child_calls {
+        // Update parent Call tips and rebuild stacks on every active edge mentioning `child` or `parent`.
+        self.update_parent_inline_tips(parent, parent_child_phase, tip_phase);
+        let stale: Vec<EdgeId> = self
+            .edges
+            .values()
+            .filter(|e| e.a_stack.iter().chain(e.b_stack.iter()).any(|f| f.neuron_id == child || f.neuron_id == parent))
+            .map(|e| e.id)
+            .collect();
+        self.rebuild_inline_edge_stacks(&stale);
+
+        // Discard any fits referencing the rewritten Calls or edges so `self.fits` never holds stale stacks.
+        let _ = self.remove_affected_fits(&child_calls, &stale);
+        stale
+    }
+
+    /// Apply inline-merge rewriting across all live Calls of `child` on the board.
+    fn apply_inline_to_child_calls(
+        &mut self,
+        child_calls: &[ActivationId],
+        parent: NeuronId,
+        parent_child_phase: PhaseId,
+        child_to_parent_phase: &FxHashMap<PhaseId, PhaseId>,
+    ) {
+
+        // Absorb covered child Calls into their parent Call, or relabel bare child Calls in place.
+        for &cid in child_calls {
             let Some(call) = self.activations.get(&cid).cloned() else {
                 continue;
             };
@@ -911,41 +1356,6 @@ impl Board {
                 continue;
             };
             self.absorb_child_call(&call, slot, child_to_parent_phase);
-        }
-
-        // A prior tip of a parent Call that stood on the child bead now names the child's own tip bead.
-        for activation in self.activations.values_mut() {
-            if activation.neuron_id != parent {
-                continue;
-            }
-            for tip in activation.past_tips.iter_mut() {
-                if tip.1 == parent_child_phase {
-                    tip.1 = tip_phase;
-                }
-            }
-            if activation.phase_id == parent_child_phase {
-                activation.phase_id = tip_phase;
-            }
-        }
-
-        // Every stack is its base activation's chain of covering Calls, so rebuild the stacks that named either.
-        let stale: Vec<EdgeId> = self
-            .edges
-            .values()
-            .filter(|e| e.a_stack.iter().chain(e.b_stack.iter()).any(|f| f.neuron_id == child || f.neuron_id == parent))
-            .map(|e| e.id)
-            .collect();
-        for edge_id in stale {
-            let (base_a, base_b) = {
-                let e = &self.edges[&edge_id];
-                (e.a_base_activation_id, e.b_base_activation_id)
-            };
-            let end_a = self.build_stack_for_base(base_a);
-            let end_b = self.build_stack_for_base(base_b);
-            if let Some(e) = self.edges.get_mut(&edge_id) {
-                e.a_stack = end_a;
-                e.b_stack = end_b;
-            }
         }
     }
 
@@ -1061,14 +1471,52 @@ impl Board {
 
         // The child Call leaves the board.
         self.activations.remove(&call.id);
-        self.edges_by_activation.remove(&call.id);
+        self.activation_edges.remove(&call.id);
         for fr in self.frames.iter_mut() {
             fr.calls.retain(|&id| id != call.id);
         }
     }
 
+    /// Update tip and past-tip phases on live Calls of `parent` whose tip stood on `parent_child_phase`.
+    fn update_parent_inline_tips(&mut self, parent: NeuronId, parent_child_phase: PhaseId, tip_phase: PhaseId) {
+
+        // Rewrite `phase_id` and every matching `past_tips` entry on Calls of `parent`.
+        for activation in self.activations.values_mut() {
+            if activation.neuron_id != parent {
+                continue;
+            }
+            activation
+                .past_tips
+                .iter_mut()
+                .filter(|tip| tip.1 == parent_child_phase)
+                .for_each(|tip| tip.1 = tip_phase);
+            if activation.phase_id == parent_child_phase {
+                activation.phase_id = tip_phase;
+            }
+        }
+    }
+
+    /// Rebuild stacks on all active edges in `stale` from their base activations' `covered_by` chains.
+    fn rebuild_inline_edge_stacks(&mut self, stale: &[EdgeId]) {
+
+        // Clear stale relation matches and reconstruct `a_stack` and `b_stack` for each affected edge in place.
+        for &edge_id in stale {
+            self.clear_edge_relation_matches(edge_id);
+            let (base_a, base_b) = {
+                let edge = &self.edges[&edge_id];
+                (edge.a_base_activation_id, edge.b_base_activation_id)
+            };
+            let end_a = self.build_stack_for_base(base_a);
+            let end_b = self.build_stack_for_base(base_b);
+            if let Some(edge) = self.edges.get_mut(&edge_id) {
+                edge.a_stack = end_a;
+                edge.b_stack = end_b;
+            }
+        }
+    }
+
     // ══════════════════════════════════════════════════════════════════════════
-    // 5. Lookups & tree queries (used during recognition, learning, and voting)
+    // 7. Lookups & tree queries (recognition, learning, voting)
     // ══════════════════════════════════════════════════════════════════════════
 
     #[inline]
@@ -1086,13 +1534,18 @@ impl Board {
         self.edges.get(&id)
     }
 
+    /// Resolve `edge_ids` to live `&Edge` references currently present on the board.
+    pub fn get_edges_by_ids(&self, edge_ids: &[EdgeId]) -> Vec<&Edge> {
+        edge_ids.iter().filter_map(|edge_id| self.edges.get(edge_id)).collect()
+    }
+
     /// Return deduplicated active edges touching any activation in `activation_ids`.
     pub fn get_edges(&self, activation_ids: &[ActivationId]) -> Vec<&Edge> {
 
         // Gather unique edge IDs indexed under each activation and resolve them to `&Edge`.
         let mut seen: FxHashSet<EdgeId> = FxHashSet::default();
         for &activation_id in activation_ids {
-            if let Some(ids) = self.edges_by_activation.get(&activation_id) {
+            if let Some(ids) = self.activation_edges.get(&activation_id) {
                 seen.extend(ids.iter().copied());
             }
         }
@@ -1105,7 +1558,7 @@ impl Board {
         let mut edges = Vec::new();
 
         // Look up the active edge IDs indexed under `activation_id` and orient each edge outward from `activation_id`.
-        if let Some(edge_ids) = self.edges_by_activation.get(&activation_id) {
+        if let Some(edge_ids) = self.activation_edges.get(&activation_id) {
             for &edge_id in edge_ids {
                 if let Some(snap) = self.edge(edge_id).and_then(|e| e.snapshot_from(activation_id)) {
                     edges.push(snap);
@@ -1121,7 +1574,7 @@ impl Board {
         let mut neighbors = Vec::new();
 
         // Walk every active edge incident on `activation_id`.
-        let Some(edge_ids) = self.edges_by_activation.get(&activation_id) else {
+        let Some(edge_ids) = self.activation_edges.get(&activation_id) else {
             return neighbors;
         };
         for &edge_id in edge_ids {
@@ -1146,6 +1599,19 @@ impl Board {
         neighbors
     }
 
+    /// Return deduplicated active edges on the board that touch any current activation
+    /// of `neuron_id` (whether that activation is on the apex or covered inside an edge's stack).
+    pub fn get_neuron_edges(&self, neuron_id: NeuronId) -> Vec<&Edge> {
+
+        // Gather every deduplicated active edge touching any live activation of `neuron_id`.
+        let mut seen: FxHashSet<EdgeId> = FxHashSet::default();
+        let mut edges: Vec<&Edge> = Vec::new();
+        for activation in self.activations.values().filter(|a| a.neuron_id == neuron_id) {
+            self.collect_edges_touching_activation(activation.id, &mut seen, &mut edges);
+        }
+        edges
+    }
+
     /// Append active edges on `activation_id`'s apex whose stack actually contains `activation_id`.
     fn collect_edges_touching_activation<'a>(
         &'a self,
@@ -1156,7 +1622,7 @@ impl Board {
 
         // Climb to the apex where active edges are indexed and keep those containing `activation_id`.
         let apex = self.find_apex(activation_id);
-        let Some(apex_edge_ids) = self.edges_by_activation.get(&apex) else {
+        let Some(apex_edge_ids) = self.activation_edges.get(&apex) else {
             return;
         };
         for &edge_id in apex_edge_ids {
@@ -1172,19 +1638,6 @@ impl Board {
                 out.push(edge);
             }
         }
-    }
-
-    /// Return deduplicated active edges on the board that touch any current activation
-    /// of `neuron_id` (whether that activation is on the apex or covered inside an edge's stack).
-    pub fn get_neuron_edges(&self, neuron_id: NeuronId) -> Vec<&Edge> {
-
-        // Gather every deduplicated active edge touching any live activation of `neuron_id`.
-        let mut seen: FxHashSet<EdgeId> = FxHashSet::default();
-        let mut edges: Vec<&Edge> = Vec::new();
-        for activation in self.activations.values().filter(|a| a.neuron_id == neuron_id) {
-            self.collect_edges_touching_activation(activation.id, &mut seen, &mut edges);
-        }
-        edges
     }
 
     /// Uncovered apex activations whose tip stands on `frame_no`.
@@ -1227,15 +1680,15 @@ impl Board {
     }
 
     // ══════════════════════════════════════════════════════════════════════════
-    // 6. End-of-frame pruning
+    // 8. End-of-frame pruning
     // ══════════════════════════════════════════════════════════════════════════
 
-    /// Drop every activation whose bounds left the board, and every edge that touched one.
+    /// Drop activations, edges, frame records, and fits that fell outside the sliding board window.
     pub fn prune_outside(&mut self) {
+
+        // Find every activation whose bounding box has completely left the sliding board window.
         let t = self.size[0];
         let min_frame = (self.origin[0] - (t - 1)) as FrameNumber;
-
-        // An activation lives while at least one position it covers is inside the board.
         let dead_activations: FxHashSet<ActivationId> = self
             .activations
             .values()
@@ -1243,48 +1696,16 @@ impl Board {
             .map(|a| a.id)
             .collect();
 
-        // Frame records older than the window go; a Call still alive stays listed in the oldest one kept.
-        let mut carried: Vec<ActivationId> = Vec::new();
-        while self.frames.front().map_or(false, |f| f.no < min_frame) {
-            if let Some(fr) = self.frames.pop_front() {
-                carried.extend(fr.calls.into_iter().filter(|activation_id| !dead_activations.contains(activation_id)));
-            }
-        }
-        if !carried.is_empty() {
-            carried.retain(|activation_id| self.activations.contains_key(activation_id));
-            if let Some(fr) = self.frames.front_mut() {
-                carried.extend(fr.calls.iter().copied());
-                fr.calls = carried;
-            }
-        }
-        // Drop per-frame position indexes older than the temporal window in O(1) per expired frame.
-        self.position_indexes.retain(|&fno, _| fno >= min_frame);
+        // Expire old frame records and temporal position indexes, then exit early if nothing died.
+        self.expire_old_frames(min_frame, &dead_activations);
+        self.frame_positions.retain(|&fno, _| fno >= min_frame);
         if dead_activations.is_empty() {
             return;
         }
 
-        // A base activation that scrolled off in space leaves its frame's position index as well.
-        for activation_id in &dead_activations {
-            let Some(a) = self.activations.get(activation_id) else {
-                continue;
-            };
-            let fno = a.pos[0] as FrameNumber;
-            if a.kind == NeuronKind::Inter || fno < min_frame {
-                continue;
-            }
-            if let Some(index) = self.position_indexes.get_mut(&fno) {
-                index.remove(&a.pos, *activation_id);
-            }
-        }
-        for fr in self.frames.iter_mut() {
-            fr.events.retain(|activation_id| !dead_activations.contains(activation_id));
-            fr.actions.retain(|activation_id| !dead_activations.contains(activation_id));
-            fr.inferred_events.retain(|activation_id| !dead_activations.contains(activation_id));
-            fr.inferred_actions.retain(|activation_id| !dead_activations.contains(activation_id));
-            fr.calls.retain(|activation_id| !dead_activations.contains(activation_id));
-        }
-
-        // An edge goes once either base touch-point, or the top of either stack, left the board.
+        // Remove dead activations from spatial indexes, frame records, edges, `fit_index`, and primary maps.
+        self.prune_spatial_frame_positions(min_frame, &dead_activations);
+        self.prune_frame_lists(&dead_activations);
         let dead_edge_ids: Vec<EdgeId> = self
             .edges
             .values()
@@ -1296,15 +1717,80 @@ impl Board {
             })
             .map(|e| e.id)
             .collect();
-        for edge_id in dead_edge_ids {
-            self.remove_edge(edge_id);
+        self.remove_edges(&dead_edge_ids);
+        let dead_list: Vec<ActivationId> = dead_activations.iter().copied().collect();
+        let _ = self.remove_affected_fits(&dead_list, &dead_edge_ids);
+        self.remove_dead_activations_and_trim(min_frame, &dead_activations);
+    }
+
+    /// Drop every activation whose bounds left the board, and every edge that touched one.
+    /// Drop expired frame records older than `min_frame`, carrying still-alive Calls onto the oldest kept frame.
+    fn expire_old_frames(&mut self, min_frame: FrameNumber, dead_activations: &FxHashSet<ActivationId>) {
+
+        // Pop expired frames while keeping track of any Calls that still span inside the window.
+        let mut carried: Vec<ActivationId> = Vec::new();
+        while self.frames.front().map_or(false, |f| f.no < min_frame) {
+            if let Some(fr) = self.frames.pop_front() {
+                carried.extend(fr.calls.into_iter().filter(|activation_id| !dead_activations.contains(activation_id)));
+            }
         }
-        for activation_id in &dead_activations {
-            self.activations.remove(activation_id);
-            self.edges_by_activation.remove(activation_id);
+        if carried.is_empty() {
+            return;
         }
 
-        // Trim pruned child IDs and aged-off past tips on surviving live Calls
+        // Re-attach surviving Calls to the frontmost retained frame record.
+        carried.retain(|activation_id| self.activations.contains_key(activation_id));
+        if let Some(fr) = self.frames.front_mut() {
+            carried.extend(fr.calls.iter().copied());
+            fr.calls = carried;
+        }
+    }
+
+    /// Remove spatially scrolled-off base activations in `dead_activations` from retained frame position indexes.
+    fn prune_spatial_frame_positions(&mut self, min_frame: FrameNumber, dead_activations: &FxHashSet<ActivationId>) {
+
+        // Unindex base activations whose frame is still inside the temporal window.
+        for activation_id in dead_activations {
+            let Some(activation) = self.activations.get(activation_id) else {
+                continue;
+            };
+            let fno = activation.pos[0] as FrameNumber;
+            if activation.kind == NeuronKind::Inter || fno < min_frame {
+                continue;
+            }
+            if let Some(index) = self.frame_positions.get_mut(&fno) {
+                index.remove(&activation.pos, *activation_id);
+            }
+        }
+    }
+
+    /// Strip `dead_activations` from all retained frame records.
+    fn prune_frame_lists(&mut self, dead_activations: &FxHashSet<ActivationId>) {
+
+        // Retain only live activations in every frame bucket.
+        for fr in self.frames.iter_mut() {
+            fr.events.retain(|activation_id| !dead_activations.contains(activation_id));
+            fr.actions.retain(|activation_id| !dead_activations.contains(activation_id));
+            fr.inferred_events.retain(|activation_id| !dead_activations.contains(activation_id));
+            fr.inferred_actions.retain(|activation_id| !dead_activations.contains(activation_id));
+            fr.calls.retain(|activation_id| !dead_activations.contains(activation_id));
+        }
+    }
+
+    /// Remove all dead activations from primary board maps and trim dead children and aged tips on survivors.
+    fn remove_dead_activations_and_trim(
+        &mut self,
+        min_frame: FrameNumber,
+        dead_activations: &FxHashSet<ActivationId>,
+    ) {
+
+        // Delete dead activations from primary storage and per-activation edge lookup.
+        dead_activations.iter().for_each(|activation_id| {
+            self.activations.remove(activation_id);
+            self.activation_edges.remove(activation_id);
+        });
+
+        // Trim pruned child IDs and aged-off past tips on surviving live Calls.
         for activation in self.activations.values_mut() {
             if !activation.covers.is_empty() {
                 activation.covers.retain(|cid| !dead_activations.contains(cid));
@@ -1316,39 +1802,57 @@ impl Board {
     }
 
     // ══════════════════════════════════════════════════════════════════════════
-    // 7. Reset & backup restore
+    // 9. Reset & backup restore
     // ══════════════════════════════════════════════════════════════════════════
 
-    /// Drop every activation and edge; the declared window and its origin stay.
+    /// Drop every activation, edge, and fit; the declared window and its origin stay.
     pub fn clear(&mut self) {
+
+        // Clear all primary board maps, frame records, spatial indexes, and the fit index.
         self.activations.clear();
         self.frames.clear();
         self.edges.clear();
-        self.edges_by_activation.clear();
-        self.position_indexes.clear();
-        self.frame_slots.clear();
+        self.fits.clear();
+        self.next_fit_id = 0;
+        self.activation_edges.clear();
+        self.frame_positions.clear();
+        self.current_frame_positions.clear();
+        self.fit_index.clear();
+        self.interneuron_match_counts.clear();
     }
 
-    /// Rebuild `position_indexes` from restored `frames` and `activations` (used by `backup::load_context`).
-    pub fn rebuild_position_indexes(&mut self) {
-        self.position_indexes.clear();
+    /// Rebuild `frame_positions` from restored `frames` and `activations` (used by `backup::load_context`).
+    pub fn rebuild_frame_positions(&mut self) {
+
+        // Clear existing position indexes and build one fresh spatial trie per restored frame.
+        self.frame_positions.clear();
         let dim_count = self.size.len();
-        for fr in &self.frames {
-            let index = self
-                .position_indexes
-                .entry(fr.no)
-                .or_insert_with(|| PositionIndex::new(dim_count));
-            let base_ids = fr
-                .events
-                .iter()
-                .chain(&fr.actions)
-                .chain(&fr.inferred_events)
-                .chain(&fr.inferred_actions);
-            for &activation_id in base_ids {
-                if let Some(a) = self.activations.get(&activation_id) {
-                    index.insert(&a.pos, dim_count, activation_id);
-                }
+        for frame in &self.frames {
+            let index = Self::build_frame_position_index(frame, &self.activations, dim_count);
+            self.frame_positions.insert(frame.no, index);
+        }
+    }
+
+    /// Build a spatial `PositionIndex` containing every base activation belonging to `frame`.
+    fn build_frame_position_index(
+        frame: &Frame,
+        activations: &FxHashMap<ActivationId, Activation>,
+        dim_count: usize,
+    ) -> PositionIndex {
+
+        // Insert every event, action, inferred event, and inferred action activation into the trie.
+        let mut index = PositionIndex::new(dim_count);
+        let base_ids = frame
+            .events
+            .iter()
+            .chain(&frame.actions)
+            .chain(&frame.inferred_events)
+            .chain(&frame.inferred_actions);
+        for &activation_id in base_ids {
+            if let Some(activation) = activations.get(&activation_id) {
+                index.insert(&activation.pos, dim_count, activation_id);
             }
         }
+        index
     }
 }

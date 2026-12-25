@@ -274,6 +274,7 @@ impl Brain {
             neuron.def = new_def;
         }
         self.thalamus.sync_interneuron_indexes(interneuron_id, &old_refs);
+        self.refresh_interneuron_edge_matches(interneuron_id);
         if became_empty {
             self.last_stats.retired += 1;
             self.queue_decommission(interneuron_id);
@@ -383,6 +384,7 @@ impl Brain {
             });
         }
         self.thalamus.sync_interneuron_indexes(interneuron_id, &old_refs);
+        self.refresh_interneuron_edge_matches(interneuron_id);
 
         // Check if the split-off half is alive (`relation_support >= 3` for every relation in it).
         // `Some(interneuron_id)` already includes `covered_by == None` plus observations covered by `interneuron_id`.
@@ -461,6 +463,7 @@ impl Brain {
             n2.rebuild_indexes();
         }
         self.thalamus.register_interneuron_indexes(f2);
+        self.refresh_interneuron_edge_matches(f2);
         self.last_stats.added += 1;
 
         // Mirror stack-rewrite helper across higher `used_by` definitions & `H` history rows!
@@ -568,6 +571,7 @@ impl Brain {
         };
         if changed {
             self.thalamus.sync_interneuron_indexes(parent, &old_refs);
+            self.refresh_interneuron_edge_matches(parent);
             if became_empty {
                 self.last_stats.retired += 1;
                 self.queue_decommission(parent);
@@ -807,7 +811,7 @@ impl Brain {
 
         // Live Calls and active edge stacks take the same rename at once, so the parent keeps matching
         // and extending on the very next frame.
-        self.board.inline_child_calls(
+        let stale_edges = self.board.inline_child_calls(
             child,
             parent_id,
             parent_child_phase,
@@ -848,16 +852,20 @@ impl Brain {
             }
             if hp_changed {
                 self.thalamus.sync_interneuron_indexes(hp, &hp_old_refs);
+                self.refresh_interneuron_edge_matches(hp);
             }
         }
 
-        // Sync `parent`'s indexes, decommission `child`, and cover any standing edges at `parent`'s live Calls.
+        // Sync `parent`'s indexes, decommission `child`, refresh edge matches, and cover standing edges at `parent`.
         self.thalamus.sync_interneuron_indexes(parent_id, &old_parent_refs);
         let child_old_refs: Vec<NeuronId> = child_def.referenced_neurons().into_iter().map(|(id, _)| id).collect();
         if let Some(cn) = self.thalamus.neuron_mut(child) {
             cn.def = None;
         }
         self.thalamus.sync_interneuron_indexes(child, &child_old_refs);
+        self.board.clear_relation_matches(child);
+        self.refresh_interneuron_edge_matches(parent_id);
+        self.refresh_edge_matches(&stale_edges);
         self.last_stats.retired += 1;
         self.queue_decommission(child);
 
@@ -1495,12 +1503,13 @@ impl Brain {
             }
         }
         self.thalamus.sync_interneuron_indexes(interneuron_id, &old_refs);
+        self.refresh_interneuron_edge_matches(interneuron_id);
 
         // Immediately recognize `interneuron_id` on the board so existing Calls cover the newly joined edge on this frame.
         self.recognize_interneuron(interneuron_id);
     }
 
-    /// Run recognition (find, fit, elect) for a single interneuron against the edges currently
+    /// Run recognition (find, fit, apply) for a single interneuron against the edges currently
     /// touching its activations on the board, repeating until no further Call extensions occur.
     ///
     /// Called immediately after `Join` or `Inline-Merge` expands `interneuron_id`'s function definition so
@@ -1508,26 +1517,13 @@ impl Brain {
     /// the current frame — preventing `create_functions` from building duplicate functions on that
     /// edge and letting rewards and inference see the updated Call right away.
     fn recognize_interneuron(&mut self, interneuron_id: NeuronId) {
-        for _ in 0..MAX_WAVES {
 
-            // Gather all active edges touching current activations of `interneuron_id` on the board.
-            let edges = self.board.get_neuron_edges(interneuron_id);
-            if edges.is_empty() {
-                break;
-            }
-
-            // Fit only `interneuron_id`'s updated function against those edges.
-            let fits = self.find_and_fit(&edges, Some(interneuron_id));
-            if fits.is_empty() {
-                break;
-            }
-
-            // Elect any winning Calls or Call extensions onto the board and stop once nothing changes.
-            let elected = self.elect_fits(fits, None);
-            if elected.is_empty() {
-                break;
-            }
+        // Collect all active edges touching `interneuron_id` and apply any newly unlocked fits.
+        let edge_ids: Vec<EdgeId> = self.board.get_neuron_edges(interneuron_id).iter().map(|edge| edge.id).collect();
+        if edge_ids.is_empty() {
+            return;
         }
+        self.recognize_edges(&edge_ids, Some(interneuron_id), None);
     }
 
     /// Uniqueness check using `function_index` (zero `exact_relations` map!).

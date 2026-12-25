@@ -1,7 +1,5 @@
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
-
 use crate::core::Position;
 use crate::types::ActivationId;
 
@@ -10,7 +8,7 @@ use crate::types::ActivationId;
 /// Each branch level keys on one spatial dimension's `Option<i32>` (`None` for channels that lack that
 /// dimension, `Some(coord)` for concrete coordinates), and each leaf holds the base `ActivationId`s at
 /// that exact position. Time-only boards (`dim_count == 1`) store a single `Leaf`.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub(crate) enum PositionIndex {
     Leaf(Vec<ActivationId>),
     Branch(BTreeMap<Option<i32>, PositionIndex>),
