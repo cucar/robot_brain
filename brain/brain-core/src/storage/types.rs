@@ -1,5 +1,6 @@
 /// Plain data held by, or handed to, a neuron.
 
+use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::core::{EdgeSnapshot, Offset};
@@ -112,4 +113,63 @@ pub struct NeuronFacts {
     pub bucket: u32,
     pub channel: Option<ChannelId>,
     pub alive: bool,
+}
+
+/// One per-neuron observation update produced by a recognition wave on `Board`.
+#[derive(Clone, Debug)]
+pub enum RecognitionOp {
+    /// Open a new Call's observation on its owning interneuron (missing inner relations filled locally).
+    NewCall {
+        activation_id: ActivationId,
+        phase_id: PhaseId,
+        edges: Vec<EdgeSnapshot>,
+        absorbed: Vec<EdgeSnapshot>,
+        matched_hits: Vec<(RelationId, f32)>,
+    },
+    /// Append inner hits, absorbed edges, and consumed-edge drops onto an existing Call observation.
+    ExtendCall {
+        observation_id: ObservationId,
+        inner: Vec<(RelationId, f32)>,
+        absorbed: Vec<EdgeSnapshot>,
+        consumed_edge_ids: Vec<EdgeId>,
+    },
+    /// Mark a covered child's existing observation as covered by `covering_interneuron_id`.
+    MarkCovered {
+        observation_id: ObservationId,
+        covering_interneuron_id: NeuronId,
+    },
+    /// Attach or update a lifted outside edge snapshot on an existing peer observation.
+    UpdatePeerEdge {
+        observation_id: ObservationId,
+        activation_id: ActivationId,
+        phase_id: PhaseId,
+        edge: EdgeSnapshot,
+    },
+}
+
+/// Summary of function mutations, new allocations, and retirements from a `Thalamus` learning pass.
+#[derive(Clone, Debug, Default)]
+pub struct UpdatePassEffects {
+    pub mutated: Vec<NeuronId>,
+    pub retired: Vec<NeuronId>,
+    pub added: usize,
+}
+
+/// Board-facing splice metadata emitted when `Thalamus` completes one `Inline-Merge`.
+#[derive(Clone, Debug)]
+pub struct InlineMergeEvent {
+    pub child_id: NeuronId,
+    pub parent_id: NeuronId,
+    pub parent_child_phase: PhaseId,
+    pub child_to_parent_phase: FxHashMap<PhaseId, PhaseId>,
+    pub tip_phase: PhaseId,
+    pub mutated_higher_parents: Vec<NeuronId>,
+}
+
+/// Summary of one `Thalamus::decommission_neurons` batch pass.
+#[derive(Clone, Debug, Default)]
+pub struct DecommissionOutcome {
+    pub deferred: Vec<NeuronId>,
+    pub decommissioned: usize,
+    pub cascaded_retired: usize,
 }

@@ -16,7 +16,7 @@ use crate::dictionary::{Function, Relation};
 use crate::storage::edge_index_data::{EdgeIndexData, EdgeIndexKey};
 use crate::storage::outcome_index_data::{OutcomeIndexData, OutcomeIndexKey};
 use crate::storage::relation_index_data::RelationIndexData;
-use crate::storage::{Observation, OutcomeTally, OutcomeTarget, OutcomeWrite, RewardOutcome};
+use crate::storage::{Observation, OutcomeTally, OutcomeTarget, OutcomeWrite, RecognitionOp, RewardOutcome};
 use crate::types::*;
 
 /// Durable neuron state owned inside a `Column`.
@@ -511,6 +511,81 @@ impl Neuron {
         // Propagate consumed outside edges and updated inner hits to the lookup indexes.
         self.remove_indexed_edges(id, removed_edges);
         self.sync_relation_index_updates(id, new_inner);
+    }
+
+    /// Apply a wave's ordered `RecognitionOp`s belonging to this neuron, returning `(ActivationId, ObservationId)`
+    /// for every newly opened Call observation.
+    pub fn apply_recognition_ops(&mut self, ops: Vec<RecognitionOp>) -> Vec<(ActivationId, ObservationId)> {
+
+        // Execute each operation in exact election order so history eviction and live updates stay deterministic.
+        let mut created = Vec::new();
+        for op in ops {
+            if let Some(pair) = self.apply_recognition_op(op) {
+                created.push(pair);
+            }
+        }
+        created
+    }
+
+    /// Apply one `RecognitionOp` belonging to this neuron, returning `Some((ActivationId, ObservationId))`
+    /// when a new Call observation was opened.
+    pub fn apply_recognition_op(&mut self, op: RecognitionOp) -> Option<(ActivationId, ObservationId)> {
+
+        // Dispatch the operation variant directly onto this neuron's durable state.
+        match op {
+            RecognitionOp::NewCall { activation_id, phase_id, edges, absorbed, matched_hits } => {
+                let observation_id = self.observe_new_call(activation_id, phase_id, edges, absorbed, matched_hits);
+                Some((activation_id, observation_id))
+            }
+            RecognitionOp::ExtendCall { observation_id, inner, absorbed, consumed_edge_ids } => {
+                self.record_live_extension(observation_id, &inner, &absorbed, &consumed_edge_ids);
+                None
+            }
+            RecognitionOp::MarkCovered { observation_id, covering_interneuron_id } => {
+                self.set_covered_by(observation_id, covering_interneuron_id);
+                None
+            }
+            RecognitionOp::UpdatePeerEdge { observation_id, activation_id, phase_id, edge } => {
+                self.observe(Some(observation_id), activation_id, phase_id, vec![edge], Vec::new(), Vec::new());
+                None
+            }
+        }
+    }
+
+    /// Open a brand-new Call observation, appending `(missed_relation_id, 0.0)` entries locally from `self.function`.
+    fn observe_new_call(
+        &mut self,
+        activation_id: ActivationId,
+        phase_id: PhaseId,
+        edges: Vec<EdgeSnapshot>,
+        absorbed: Vec<EdgeSnapshot>,
+        matched_hits: Vec<(RelationId, f32)>,
+    ) -> ObservationId {
+
+        // Complete the inner score list with `0.0` misses from `self.function`, then admit the observation.
+        let inner = self.complete_new_call_inner(matched_hits);
+        self.observe(None, activation_id, phase_id, edges, absorbed, inner)
+    }
+
+    /// Append `(relation_id, 0.0)` for every relation of `self.function` not hit by `matched_hits`.
+    fn complete_new_call_inner(&self, mut inner: Vec<(RelationId, f32)>) -> Vec<(RelationId, f32)> {
+
+        // Advancing cycles that completed at least one full lap have no missed relations to append.
+        let Some(function) = self.function.as_ref() else {
+            return inner;
+        };
+        if function.is_advancing_cycle() && inner.len() >= function.relations.len() {
+            return inner;
+        }
+
+        // Append a `0.0` miss entry for every relation in `function` absent from `inner`.
+        let hit_ids: FxHashSet<RelationId> = inner.iter().map(|&(relation_id, _)| relation_id).collect();
+        for relation in &function.relations {
+            if !hit_ids.contains(&relation.relation_id) {
+                inner.push((relation.relation_id, 0.0));
+            }
+        }
+        inner
     }
 
     /// Remove edges in `consumed_edge_ids` from `observation.edges` and return their `(key, edge_id)` pairs.

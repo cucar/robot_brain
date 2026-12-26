@@ -32,17 +32,18 @@ Already reviewed:
 
 ## Stage 1 — `recognize_frame` *(Mostly Done — Light Remaining Checks)*
 
-Refactored significantly (fit assembly & `FitIndex` moved onto `Board`, stateless matching on `Thalamus`, per-wave recognition in `recognize.rs`). Only targeted verification and one Tier-2 perf item remain:
+Refactored significantly (fit assembly & `FitIndex` moved onto `Board`, stateless batch matching & wave observation syncs on `Thalamus`, per-wave recognition in `recognize.rs`). Only targeted verification remains:
 
 - **Files:** [recognize.rs](../brain/brain-core/src/recognition/recognize.rs), [matcher.rs](../brain/brain-core/src/storage/matcher.rs), [fitter.rs](../brain/brain-core/src/board/fitter.rs), [fit_index.rs](../brain/brain-core/src/board/fit_index.rs), [fit_rank.rs](../brain/brain-core/src/board/fit_rank.rs), [board.rs](../brain/brain-core/src/board/board.rs#L448-L1299).
 - **Implemented updates to spot-check:**
-  - [ ] **Extension under cover (`D24`/`D54` — Option C):** `match_stack_calls` / `match_call_layer`, `extend_call_fit`, `extend_live_call` + `grow_ancestor_bounds` (ancestor `lo..=hi` expands while anchor `pos` stays fixed; exit edges lift onto ancestors), and `observe_call_extension` / `record_ancestor_extensions`.
+  - [ ] **Extension under cover (`D24`/`D54` — Option C):** `match_stack_calls` / `match_call_layer`, `extend_call_fit`, `extend_live_call` + `grow_ancestor_bounds` (ancestor `lo..=hi` expands while anchor `pos` stays fixed; exit edges lift onto ancestors), and `stage_call_extension` / `stage_ancestor_extensions`.
   - [ ] **Moved Call frame filing (fixed Bug 4):** `extend_live_call` → `file_under_frame(call_id, new_frame)` in [board.rs](../brain/brain-core/src/board/board.rs#L883-L885).
   - [ ] **Unified Space = Time (`R26`):** No `offset_t == 0` priority; verify `same_channel_tiebreak` in `FitRank` ([fit_rank.rs](../brain/brain-core/src/board/fit_rank.rs)).
   - [ ] **Mixed-dimension Call bounds (`position.rs`):** Check `lower_to` / `raise_to` ([position.rs](../brain/brain-core/src/core/position.rs#L100-L112)) when a Call covers children with different activation dimensions (missing dim reads as `0`).
   - [ ] **Edge tie-breaking note:** `is_better_edge` ([fitter.rs](../brain/brain-core/src/board/fitter.rs#L38-L43)) still breaks equal-error edge ties by `EdgeId` (`edge_id < best_id`), making multi-stock runs sensitive to edge creation order — decide whether to replace with a deterministic `D2`/position tie-break.
-- **Performance (Tier 2 — done):**
-  - [x] **Per-edge stack allocations & full-board refresh scan:** eliminated per-edge `Vec<NeuronState>` conversions via zero-allocation `StackFrame` trait (`types.rs`, `board/activation_state.rs`, `dictionary/relation.rs`), removed `Vec<NeuronId>` / double lookup in `Thalamus::match_edge_stacks` (`storage/matcher.rs`), and pre-filtered standing edges in `refresh_interneuron_edge_matches` (`recognition/recognize.rs`). Verified 21/21 benchmarks `different: 0`.
+- **Completed refactors & performance (Tier 2 — done):**
+  - [x] **Per-edge stack allocations & full-board refresh scan:** eliminated per-edge `Vec<NeuronState>` conversions via zero-allocation `StackFrame` trait (`types.rs`, `board/activation_state.rs`, `dictionary/relation.rs`), removed `Vec<NeuronId>` / double lookup in `Thalamus::match_edge_stacks` (`storage/matcher.rs`), and pre-filtered standing edges in `Thalamus::match_interneuron_edges`. Verified 21/21 benchmarks `different: 0`.
+  - [x] **Coarse `Thalamus` batch boundary across the entire frame pipeline (`recognize`, `update`, `create`, `death`):** zero `thalamus.neuron()` / `neuron_mut()` / `def_of()` calls on `Brain`'s hot path (`Thalamus::match_edges`, `match_interneuron_edges`, `apply_recognition_batch`, `collect_update_candidates`, `run_leave_pass`, `run_cut_split_pass`, `run_inline_merge_step`, `run_join_step`, `filter_create_edge_bounds`, `pick_create_winner`, `create_single_relation_function`, `decommission_neurons`). Verified 21/21 benchmarks `different: 0` + full 5,373-frame `ten-stocks` exact match (`$2,278,178.80`).
 
 ---
 
@@ -129,8 +130,8 @@ Entry point: `Brain::update_functions` ([update.rs](../brain/brain-core/src/lear
   - Edge pruning drops edges when either `base_a`/`base_b` or `top_a`/`top_b` leaves the window.
   - `expire_old_frames` carries surviving Calls forward onto the oldest kept frame; `prune_spatial_frame_positions` removes spatially scrolled-off base activations from `frame_positions`; `remove_dead_activations_and_trim` trims dead `covers` and aged-off `past_tips`; `remove_affected_fits` cleans `fit_index`.
 
-### 5b. `Brain::decommission_neurons`
-- **Files:** [death.rs](../brain/brain-core/src/brain/death.rs), [neuron.rs](../brain/brain-core/src/storage/neuron.rs#L1477-L1554) (`forget_neurons`).
+### 5b. `Brain::decommission_neurons` & `Thalamus::decommission_neurons`
+- **Files:** [brain/death.rs](../brain/brain-core/src/brain/death.rs), [storage/death.rs](../brain/brain-core/src/storage/death.rs), [neuron.rs](../brain/brain-core/src/storage/neuron.rs#L1477-L1554) (`forget_neurons`).
 - [ ] Verify liveness guard (`collect_board_neuron_ids`): retired empty interneurons wait on `self.ledger` until no standing activation remains on the board.
 - [ ] Verify parent scrubbing (`scrub_dead_neuron_from_parent`, `scrub_top_neuron_from_def`, `strip_lower_stack_neuron`) and cascading decommissioning.
 - [ ] Verify `forget_neurons` across living neurons (`function_index`, `used_by`, `covered_by`, `edges`, `absorbed`, `rewards`, `edge_index` rebuild, `outcome_count` decrement). *(Note: `refresh_interneuron_edge_matches` is not called on parents mutated by `scrub_dead_neuron_from_parent` — verify whether any standing edge could hold a stale match for a mutated parent.)*
@@ -183,8 +184,8 @@ Work through these **after** Stages 2–7 are verified:
 - [ ] **Update stale doc notes** in [docs/demos/mnist-demos.md](demos/mnist-demos.md) and [docs/demos/stock-demos.md](demos/stock-demos.md) that still mention the deleted `bugs.md` / `performance.md`.
 - [ ] **Clean up untracked scratch outputs** in `apps/benchmarks/got/uncommitted/`.
 
-### 8c. Dead Code & Structural Refactors *(Separate Pass — Must Stay Byte-Identical on All 19 Benchmarks)*
-*(Already completed: `FuncDef` → `Function`, `FuncRelation` → `Relation`, `JoinCand` → `JoinCandidate`, `CandidateFit`/`RankedFit` → `Fit`/`FitRank`, `ActivateItem`/`PendingCallData` removed, `Board` moved onto `Brain`, `Board.edge_by_base` removed, `recognition/fitter.rs` & `elector.rs` replaced by `board/fitter.rs` & `board/fit_index.rs`.)*
+### 8c. Dead Code & Structural Refactors *(Separate Pass — Must Stay Byte-Identical on All 21 Benchmarks)*
+*(Already completed: `FuncDef` → `Function`, `Neuron.def`/`DictionaryEntry.def` → `.function`, `FuncRelation` → `Relation`, `JoinCand` → `JoinCandidate`, `CandidateFit`/`RankedFit` → `Fit`/`FitRank`, `ActivateItem`/`PendingCallData` removed, `Board` moved onto `Brain`, `Board.edge_by_base` removed, `recognition/fitter.rs` & `elector.rs` replaced by `board/fitter.rs` & `board/fit_index.rs`, coarse `Thalamus` batch boundary across `recognize`/`update`/`create`/`death`.)*
 
 - [ ] **Dead code & under-construction `expansion.rs`:** resolve or remove [brain/expansion.rs](../brain/brain-core/src/brain/expansion.rs) (`#[allow(dead_code)]`) and any unused methods/tests. When higher-level inference expansion (`R28`/`R36`/`R45`/`R49`) is resumed, two known items remain in `expansion.rs`: (1) remove the `.unwrap_or(0)` bead-0 fallback in `find_def_and_anchor`, and (2) account for child Call spatial spans instead of adding direction-only touch-point offsets directly onto anchor positions.
 - [ ] **Remaining struct renames to decide:**

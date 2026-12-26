@@ -1,18 +1,16 @@
-/// Recognition coordinator: matches new/lifted edges via `Thalamus` and applies winning fits on `Board`.
-
-use rustc_hash::FxHashSet;
+/// Recognition coordinator: batches edge matching and wave observation syncs through `Thalamus`
+/// while running greedy fit election locally on `Board`.
 
 use super::frame_activity::FrameActivity;
-use crate::board::{ActivationState, AppliedFit, Edge};
+use crate::board::AppliedFit;
 use crate::brain::Brain;
-use crate::core::Offset;
-use crate::dictionary::Function;
+use crate::storage::RecognitionOp;
 use crate::types::*;
 
 impl Brain {
-    /// Recognition: recognize known functions on the board to a fixed point without mutating definitions.
-    /// Matches all active edges touching `base_activations` via `Thalamus` and loops `Board::apply_best_fit`
-    /// across all hierarchy levels until no eligible fits remain.
+    /// Recognition: recognize known functions on the board to a fixed point without mutating functions.
+    /// Matches all active edges touching `base_activations` via `Thalamus` and loops synchronous waves
+    /// until no eligible fits remain.
     pub(crate) fn recognize_frame(
         &mut self,
         base_activations: Vec<ActivationId>,
@@ -62,7 +60,7 @@ impl Brain {
         // Advance one synchronous wave at a time until a wave elects no further fits.
         while !wave_edge_ids.is_empty() {
 
-            // Match the current wave's frontier once and drain all non-overlapping winning fits on `Board`.
+            // Match the current wave's frontier in one batch, drain winning fits on `Board`, then sync observations.
             let wave_elected = self.recognize_wave(
                 &wave_edge_ids,
                 match_filter,
@@ -89,8 +87,10 @@ impl Brain {
         elected
     }
 
-    /// Run one synchronous recognition wave: match `wave_edge_ids` once via `Thalamus`, then drain
-    /// all non-overlapping winning fits on `Board` before matching any lifted edges.
+    /// Run one synchronous recognition wave:
+    /// 1. One batch `Thalamus::match_edges` call on `wave_edge_ids`.
+    /// 2. Pure-`Board` greedy election drain, staging observation updates into `wave_ops`.
+    /// 3. One batch `Thalamus::apply_recognition_batch` call writing all Call/child/peer observations.
     fn recognize_wave(
         &mut self,
         wave_edge_ids: &[EdgeId],
@@ -100,11 +100,13 @@ impl Brain {
         touched_peers: &mut Vec<ActivationId>,
     ) -> Vec<ActivationId> {
 
-        // Match this wave's frontier once via `Thalamus` before applying any fits on `Board`.
+        // Match this wave's frontier in one batch call to `Thalamus` before mutating `Board`.
         let mut wave_elected = Vec::new();
-        let mut edge_matches = self.match_edges(wave_edge_ids, match_filter);
+        let mut wave_ops: Vec<(NeuronId, RecognitionOp)> = Vec::new();
+        let mut new_call_indices: Vec<(usize, ActivationId)> = Vec::new();
+        let mut edge_matches = self.match_board_edges(wave_edge_ids, match_filter);
 
-        // Repeatedly pop and apply the highest-ranked surviving fit until this wave is exhausted.
+        // Drain all non-overlapping winning fits on `Board` without making per-fit `Thalamus` calls.
         while let Some(applied) = self.board.apply_best_fit(
             edge_matches,
             only_interneuron_id,
@@ -112,180 +114,58 @@ impl Brain {
             self.same_channel_tiebreak,
         ) {
 
-            // Sync `Thalamus` observations and frame activity for the applied Call, then record its apex.
-            self.observe_applied_fit(&applied, activity.as_deref_mut(), touched_peers);
-            wave_elected.push(applied.apex);
+            // Stage `FrameActivity` and per-neuron `RecognitionOp`s for this applied fit.
+            let apex = applied.apex;
+            self.stage_applied_fit(
+                applied,
+                activity.as_deref_mut(),
+                touched_peers,
+                &mut wave_ops,
+                &mut new_call_indices,
+            );
+            wave_elected.push(apex);
 
             // Remaining pops in this wave consume already-indexed fits; lifted edges wait for the next wave.
             edge_matches = Vec::new();
         }
+
+        // Snapshot final post-wave outside edges for newly created Calls and flush the wave batch to `Thalamus`.
+        if self.learning && !wave_ops.is_empty() {
+            self.populate_new_call_edges(&mut wave_ops, &new_call_indices);
+            self.flush_recognition_batch(wave_ops);
+        }
         wave_elected
     }
 
-    /// Match every active edge in `edge_ids` against `Thalamus` (either all indexed functions or `only_interneuron_id`).
-    pub(crate) fn match_edges(
+    /// Stream live `&Edge` references for `edge_ids` directly into one batch call on `Thalamus`.
+    fn match_board_edges(
         &self,
         edge_ids: &[EdgeId],
         only_interneuron_id: Option<NeuronId>,
     ) -> Vec<(EdgeId, Vec<RelationMatch>)> {
-
-        // Produce one `(edge_id, relation_matches)` entry per live edge in `edge_ids`.
-        let mut result = Vec::with_capacity(edge_ids.len());
-        for &edge_id in edge_ids {
-
-            // Skip edges that were already covered or absorbed before this batch ran.
-            let Some(edge) = self.board.edge(edge_id) else {
-                continue;
-            };
-
-            // Match both full endpoint stacks and any internal Call layers on `edge`.
-            result.push((edge_id, self.match_edge(edge, only_interneuron_id)));
-        }
-        result
-    }
-
-    /// Match one active `edge`'s full stacks and internal Call layers against `Thalamus` without allocating.
-    fn match_edge(&self, edge: &Edge, only_interneuron_id: Option<NeuronId>) -> Vec<RelationMatch> {
-
-        // Match full endpoint stacks directly via `ActivationState`'s `StackFrame` view.
-        let mut matches = self
-            .thalamus
-            .match_edge_stacks(&edge.a_stack, &edge.b_stack, &edge.offset, only_interneuron_id);
-
-        // Match any Call sitting along `a_stack` (`idx >= 1`) as a live-Call extension candidate.
-        if edge.a_stack.len() > 1 {
-            self.match_stack_calls(
-                &edge.a_stack,
-                &edge.b_stack,
-                &edge.offset,
-                true,
-                only_interneuron_id,
-                &mut matches,
-            );
-        }
-
-        // Mirror the Call-layer check along `b_stack` (negating the offset) when `b_stack` carries at least one Call.
-        if edge.b_stack.len() > 1 {
-            let negated_offset = edge.offset.negated();
-            self.match_stack_calls(
-                &edge.b_stack,
-                &edge.a_stack,
-                &negated_offset,
-                false,
-                only_interneuron_id,
-                &mut matches,
-            );
-        }
-        matches
-    }
-
-    /// Match every Call standing at index `>= 1` in `stack` at its sliced layer against `other_stack`.
-    fn match_stack_calls(
-        &self,
-        stack: &[ActivationState],
-        other_stack: &[ActivationState],
-        call_to_other_offset: &Offset,
-        call_on_a: bool,
-        only_interneuron_id: Option<NeuronId>,
-        out: &mut Vec<RelationMatch>,
-    ) {
-
-        // Index 0 is always a base leaf; every entry at `idx >= 1` is an interneuron Call covering `stack[..idx]`.
-        for (idx, state) in stack.iter().enumerate().skip(1) {
-
-            // When refreshing or recognizing a single interneuron, skip Calls belonging to other interneurons.
-            if only_interneuron_id.is_some_and(|only| only != state.neuron_id) {
-                continue;
-            }
-
-            // Test whether the Call at `idx` can extend across this edge from its sliced inner stack to `other_stack`.
-            self.thalamus.match_call_layer(
-                state.neuron_id,
-                state.activation_id,
-                state.phase_id,
-                state.step,
-                call_on_a,
-                &stack[..idx],
-                other_stack,
-                call_to_other_offset,
-                out,
-            );
-        }
+        let edges = edge_ids.iter().filter_map(|&edge_id| self.board.edge(edge_id));
+        self.thalamus.match_edges(edges, only_interneuron_id)
     }
 
     /// Refresh stored `relation_matches` on `Board` for a single `interneuron_id` after learning mutated its `Function`.
     pub(crate) fn refresh_interneuron_edge_matches(&mut self, interneuron_id: NeuronId) {
 
-        // Remove stale matches for `interneuron_id` from every active edge on `Board`.
+        // Remove stale matches for `interneuron_id`, then batch-match standing edges inside `Thalamus`.
         self.board.clear_relation_matches(interneuron_id);
-
-        // Collect updated matches only for standing edges that can reference `interneuron_id` or its definition.
-        let updated = self.collect_interneuron_edge_matches(interneuron_id);
+        let updated = self.thalamus.match_interneuron_edges(interneuron_id, self.board.edges.values());
         for (edge_id, matches) in updated {
             self.board.replace_interneuron_edge_matches(edge_id, interneuron_id, matches);
         }
     }
 
-    /// Filter standing board edges against `interneuron_id`'s live `Function` endpoints and Calls,
-    /// returning only non-empty `(edge_id, matches)` pairs.
-    fn collect_interneuron_edge_matches(&self, interneuron_id: NeuronId) -> Vec<(EdgeId, Vec<RelationMatch>)> {
-
-        // Stop early if `interneuron_id` was retired, has an empty definition, or the board has no active edges.
-        if !self.thalamus.registry.is_alive(interneuron_id) || self.board.edges.is_empty() {
-            return Vec::new();
-        }
-        let Some(def) = self.thalamus.def_of(interneuron_id) else {
-            return Vec::new();
-        };
-        if def.is_empty() {
-            return Vec::new();
-        }
-
-        // Match only edges whose top endpoints match a relation of `def` or whose stacks hold a Call of `interneuron_id`.
-        let mut updated = Vec::new();
-        for edge in self.board.edges.values() {
-            if !Self::edge_may_match_interneuron(edge, interneuron_id, def) {
-                continue;
-            }
-            let matches = self.match_edge(edge, Some(interneuron_id));
-            if !matches.is_empty() {
-                updated.push((edge.id, matches));
-            }
-        }
-        updated
-    }
-
-    /// Fast O(k) pre-filter: whether `edge` carries a live Call of `interneuron_id` or its top endpoint
-    /// neurons match any relation in `def` in either orientation.
-    #[inline]
-    fn edge_may_match_interneuron(edge: &Edge, interneuron_id: NeuronId, def: &Function) -> bool {
-        edge.a_stack.contains_call(interneuron_id)
-            || edge.b_stack.contains_call(interneuron_id)
-            || Self::edge_matches_def_endpoints(edge, def)
-    }
-
-    /// Whether `edge`'s top endpoint neuron pair matches any relation of `def` in forward or reversed order.
-    #[inline]
-    fn edge_matches_def_endpoints(edge: &Edge, def: &Function) -> bool {
-
-        // Compare top endpoint neuron IDs in both orientations against every relation in `def`.
-        let top_a_id = edge.top_a().neuron_id;
-        let top_b_id = edge.top_b().neuron_id;
-        def.relations.iter().any(|relation| {
-            let rel_a = relation.top_a().neuron_id;
-            let rel_b = relation.top_b().neuron_id;
-            (top_a_id == rel_a && top_b_id == rel_b) || (top_a_id == rel_b && top_b_id == rel_a)
-        })
-    }
-
     /// Re-match all functions for `edge_ids` whose stacks were rewritten (e.g. after `Inline-Merge` or `load_context`).
     pub(crate) fn refresh_edge_matches(&mut self, edge_ids: &[EdgeId]) {
 
-        // Match each edge against all living functions and replace its stored `relation_matches`.
+        // Match each rewritten edge in one batch call to `Thalamus` and replace its stored `relation_matches`.
         if edge_ids.is_empty() {
             return;
         }
-        let updated = self.match_edges(edge_ids, None);
+        let updated = self.match_board_edges(edge_ids, None);
         for (edge_id, matches) in updated {
             self.board.set_edge_matches(edge_id, matches);
         }
@@ -297,43 +177,14 @@ impl Brain {
         self.refresh_edge_matches(&all_edge_ids);
     }
 
-    /// Build `Observation.inner` for a brand-new Call (`(relation_id, 1.0 - error)` for hits plus `(missed_id, 0.0)`).
-    fn build_new_call_inner(
+    /// Record `FrameActivity` and stage `RecognitionOp`s for one `AppliedFit` placed by `Board`.
+    fn stage_applied_fit(
         &self,
-        interneuron_id: NeuronId,
-        matched_edges: &[(EdgeId, RelationId, f32)],
-    ) -> Vec<(RelationId, f32)> {
-
-        // Start with hit scores `(relation_id, 1.0 - error)` for every relation matched by this Call.
-        let mut inner: Vec<(RelationId, f32)> = matched_edges
-            .iter()
-            .map(|&(_, relation_id, error)| (relation_id, 1.0 - error))
-            .collect();
-
-        // Advancing cycles that completed at least one full lap have no missed relations to append.
-        let Some(def) = self.thalamus.def_of(interneuron_id) else {
-            return inner;
-        };
-        if def.is_advancing_cycle() && matched_edges.len() >= def.relations.len() {
-            return inner;
-        }
-
-        // Append a `0.0` miss entry for every relation in `def` that was not hit by `matched_edges`.
-        let hit_ids: FxHashSet<RelationId> = matched_edges.iter().map(|&(_, relation_id, _)| relation_id).collect();
-        for relation in &def.relations {
-            if !hit_ids.contains(&relation.relation_id) {
-                inner.push((relation.relation_id, 0.0));
-            }
-        }
-        inner
-    }
-
-    /// Record `FrameActivity` and synchronize `Thalamus` observations for an `AppliedFit` placed by `Board`.
-    fn observe_applied_fit(
-        &mut self,
-        applied: &AppliedFit,
+        applied: AppliedFit,
         mut activity: Option<&mut FrameActivity>,
         touched_peers: &mut Vec<ActivationId>,
+        wave_ops: &mut Vec<(NeuronId, RecognitionOp)>,
+        new_call_indices: &mut Vec<(usize, ActivationId)>,
     ) {
 
         // Record the recognized interneuron and any covered child interneurons into `FrameActivity`.
@@ -342,33 +193,34 @@ impl Brain {
             self.record_covered_interneurons(&applied.covered_children, activity_log);
         }
 
-        // Skip observation updates during inference-only runs.
+        // Skip staging observation updates during inference-only runs.
         if !self.learning {
             return;
         }
 
-        // Synchronize `Thalamus` observations for either an in-place extension or a brand-new Call.
+        // Stage observation ops for either an in-place extension or a brand-new Call.
         if let Some(call_id) = applied.extended_call {
-            self.observe_call_extension(call_id, applied, &mut activity, touched_peers);
+            self.stage_call_extension(call_id, applied, &mut activity, touched_peers, wave_ops);
             return;
         }
-        self.observe_new_call(applied, touched_peers);
+        self.stage_new_call(applied, touched_peers, wave_ops, new_call_indices);
     }
 
-    /// Synchronize `Thalamus` observations after `Board` extended an existing live Call `call_id` in place.
-    fn observe_call_extension(
-        &mut self,
+    /// Stage `RecognitionOp`s for an in-place extension of existing live Call `call_id`.
+    fn stage_call_extension(
+        &self,
         call_id: ActivationId,
-        applied: &AppliedFit,
+        applied: AppliedFit,
         activity: &mut Option<&mut FrameActivity>,
         touched_peers: &mut Vec<ActivationId>,
+        wave_ops: &mut Vec<(NeuronId, RecognitionOp)>,
     ) {
 
-        // Mark newly covered children as covered and attach lifted outside edges onto peer observations.
-        self.sync_covered_children(&applied.covered_children, applied.interneuron_id);
-        self.sync_lifted_peers(&applied.lifted_peers, touched_peers);
+        // Stage covered child marks and lifted peer edge updates first (matching sequential order).
+        self.stage_covered_children(&applied.covered_children, applied.interneuron_id, wave_ops);
+        self.stage_lifted_peers(&applied.lifted_peers, touched_peers, wave_ops);
 
-        // Score the newly matched inner edges and list every edge ID removed from the outside frontier.
+        // Build inner hits and the list of edge IDs removed from the outside frontier.
         let inner: Vec<(RelationId, f32)> = applied
             .matched_edges
             .iter()
@@ -378,40 +230,92 @@ impl Brain {
         consumed_edge_ids.extend(applied.absorbed.iter().map(|snap| snap.edge_id));
         consumed_edge_ids.extend(applied.ancestor_absorbed.iter().map(|(_, snap)| snap.edge_id));
 
-        // Update the extended Call's own live observation with the new inner hits, absorbed edges, and drops.
-        let obs_id = self.board.activation(call_id).and_then(|a| a.observation_id);
-        if let (Some(obs_id), Some(neuron)) = (obs_id, self.thalamus.neuron_mut(applied.interneuron_id)) {
-            neuron.record_live_extension(obs_id, &inner, &applied.absorbed, &consumed_edge_ids);
+        // Stage the extended Call's own live extension op, cloning `consumed_edge_ids` only if ancestors exist.
+        let has_ancestors = !applied.covering.is_empty();
+        let ancestor_consumed = if has_ancestors { consumed_edge_ids.clone() } else { Vec::new() };
+        if let Some(observation_id) = self.board.activation(call_id).and_then(|activation| activation.observation_id) {
+            wave_ops.push((
+                applied.interneuron_id,
+                RecognitionOp::ExtendCall {
+                    observation_id,
+                    inner,
+                    absorbed: applied.absorbed,
+                    consumed_edge_ids,
+                },
+            ));
         }
 
         // Propagate consumed and ancestor-absorbed edges up through every covering ancestor Call.
-        self.record_ancestor_extensions(applied, &consumed_edge_ids, activity);
+        if has_ancestors {
+            self.stage_ancestor_extensions(
+                &applied.covering,
+                &applied.ancestor_absorbed,
+                &ancestor_consumed,
+                activity,
+                wave_ops,
+            );
+        }
     }
 
-    /// Record a brand-new Call's observation and update covered children and lifted peers in `Thalamus`.
-    fn observe_new_call(
-        &mut self,
-        applied: &AppliedFit,
+    /// Stage `RecognitionOp`s for a brand-new Call placed on `Board`.
+    fn stage_new_call(
+        &self,
+        applied: AppliedFit,
         touched_peers: &mut Vec<ActivationId>,
+        wave_ops: &mut Vec<(NeuronId, RecognitionOp)>,
+        new_call_indices: &mut Vec<(usize, ActivationId)>,
     ) {
 
-        // Snapshot the new Call's outside edges and inner relation scores, then open its observation in `Thalamus`.
+        // Reserve the `NewCall` slot in election order (its outside edges are snapshotted once the wave finishes).
         let call_id = applied.apex;
-        let phase_id = self.board.activation(call_id).map_or(0, |a| a.phase_id);
-        let edges = self.board.get_activation_edges(call_id);
-        let inner = self.build_new_call_inner(applied.interneuron_id, &applied.matched_edges);
-        let obs_id = self.thalamus.neuron_mut(applied.interneuron_id).map(|neuron| {
-            neuron.observe(None, call_id, phase_id, edges, applied.absorbed.clone(), inner)
-        });
+        let phase_id = self.board.activation(call_id).map_or(0, |activation| activation.phase_id);
+        let matched_hits: Vec<(RelationId, f32)> = applied
+            .matched_edges
+            .iter()
+            .map(|&(_, relation_id, error)| (relation_id, 1.0 - error))
+            .collect();
+        let op_index = wave_ops.len();
+        wave_ops.push((
+            applied.interneuron_id,
+            RecognitionOp::NewCall {
+                activation_id: call_id,
+                phase_id,
+                edges: Vec::new(),
+                absorbed: applied.absorbed,
+                matched_hits,
+            },
+        ));
+        new_call_indices.push((op_index, call_id));
 
-        // Attach the new `ObservationId` back onto the Call activation on `Board`.
-        if let Some(call) = self.board.activation_mut(call_id) {
-            call.observation_id = obs_id;
+        // Stage covered child marks and lifted peer edge updates for this new Call.
+        self.stage_covered_children(&applied.covered_children, applied.interneuron_id, wave_ops);
+        self.stage_lifted_peers(&applied.lifted_peers, touched_peers, wave_ops);
+    }
+
+    /// Fill each newly created Call's `edges` with its final post-wave outside edge snapshots.
+    fn populate_new_call_edges(
+        &self,
+        wave_ops: &mut [(NeuronId, RecognitionOp)],
+        new_call_indices: &[(usize, ActivationId)],
+    ) {
+
+        // Read post-wave outside edge snapshots so any same-wave peer lifts are already reflected.
+        for &(op_index, call_id) in new_call_indices {
+            if let RecognitionOp::NewCall { edges, .. } = &mut wave_ops[op_index].1 {
+                *edges = self.board.get_activation_edges(call_id);
+            }
         }
+    }
 
-        // Mark covered children as covered and attach lifted edges onto neighboring peer observations.
-        self.sync_covered_children(&applied.covered_children, applied.interneuron_id);
-        self.sync_lifted_peers(&applied.lifted_peers, touched_peers);
+    /// Send the wave's staged `RecognitionOp`s to `Thalamus` in one batch and attach returned `ObservationId`s.
+    fn flush_recognition_batch(&mut self, wave_ops: Vec<(NeuronId, RecognitionOp)>) {
+
+        // Dispatch all observation mutations in one batch and record newly assigned Call `ObservationId`s on `Board`.
+        for (call_id, observation_id) in self.thalamus.apply_recognition_batch(wave_ops) {
+            if let Some(call) = self.board.activation_mut(call_id) {
+                call.observation_id = Some(observation_id);
+            }
+        }
     }
 
     /// Record any covered child interneurons in `covered_children` so `update_functions` evaluates them
@@ -452,99 +356,95 @@ impl Brain {
         }
     }
 
-    /// Mark `covered_by = Some(covering_interneuron_id)` on each covered child's live observation.
-    fn sync_covered_children(
-        &mut self,
+    /// Stage `MarkCovered` ops for every covered child that owns a live observation.
+    fn stage_covered_children(
+        &self,
         covered_children: &[(ActivationId, NeuronId, NeuronKind, Option<ObservationId>)],
         covering_interneuron_id: NeuronId,
+        wave_ops: &mut Vec<(NeuronId, RecognitionOp)>,
     ) {
 
-        // Update each covered child's live observation so its outside edges move to the covered partition.
+        // Queue `covered_by = Some(covering_interneuron_id)` for each covered child with an observation.
         for &(_, child_neuron_id, _, child_obs_id) in covered_children {
-
-            // Skip children that have no recorded observation (e.g. non-learning activations).
-            let Some(obs_id) = child_obs_id else {
+            let Some(observation_id) = child_obs_id else {
                 continue;
             };
-
-            // Record the covering interneuron on the child neuron's observation.
-            if let Some(neuron) = self.thalamus.neuron_mut(child_neuron_id) {
-                neuron.set_covered_by(obs_id, covering_interneuron_id);
-            }
+            wave_ops.push((
+                child_neuron_id,
+                RecognitionOp::MarkCovered { observation_id, covering_interneuron_id },
+            ));
         }
     }
 
-    /// Update each peer activation's live observation with its lifted edge and collect touched peer
-    /// activation IDs so `recognize_edges` can record still-uncovered peers into `FrameActivity`.
-    fn sync_lifted_peers(
-        &mut self,
+    /// Stage `UpdatePeerEdge` ops for pre-existing peer observations and track touched interneuron peers.
+    fn stage_lifted_peers(
+        &self,
         lifted_peers: &[(EdgeId, ActivationId)],
         touched_peers: &mut Vec<ActivationId>,
+        wave_ops: &mut Vec<(NeuronId, RecognitionOp)>,
     ) {
 
-        // Merge each lifted edge snapshot into its peer activation's live observation.
+        // Snapshot each lifted edge for peers that already own a live observation from an earlier wave.
         for &(edge_id, peer_activation_id) in lifted_peers {
-
-            // Build the edge snapshot oriented outward from `peer_activation_id`'s own stack layer.
-            let Some(snap) = self.board.edge(edge_id).and_then(|edge| edge.snapshot_from(peer_activation_id)) else {
+            let Some(activation) = self.board.activation(peer_activation_id) else {
                 continue;
             };
-
-            // Look up the peer activation's neuron, kind, phase, and live `ObservationId`.
-            let Some((peer_neuron_id, peer_kind, peer_phase, peer_obs_id)) = self
-                .board
-                .activation(peer_activation_id)
-                .and_then(|a| Some((a.neuron_id, a.kind, a.phase_id, a.observation_id?)))
-            else {
-                continue;
-            };
-
-            // Attach the lifted outside edge to the peer's existing observation in `Thalamus`.
-            if let Some(neuron) = self.thalamus.neuron_mut(peer_neuron_id) {
-                neuron.observe(Some(peer_obs_id), peer_activation_id, peer_phase, vec![snap], Vec::new(), Vec::new());
-            }
-
-            // Track touched interneuron peers so still-uncovered ones enter `FrameActivity` after recognition.
-            if peer_kind == NeuronKind::Inter {
+            if activation.kind == NeuronKind::Inter {
                 touched_peers.push(peer_activation_id);
             }
+
+            // Same-wave new Calls pick up the lifted edge in `populate_new_call_edges`; pre-existing peers stage an op.
+            let Some(observation_id) = activation.observation_id else {
+                continue;
+            };
+            let Some(edge) = self.board.edge(edge_id).and_then(|edge| edge.snapshot_from(peer_activation_id)) else {
+                continue;
+            };
+            wave_ops.push((
+                activation.neuron_id,
+                RecognitionOp::UpdatePeerEdge {
+                    observation_id,
+                    activation_id: peer_activation_id,
+                    phase_id: activation.phase_id,
+                    edge,
+                },
+            ));
         }
     }
 
-    /// Update every covering ancestor Call's live observation after a covered Call extended.
-    fn record_ancestor_extensions(
-        &mut self,
-        applied: &AppliedFit,
+    /// Stage `ExtendCall` ops for every covering ancestor Call after a covered Call extended.
+    fn stage_ancestor_extensions(
+        &self,
+        covering: &[ActivationId],
+        ancestor_absorbed: &[(ActivationId, crate::core::EdgeSnapshot)],
         consumed_edge_ids: &[EdgeId],
         activity: &mut Option<&mut FrameActivity>,
+        wave_ops: &mut Vec<(NeuronId, RecognitionOp)>,
     ) {
 
-        // Update each covering ancestor above the extended Call in bottom-up order.
-        for &ancestor in &applied.covering {
-
-            // Look up the ancestor's interneuron and live `ObservationId`.
-            let Some((ancestor_neuron_id, ancestor_obs_id)) = self
+        // Stage absorbed edges and consumed-edge drops for each covering ancestor in bottom-up order.
+        for &ancestor in covering {
+            let Some((ancestor_neuron_id, observation_id)) = self
                 .board
                 .activation(ancestor)
-                .and_then(|a| Some((a.neuron_id, a.observation_id?)))
+                .and_then(|activation| Some((activation.neuron_id, activation.observation_id?)))
             else {
                 continue;
             };
-
-            // Gather any edges absorbed directly inside this specific ancestor Call.
-            let absorbed: Vec<_> = applied
-                .ancestor_absorbed
+            let absorbed: Vec<_> = ancestor_absorbed
                 .iter()
                 .filter(|(by, _)| *by == ancestor)
                 .map(|(_, snap)| snap.clone())
                 .collect();
-
-            // Record the absorbed edges and drop consumed outside edges on the ancestor's observation.
-            if let Some(neuron) = self.thalamus.neuron_mut(ancestor_neuron_id) {
-                neuron.record_live_extension(ancestor_obs_id, &[], &absorbed, consumed_edge_ids);
-            }
-
-            // Mark the ancestor interneuron active so learning re-evaluates it on this frame.
+            wave_ops.push((
+                ancestor_neuron_id,
+                RecognitionOp::ExtendCall {
+                    observation_id,
+                    inner: Vec::new(),
+                    absorbed,
+                    consumed_edge_ids: consumed_edge_ids.to_vec(),
+                },
+            ));
             if let Some(activity_log) = activity.as_deref_mut() {
                 activity_log.record_interneuron(ancestor_neuron_id);
             }

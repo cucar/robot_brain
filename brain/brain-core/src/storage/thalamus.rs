@@ -10,7 +10,9 @@ use rayon::prelude::*;
 use super::region::Region;
 use crate::core::{EdgeSnapshot, Offset};
 use crate::dictionary::{Function, Relation};
-use crate::storage::{Neuron, NeuronFacts, OutcomeTally, OutcomeWrite, Registry};
+use crate::storage::{
+    Neuron, NeuronFacts, OutcomeTally, OutcomeWrite, RecognitionOp, Registry,
+};
 use crate::types::*;
 
 pub struct Thalamus {
@@ -404,6 +406,68 @@ impl Thalamus {
             let id = n.observe(observation_id, activation_id, phase, edges, Vec::new(), Vec::new());
             (activation_id, id)
         })
+    }
+
+    /// Apply a recognition wave's `(neuron_id, RecognitionOp)` updates in one parallelizable batch,
+    /// preserving exact per-neuron operation order and returning `(ActivationId, ObservationId)` for new Calls.
+    pub fn apply_recognition_batch(
+        &mut self,
+        ops: Vec<(NeuronId, RecognitionOp)>,
+    ) -> Vec<(ActivationId, ObservationId)> {
+
+        // Skip immediately when the wave produced no observation updates.
+        if ops.is_empty() {
+            return Vec::new();
+        }
+
+        // Single-region / single-column fast path: execute in order directly without grouping map allocations.
+        if self.regions.len() == 1 && self.regions[0].column_count() == 1 {
+            return self.apply_recognition_batch_sequential(ops);
+        }
+
+        // Multi-worker path: group by owning `NeuronId` preserving order, then dispatch across workers.
+        let grouped = Self::group_recognition_ops(ops);
+        self.dispatch(grouped, |neuron, neuron_ops| neuron.apply_recognition_ops(neuron_ops))
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    /// Execute a recognition batch directly on the single local column with zero grouping allocations.
+    fn apply_recognition_batch_sequential(
+        &mut self,
+        ops: Vec<(NeuronId, RecognitionOp)>,
+    ) -> Vec<(ActivationId, ObservationId)> {
+
+        // Apply each operation in exact election order on the single region's column.
+        let mut created = Vec::new();
+        for (neuron_id, op) in ops {
+            let Some(neuron) = self.regions[0].get_mut(neuron_id) else {
+                continue;
+            };
+            if let Some(pair) = neuron.apply_recognition_op(op) {
+                created.push(pair);
+            }
+        }
+        created
+    }
+
+    /// Group `(neuron_id, RecognitionOp)` pairs by `NeuronId` while preserving exact per-neuron order.
+    fn group_recognition_ops(ops: Vec<(NeuronId, RecognitionOp)>) -> Vec<(NeuronId, Vec<RecognitionOp>)> {
+
+        // Bucket operations by first-seen `NeuronId` for parallel worker dispatch.
+        let mut grouped: Vec<(NeuronId, Vec<RecognitionOp>)> = Vec::new();
+        let mut slots: rustc_hash::FxHashMap<NeuronId, usize> = rustc_hash::FxHashMap::default();
+        for (neuron_id, op) in ops {
+            if let Some(&slot) = slots.get(&neuron_id) {
+                grouped[slot].1.push(op);
+            }
+            else {
+                slots.insert(neuron_id, grouped.len());
+                grouped.push((neuron_id, vec![op]));
+            }
+        }
+        grouped
     }
 
     /// Hand each neuron the outcome updates of its live observations.

@@ -1,5 +1,6 @@
 /// Durable neuron storage: `Thalamus -> Region[R] -> Column[C] -> Neuron`, plus the `Registry` of fixed neuron facts.
 mod column;
+mod death;
 mod edge_index_data;
 mod matcher;
 mod neuron;
@@ -16,4 +17,7 @@ pub use outcome_index_data::{OutcomeIndexData, OutcomeIndexKey};
 pub use registry::Registry;
 pub use relation_index_data::RelationIndexData;
 pub use thalamus::Thalamus;
-pub use types::{NeuronFacts, Observation, OutcomeTally, OutcomeTarget, OutcomeWrite, RewardOutcome};
+pub use types::{
+    DecommissionOutcome, InlineMergeEvent, NeuronFacts, Observation, OutcomeTally, OutcomeTarget, OutcomeWrite,
+    RecognitionOp, RewardOutcome, UpdatePassEffects,
+};
