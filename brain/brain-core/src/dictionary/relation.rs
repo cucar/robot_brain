@@ -1,13 +1,10 @@
-use serde::{Deserialize, Serialize};
-
 use crate::core::{EdgeSnapshot, NeuronStack, Offset};
 use crate::types::*;
 
 /// A directed relation link along a function's continuous thread (`end_a -> end_b`).
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Relation {
     /// Local monotonic ID allocated from owning `Neuron.next_relation_id`.
-    #[serde(alias = "rel_id")]
     pub relation_id: RelationId,
     /// Fixed direction-only base touch-point offset in `{-1, 0, +1}^d`, oriented `end_a -> end_b`.
     pub offset: Offset,

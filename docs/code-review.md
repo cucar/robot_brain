@@ -10,7 +10,7 @@ Structured directly around `Brain::process_frame` ([brain.rs](../brain/brain-cor
 | --- | --- | --- |
 | **0. `start_frame`** | `Brain::start_frame` | **Done** |
 | **1. `recognize_frame`** | `Brain::recognize_frame` | **Mostly done** (refactored; light checks left) |
-| **1b. Backup & Remove `serde`** | `backup.rs` & all core structs | **Up next** (restore CSV/MySQL backups, strip all `serde`) |
+| **1b. Backup & Remove `serde`** | `backup/` & all core structs | **Done** (headerless CSV + MySQL v2, zero `serde`) |
 | **2. `update_functions`** | `Brain::update_functions` | Pending (4 small sub-steps: Leave, Cut-Split, Inline-Merge, Join) |
 | **3. `create_functions`** | `Brain::create_functions` | Pending |
 | **4. `process_rewards`** | `Brain::process_rewards` | Pending |
@@ -47,12 +47,12 @@ Refactored significantly (fit assembly & `FitIndex` moved onto `Board`, stateles
 
 ---
 
-## Stage 1b — Backup & Context: Restore CSV/MySQL & Remove All `serde` *(Before `update_functions`)*
+## Stage 1b — Backup & Context: Restore CSV/MySQL & Remove All `serde` *(Done)*
 
-- **Files:** [backup.rs](../brain/brain-core/src/backup/backup.rs), [neuron_dump.rs](../brain/brain-core/src/backup/neuron_dump.rs), [backup/types.rs](../brain/brain-core/src/backup/types.rs), [Cargo.toml](../brain/brain-core/Cargo.toml), [apps/db/db.sql](../apps/db/db.sql), [apps/db/import.js](../apps/db/import.js), [apps/db/export.js](../apps/db/export.js), and all `brain-core` structs with `serde` derives/attributes.
-- [ ] **Restore headerless CSV backups** matching a v2 MySQL schema (directly loadable via `LOAD DATA INFILE` as on `main`, replacing the unrequested `serde_json` rewrite from `6879e9f`), and update `apps/db/` (`db.sql`, `import.js`, `export.js`).
-- [ ] **Remove all `serde` / `serde_json` everywhere:** delete `serde` and `serde_json` from `Cargo.toml`, strip every `#[derive(Serialize, Deserialize)]` and `#[serde(...)]` attribute from every struct/enum in the codebase, and delete `BrainDump` / `ContextDump` / `NeuronDump`.
-- [ ] **Verify load integrity:** `size >= 1` validation on load, `rebuild_frame_positions`, `refresh_all_edge_matches`, and full save/load + context round-trip tests.
+- **Files:** [backup.rs](../brain/brain-core/src/backup/backup.rs), [brain_csv.rs](../brain/brain-core/src/backup/brain_csv.rs), [context_csv.rs](../brain/brain-core/src/backup/context_csv.rs), [codec.rs](../brain/brain-core/src/backup/codec.rs), [Cargo.toml](../brain/brain-core/Cargo.toml), [apps/db/db.sql](../apps/db/db.sql), [apps/db/import.js](../apps/db/import.js), [apps/db/export.js](../apps/db/export.js), and all `brain-core` structs.
+- [x] **Restore headerless CSV backups** matching a v2 MySQL schema (12 durable CSV tables directly loadable via `LOAD DATA LOCAL INFILE`, plus 5 context CSV tables), and updated `apps/db/` (`db.sql`, `import.js`, `export.js`).
+- [x] **Remove all `serde` / `serde_json` everywhere:** deleted `serde` and `serde_json` from `brain/brain-core/Cargo.toml`, stripped every `#[derive(Serialize, Deserialize)]` and `#[serde(...)]` attribute from every struct/enum in `brain-core`, and deleted `neuron_dump.rs` / `backup/types.rs` (`BrainDump` / `ContextDump` / `NeuronDump`).
+- [x] **Verify load integrity:** `size >= 1` validation on load, `rebuild_frame_positions`, `refresh_all_edge_matches`, `register_interneuron_indexes` rebuild, 27/27 unit tests, MNIST backup/restore + MySQL round-trip, and `KGC,GOLD,SPY` MySQL round-trip.
 
 ---
 

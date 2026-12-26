@@ -1529,6 +1529,18 @@ impl Board {
         self.activations.get_mut(&id)
     }
 
+    /// Deepest hierarchy height among live activations in `activation_ids` (`0` if empty or all base).
+    pub fn max_height(&self, activation_ids: &[ActivationId]) -> usize {
+
+        // Scan the requested activations and return their maximum `height` (`0` when none exist).
+        activation_ids
+            .iter()
+            .filter_map(|&activation_id| self.activation(activation_id))
+            .map(|activation| activation.height as usize)
+            .max()
+            .unwrap_or(0)
+    }
+
     #[inline]
     pub fn edge(&self, id: EdgeId) -> Option<&Edge> {
         self.edges.get(&id)
@@ -1540,16 +1552,21 @@ impl Board {
     }
 
     /// Return deduplicated active edges touching any activation in `activation_ids`.
-    pub fn get_edges(&self, activation_ids: &[ActivationId]) -> Vec<&Edge> {
+    pub fn get_activations_edges(&self, activation_ids: &[ActivationId]) -> Vec<&Edge> {
+        self.get_edges_by_ids(&self.get_activations_edge_ids(activation_ids))
+    }
 
-        // Gather unique edge IDs indexed under each activation and resolve them to `&Edge`.
+    /// Return deduplicated active `EdgeId`s touching any activation in `activation_ids`.
+    pub fn get_activations_edge_ids(&self, activation_ids: &[ActivationId]) -> Vec<EdgeId> {
+
+        // Gather unique live edge IDs indexed under each activation in `activation_ids`.
         let mut seen: FxHashSet<EdgeId> = FxHashSet::default();
         for &activation_id in activation_ids {
             if let Some(ids) = self.activation_edges.get(&activation_id) {
                 seen.extend(ids.iter().copied());
             }
         }
-        seen.into_iter().filter_map(|id| self.edges.get(&id)).collect()
+        seen.into_iter().filter(|id| self.edges.contains_key(id)).collect()
     }
 
     /// Return all active edges touching `activation_id`, oriented outward from `activation_id` so the neuron

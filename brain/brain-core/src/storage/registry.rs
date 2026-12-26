@@ -1,12 +1,10 @@
 use std::ops::Index;
 
-use serde::{Deserialize, Serialize};
-
 use crate::storage::NeuronFacts;
 use crate::types::NeuronId;
 
 /// The registry of fixed `NeuronFacts`, indexed by `NeuronId`.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default)]
 pub struct Registry {
     pub facts: Vec<NeuronFacts>,
 }

@@ -1,110 +1,154 @@
--- Unified Brain Database Schema
+-- UCAR v2 (Wavefront) Brain Database Schema
+-- Matches the 12 headerless CSV files produced by `Brain::save` (`brain/brain-core/src/backup/`)
+-- and round-tripped by `apps/db/import.js` and `apps/db/export.js`.
 CREATE DATABASE IF NOT EXISTS machine_intelligence;
 USE machine_intelligence;
 
--- 1 = up, 2 = down, 3 = buy, 4 = sell (not created yet)
+-- Drop legacy v1 tables if present
+DROP TABLE IF EXISTS neuron_error_stats;
+DROP TABLE IF EXISTS contexts;
+DROP TABLE IF EXISTS patterns;
+DROP TABLE IF EXISTS connections;
+DROP TABLE IF EXISTS base_neurons;
+DROP TABLE IF EXISTS dimensions;
 
-select * from channels;
-select * from dimensions;
-select * from neurons;
-select * from base_neurons;
-select * from connections;
-select * from contexts;
-select * from neuron_error_stats;
+-- Drop v2 tables in reverse order before recreating
+DROP TABLE IF EXISTS ledger;
+DROP TABLE IF EXISTS observation_rewards;
+DROP TABLE IF EXISTS observation_inner;
+DROP TABLE IF EXISTS observation_edges;
+DROP TABLE IF EXISTS observations;
+DROP TABLE IF EXISTS function_relations;
+DROP TABLE IF EXISTS functions;
+DROP TABLE IF EXISTS neurons;
+DROP TABLE IF EXISTS neuron_dimensions;
+DROP TABLE IF EXISTS channels;
+DROP TABLE IF EXISTS activation_dimensions;
+DROP TABLE IF EXISTS brain;
 
--- channels table for efficient storage (neurons reference by id instead of varchar)
--- IDs come from static class counters in Channel class (not auto-increment)
--- DROP TABLE IF EXISTS channels;
-CREATE TABLE IF NOT EXISTS channels (
-    id SMALLINT UNSIGNED PRIMARY KEY,
-    name VARCHAR(50) UNIQUE NOT NULL
+-- Top-level scalar brain metadata (`h`, `policy_past`, `policy_future`, `action_policy`,
+-- `same_channel_tiebreak`, `frame_no`, `alive`, `base_count`).
+CREATE TABLE brain (
+    k VARCHAR(64) PRIMARY KEY,
+    v VARCHAR(255) NOT NULL
 );
 
--- dimensions table defines coordinate space (just names, no type/channel)
--- IDs are allocated by the Thalamus (nextDimensionId counter) when registering channel specs (not auto-increment)
--- DROP TABLE IF EXISTS dimensions;
-CREATE TABLE IF NOT EXISTS dimensions (
-    id SMALLINT UNSIGNED PRIMARY KEY,
-    name VARCHAR(50) UNIQUE NOT NULL
+-- Board activation dimensions in order (`idx = 0` is time, `1..` are spatial axes).
+CREATE TABLE activation_dimensions (
+    idx INT UNSIGNED PRIMARY KEY,
+    name VARCHAR(100) NOT NULL,
+    radius INT NOT NULL,
+    size INT NOT NULL
 );
 
--- neurons table is the core representation of concepts - auto increment
--- A neuron occupies independent positions in two hierarchies:
---   temporal_level: 0 = base/sensory, 1+ = temporal pattern (sequence-based)
---   spatial_level:  0 = base/sensory, 1+ = spatial correction (d=0 co-activation based)
--- Spatial corrections sit at temporal_level 0 but spatial_level 1+, so both are needed to
--- reconstruct them on load — dropping spatial_level collapses the spatial hierarchy.
--- DROP TABLE IF EXISTS neurons;
-CREATE TABLE IF NOT EXISTS neurons (
-    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-    temporal_level TINYINT UNSIGNED NOT NULL DEFAULT 0,
-    spatial_level TINYINT UNSIGNED NOT NULL DEFAULT 0,
-    INDEX idx_temporal_level (temporal_level),
-    INDEX idx_spatial_level (spatial_level)
+-- Declared channels and their event/action neuron dimension IDs and spatial axis indices.
+CREATE TABLE channels (
+    id INT UNSIGNED PRIMARY KEY,
+    name VARCHAR(100) NOT NULL,
+    event_dim INT UNSIGNED NULL,
+    action_dim INT UNSIGNED NULL,
+    axes VARCHAR(255) NOT NULL
 );
 
--- base neuron attributes (level=0 neurons)
--- DROP TABLE IF EXISTS base_neurons;
-CREATE TABLE base_neurons (
-    neuron_id BIGINT PRIMARY KEY,
-    channel_id SMALLINT UNSIGNED NOT NULL,
-    type ENUM('event','action') NOT NULL,
-    dimension_id SMALLINT UNSIGNED NOT NULL,
-    val FLOAT NOT NULL,
-    INDEX idx_channel_type (channel_id, type),
-    INDEX idx_dim_val (dimension_id, val)
+-- Declared base neuron dimensions (event or action alphabets, `kind`: 0=Event, 1=Action, 2=Inter).
+CREATE TABLE neuron_dimensions (
+    id INT UNSIGNED PRIMARY KEY,
+    name VARCHAR(100) NOT NULL,
+    channel_id INT UNSIGNED NOT NULL,
+    kind TINYINT UNSIGNED NOT NULL,
+    resolution INT UNSIGNED NOT NULL,
+    first_neuron_id INT UNSIGNED NOT NULL,
+    INDEX idx_channel (channel_id)
 );
 
--- directed connections between neurons. distance 0 = spatial (d=0 co-activation) links,
--- distance >= 1 = temporal (sequence) links; both spatial corrections and base neurons can be endpoints.
--- DROP TABLE IF EXISTS connections;
-CREATE TABLE IF NOT EXISTS connections (
-    from_neuron_id BIGINT UNSIGNED,
-    to_neuron_id BIGINT UNSIGNED,
-    distance TINYINT UNSIGNED NOT NULL,
-    strength DECIMAL(30,20) DEFAULT 1.0,
-    reward DECIMAL(30,20) DEFAULT 0,
-    PRIMARY KEY (from_neuron_id, to_neuron_id, distance),
-    INDEX idx_from_distance_strength (from_neuron_id, distance, strength),
-    INDEX idx_to_distance_strength (to_neuron_id, distance, strength),
-    INDEX idx_strength (strength)
+-- All neurons (base and interneuron), combining Registry facts and per-neuron monotonic counters.
+CREATE TABLE neurons (
+    id INT UNSIGNED PRIMARY KEY,
+    kind TINYINT UNSIGNED NOT NULL,
+    neuron_dimension_id INT UNSIGNED NULL,
+    bucket INT UNSIGNED NOT NULL,
+    channel_id INT UNSIGNED NULL,
+    alive TINYINT UNSIGNED NOT NULL,
+    h INT UNSIGNED NOT NULL,
+    next_phase_id INT UNSIGNED NOT NULL,
+    next_relation_id INT UNSIGNED NOT NULL,
+    next_observation_id BIGINT UNSIGNED NOT NULL,
+    INDEX idx_kind_alive (kind, alive),
+    INDEX idx_channel (channel_id),
+    INDEX idx_dim_bucket (neuron_dimension_id, bucket)
 );
 
--- patterns - maps each pattern neuron to its parent neuron (the decision node that owns the pattern)
--- patterns are learned by parent neurons to differentiate between sequences leading to them
--- DROP TABLE IF EXISTS patterns;
-CREATE TABLE IF NOT EXISTS patterns (
-    pattern_neuron_id BIGINT UNSIGNED NOT NULL,
-    parent_neuron_id BIGINT UNSIGNED NOT NULL,
-    strength DECIMAL(30,20) NOT NULL DEFAULT 1.0,
-    PRIMARY KEY (pattern_neuron_id),
-    INDEX idx_parent (parent_neuron_id),
-    INDEX idx_strength (strength)
+-- Owned functions on living interneurons (`phases`: space-separated PhaseId sequence).
+CREATE TABLE functions (
+    interneuron_id INT UNSIGNED PRIMARY KEY,
+    is_cycle TINYINT UNSIGNED NOT NULL,
+    is_closed_shape TINYINT UNSIGNED NOT NULL,
+    phases TEXT NOT NULL
 );
 
--- contexts: pattern contexts for recognition/matching (cross-channel)
--- DROP TABLE IF EXISTS contexts;
-CREATE TABLE IF NOT EXISTS contexts (
-    pattern_neuron_id BIGINT UNSIGNED,
-    context_neuron_id BIGINT UNSIGNED,
-    context_age TINYINT UNSIGNED,
-    strength DECIMAL(30,20) NOT NULL DEFAULT 1.0,
-    PRIMARY KEY (pattern_neuron_id, context_neuron_id, context_age),
-    INDEX idx_strength (strength)
+-- Directed relations along each function's thread or loop (`end_a`/`end_b`: space-separated `neuron:phase:lap`).
+CREATE TABLE function_relations (
+    interneuron_id INT UNSIGNED NOT NULL,
+    seq_idx INT UNSIGNED NOT NULL,
+    relation_id INT UNSIGNED NOT NULL,
+    offset VARCHAR(255) NOT NULL,
+    end_a TEXT NOT NULL,
+    end_b TEXT NOT NULL,
+    PRIMARY KEY (interneuron_id, seq_idx)
 );
 
--- neuron_error_stats: per-(neuron, age) running mean and variance of observed
--- prediction error rates, maintained online via Welford's algorithm. Used by
--- the dynamic error-correction modes (conservative / neutral / aggressive)
--- to derive each neuron's own threshold for spawning correction patterns.
--- Only neurons that have observed at least one error sample at a given age
--- have a row here — sparse by design.
--- DROP TABLE IF EXISTS neuron_error_stats;
-CREATE TABLE IF NOT EXISTS neuron_error_stats (
-    neuron_id BIGINT UNSIGNED NOT NULL,
-    age TINYINT UNSIGNED NOT NULL,
-    n INT UNSIGNED NOT NULL,
-    mean DOUBLE NOT NULL,
-    m2 DOUBLE NOT NULL,
-    PRIMARY KEY (neuron_id, age)
+-- Bounded H-history observations per neuron (oldest first by observation_id).
+CREATE TABLE observations (
+    neuron_id INT UNSIGNED NOT NULL,
+    observation_id BIGINT UNSIGNED NOT NULL,
+    activation_id BIGINT UNSIGNED NOT NULL,
+    phase_id INT UNSIGNED NOT NULL,
+    covered_by INT UNSIGNED NULL,
+    PRIMARY KEY (neuron_id, observation_id),
+    INDEX idx_covered_by (covered_by)
+);
+
+-- Outside (`is_absorbed = 0`) and absorbed (`is_absorbed = 1`) edge snapshots on each observation.
+CREATE TABLE observation_edges (
+    neuron_id INT UNSIGNED NOT NULL,
+    observation_id BIGINT UNSIGNED NOT NULL,
+    is_absorbed TINYINT UNSIGNED NOT NULL,
+    seq_idx INT UNSIGNED NOT NULL,
+    edge_id BIGINT UNSIGNED NOT NULL,
+    offset VARCHAR(255) NOT NULL,
+    end_a TEXT NOT NULL,
+    end_b TEXT NOT NULL,
+    PRIMARY KEY (neuron_id, observation_id, is_absorbed, seq_idx)
+);
+
+-- Inner relation hit/miss scores on Call observations.
+CREATE TABLE observation_inner (
+    neuron_id INT UNSIGNED NOT NULL,
+    observation_id BIGINT UNSIGNED NOT NULL,
+    seq_idx INT UNSIGNED NOT NULL,
+    relation_id INT UNSIGNED NOT NULL,
+    score DOUBLE NOT NULL,
+    PRIMARY KEY (neuron_id, observation_id, seq_idx)
+);
+
+-- Recorded apex reward outcomes (`target_kind`: 0=Neuron(target_id, target_phase), 1=Silent(target_id)).
+CREATE TABLE observation_rewards (
+    neuron_id INT UNSIGNED NOT NULL,
+    observation_id BIGINT UNSIGNED NOT NULL,
+    seq_idx INT UNSIGNED NOT NULL,
+    holder_phase INT UNSIGNED NOT NULL,
+    target_kind TINYINT UNSIGNED NOT NULL,
+    target_id INT UNSIGNED NOT NULL,
+    target_phase INT UNSIGNED NOT NULL,
+    offset VARCHAR(255) NOT NULL,
+    frame BIGINT NOT NULL,
+    reward DOUBLE NOT NULL,
+    PRIMARY KEY (neuron_id, observation_id, seq_idx),
+    INDEX idx_target (target_kind, target_id)
+);
+
+-- Pending retired interneurons awaiting decommissioning.
+CREATE TABLE ledger (
+    seq_idx INT UNSIGNED PRIMARY KEY,
+    neuron_id INT UNSIGNED NOT NULL
 );

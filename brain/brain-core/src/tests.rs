@@ -428,6 +428,91 @@ fn test_r38_decommission_and_backup_roundtrip() {
     );
 }
 
+/// Verify headerless CSV backup and context round-trip across spatial axes, shifted negative origin,
+/// closed shapes, reward outcomes (both neuron and silent targets), and `size < 1` load validation.
+#[test]
+fn test_csv_backup_and_context_roundtrip_spatial_rewards_and_silence() {
+
+    // Train a multi-channel brain with 2D spatial pixels, time-only actions, `ActionPolicy::Nothing`, and rewards.
+    let mut policy = Policy::events_to_actions();
+    policy.action = ActionPolicy::Nothing;
+    let mut brain = Brain::new(64, policy, 1, 1, true, activation_dimensions(6, &[("x", 4), ("y", 4)]));
+    let ch_img = brain.declare_channel("image,2d", Some(("px", 2)), None, &[1, 2]);
+    let ch_act = brain.declare_channel("act\"ch", None, Some(("act", 2)), &[]);
+    let px = brain.channels[ch_img as usize].event.unwrap();
+    let act = brain.channels[ch_act as usize].action.unwrap();
+
+    // Feed alternating 2x2 pixel patterns with rewarded actions and silent frames so functions and outcomes form.
+    for round in 0..8 {
+        let shift = if round % 2 == 0 { 0 } else { -1 };
+        brain.shift(&Offset::from_slice(&[0, shift, 0]));
+        let inputs = [
+            Input { neuron_dimension: px, bucket: 1, pos: Position::from_slice(&[0, 0, 0]) },
+            Input { neuron_dimension: px, bucket: 1, pos: Position::from_slice(&[0, 1, 0]) },
+            Input { neuron_dimension: px, bucket: 1, pos: Position::from_slice(&[0, 0, 1]) },
+            Input { neuron_dimension: px, bucket: 1, pos: Position::from_slice(&[0, 1, 1]) },
+        ];
+        brain.process_frame(&inputs, Vec::new());
+        if round % 2 == 0 {
+            brain.process_frame(
+                &[Input { neuron_dimension: act, bucket: 1, pos: Position::zero() }],
+                vec![Reward { reward: 1.25, channels: vec![ch_act], frames: 1 }],
+            );
+        }
+        else {
+            brain.process_frame(&[], Vec::new());
+        }
+    }
+
+    // Save durable CSVs and context CSVs into a temporary folder and verify expected files exist.
+    let tmp = std::env::temp_dir().join(format!("ucar_csv_roundtrip_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let backup_dir = brain.save(&tmp, "full").expect("save CSV backup");
+    let context_dir = brain.save_context(&tmp, "full").expect("save CSV context");
+    assert!(backup_dir.join("brain.csv").exists());
+    assert!(backup_dir.join("observation_rewards.csv").exists());
+    assert!(context_dir.join("activations.csv").exists());
+    assert!(context_dir.join("edges.csv").exists());
+
+    // Restore into a fresh brain (preserving learning=true) and verify exact dictionary, origin, and next-frame parity.
+    let mut restored = Brain::new(8, Policy::all_on(), 1, 1, true, Vec::new());
+    restored.load(&tmp, "full").expect("load CSV backup");
+    restored.load_context(&tmp, "full").expect("load CSV context");
+    assert_eq!(restored.channels[0].name, "image,2d");
+    assert_eq!(restored.channels[1].name, "act\"ch");
+    assert_eq!(restored.policy.action, ActionPolicy::Nothing);
+    assert_eq!(restored.board.origin, brain.board.origin);
+    assert_eq!(restored.thalamus.count_outcomes(), brain.thalamus.count_outcomes());
+    let dict_orig: Vec<String> = brain.get_dictionary_entries().into_iter().map(|e| e.description).collect();
+    let dict_rest: Vec<String> = restored.get_dictionary_entries().into_iter().map(|e| e.description).collect();
+    assert_eq!(dict_rest, dict_orig);
+
+    // Continue both brains identically for 4 frames and verify identical outputs and dictionary fingerprints.
+    let probe = [
+        Input { neuron_dimension: px, bucket: 1, pos: Position::from_slice(&[0, 0, 0]) },
+        Input { neuron_dimension: px, bucket: 1, pos: Position::from_slice(&[0, 1, 0]) },
+        Input { neuron_dimension: px, bucket: 1, pos: Position::from_slice(&[0, 0, 1]) },
+        Input { neuron_dimension: px, bucket: 1, pos: Position::from_slice(&[0, 1, 1]) },
+    ];
+    let out_orig = brain.process_frame(&probe, Vec::new());
+    let out_rest = restored.process_frame(&probe, Vec::new());
+    assert_eq!(out_orig.len(), out_rest.len());
+    assert_eq!(
+        out_orig.iter().map(|o| (o.neuron_dimension, o.bucket, o.voters)).collect::<Vec<_>>(),
+        out_rest.iter().map(|o| (o.neuron_dimension, o.bucket, o.voters)).collect::<Vec<_>>(),
+    );
+    let dict_orig_after: Vec<String> = brain.get_dictionary_entries().into_iter().map(|e| e.description).collect();
+    let dict_rest_after: Vec<String> = restored.get_dictionary_entries().into_iter().map(|e| e.description).collect();
+    assert_eq!(dict_rest_after, dict_orig_after);
+
+    // Corrupt a spatial dimension size to 0 and confirm `Brain::load` rejects it cleanly.
+    std::fs::write(backup_dir.join("activation_dimensions.csv"), "0,time,1,6\n1,x,1,0\n2,y,1,4\n").unwrap();
+    let mut bad = Brain::new(8, Policy::all_on(), 1, 1, false, Vec::new());
+    let err = bad.load(&tmp, "full").expect_err("zero spatial dimension size must fail");
+    assert!(err.contains("invalid size"), "unexpected error: {}", err);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 // ───────────────────────────── Board window ─────────────────────────────
 
 #[test]

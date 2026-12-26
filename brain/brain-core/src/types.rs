@@ -2,8 +2,6 @@
 ///
 /// The value classes that carry methods live in `core/`.
 
-use serde::{Deserialize, Serialize};
-
 use crate::core::{ActivationDimensions, Position};
 
 pub type NeuronId = u32;
@@ -26,7 +24,7 @@ pub const MAX_WAVES: usize = 512;
 pub const FLOAT_EPS: f32 = 1e-6;
 
 /// The three kinds the neighborhood policy distinguishes.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum NeuronKind {
     Event = 0,
     Action = 1,
@@ -34,7 +32,7 @@ pub enum NeuronKind {
 }
 
 /// A neuron dimension: an event or action alphabet of one channel.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct NeuronDimension {
     pub id: NeuronDimensionId,
     pub name: String,
@@ -46,17 +44,16 @@ pub struct NeuronDimension {
 }
 
 /// An activation dimension: a board coordinate dimension with its radius and board size.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct ActivationDimension {
     pub name: String,
     pub radius: i32,
     /// Size (number of points, `>= 1`) along this activation dimension: `T` frames for time, the extent for a spatial one.
-    #[serde(default)]
     pub size: i32,
 }
 
 /// A channel: its neuron dimensions and the activation dimensions it is laid out over.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct Channel {
     pub id: ChannelId,
     pub name: String,
@@ -66,14 +63,14 @@ pub struct Channel {
 }
 
 /// What an action dimension outputs when every candidate is negative.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ActionPolicy {
     LeastBad,
     Nothing,
 }
 
 /// A reward as the world reports it.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct Reward {
     pub reward: f64,
     /// Action channels it pays; empty means every channel.
@@ -83,7 +80,7 @@ pub struct Reward {
 }
 
 /// One symbol reported by the world in a frame.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct Input {
     pub neuron_dimension: NeuronDimensionId,
     pub bucket: u32,
@@ -92,7 +89,7 @@ pub struct Input {
 
 /// Abstract neuron state in an `EdgeSnapshot` or `Relation` stack.
 /// Base activations have `phase_id == 0, lap == 0`.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 pub struct NeuronState {
     pub neuron_id: NeuronId,
     pub phase_id: PhaseId,

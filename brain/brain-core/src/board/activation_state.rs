@@ -1,9 +1,7 @@
-use serde::{Deserialize, Serialize};
-
 use crate::types::*;
 
 /// One level in an active board `Edge`'s lifted stack (bottom = base activation -> top = active frontier).
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug)]
 pub struct ActivationState {
     pub activation_id: ActivationId,
     pub neuron_id: NeuronId,

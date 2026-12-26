@@ -1,7 +1,6 @@
 use std::ops::Deref;
 
 use rustc_hash::FxHashMap;
-use serde::{Deserialize, Serialize};
 
 use crate::types::*;
 
@@ -9,8 +8,7 @@ use crate::types::*;
 const STACK_ALIGNMENT_INLINE_LIMIT: usize = 32;
 
 /// Bottom (base) -> top stack of abstract `NeuronState`s stored on a `Relation` or `EdgeSnapshot`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NeuronStack(Vec<NeuronState>);
 
 impl NeuronStack {

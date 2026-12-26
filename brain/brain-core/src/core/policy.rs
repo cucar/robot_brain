@@ -1,9 +1,7 @@
-use serde::{Deserialize, Serialize};
-
 use crate::types::{ActionPolicy, NeuronKind};
 
 /// The neighborhood policy and the action policy.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct Policy {
     /// `past[holder][target]`: may a target of that kind be adjacent to a holder of that kind.
     pub past: [[bool; 3]; 3],

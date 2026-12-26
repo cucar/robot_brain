@@ -1,7 +1,5 @@
 /// Plain data carried by the board.
 
-use serde::{Deserialize, Serialize};
-
 use crate::core::EdgeSnapshot;
 use crate::types::*;
 
@@ -44,7 +42,7 @@ pub struct LiveExtension {
 }
 
 /// One frame retained on the board for listing and reward attribution.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct Frame {
     pub no: FrameNumber,
     /// Strong (world-reported) event activations admitted on this frame.

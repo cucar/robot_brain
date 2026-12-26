@@ -138,14 +138,14 @@ Configured when constructing a `Brain`:
 
 ---
 
-## Persistence (`backup/backup.rs`)
+## Persistence (`backup/`)
 
-Two JSON snapshot pairs save and restore state independently:
+Two headerless CSV snapshot pairs save and restore state independently (zero `serde` dependency):
 
 | Snapshot | Path | What it stores | Rebuilt on load |
 | --- | --- | --- | --- |
-| Brain backup (`save` / `load`) | `<jobDir>/backups/<label>/brain.json` | Config (`h`, `policy`, `same_channel_tiebreak`), `frame_no`, dimensions & channels, `Registry` facts, all `NeuronDump`s (`def`, monotonic counters, `history`), and `ledger` | `function_index`, `used_by`, `edge_index`, `relation_index`, `outcome_index` |
-| Context (`saveContext` / `loadContext`) | `<jobDir>/contexts/<label>/context.json` | Board `origin`, next IDs, live `activations`, `frames`, active `edges`, and `pending_weak` | `frame_positions` (`PositionIndex` per frame) and per-edge `relation_matches` |
+| Brain backup (`save` / `load`) | `<jobDir>/backups/<label>/` (12 headerless CSVs) | `brain.csv`, `activation_dimensions.csv`, `channels.csv`, `neuron_dimensions.csv`, `neurons.csv`, `functions.csv`, `function_relations.csv`, `observations.csv`, `observation_edges.csv`, `observation_inner.csv`, `observation_rewards.csv`, `ledger.csv` (directly loadable into MySQL via `apps/db/import.js`) | `function_index`, `used_by`, `edge_index`, `relation_index`, `outcome_index` |
+| Context (`saveContext` / `loadContext`) | `<jobDir>/contexts/<label>/` (5 headerless CSVs) | `context.csv` (`origin`, next IDs), `frames.csv`, `activations.csv`, `edges.csv`, and `pending_weak.csv` | `frame_positions` (`PositionIndex` per frame) and per-edge `relation_matches` |
 
 Timestamped backups under label `"latest"` retain the 10 most recent folders.
 

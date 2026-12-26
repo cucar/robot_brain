@@ -159,9 +159,9 @@ The brain core is a Rust workspace (`brain/`) with two crates, `brain-core` (the
 | `brain-core/src/recognition/` | Per-wave recognition coordinator (`recognize.rs`) and `FrameActivity` |
 | `brain-core/src/learning/` | `learn_frame` (`learn.rs`), `Leave`/`Cut-Split`/`Inline-Merge`/`Join` (`update.rs`), and `Create` waves (`create.rs`) |
 | `brain-core/src/storage/` | `Thalamus` (`thalamus.rs`), stateless edge matcher (`matcher.rs`), `Registry`, `Region`/`Column`, `Neuron` (`neuron.rs`) with `edge_index`, `relation_index`, and `outcome_index` |
-| `brain-core/src/dictionary/` | Origin-free `FuncDef` (`func_def.rs`) and `Relation` stack matching (`relation.rs`) |
-| `brain-core/src/core/` | `Position`, `Offset`, `ActivationDimensions`, `EdgeSnapshot`, and `Policy` |
-| `brain-core/src/backup/` | JSON save/load of durable brain state (`brain.json`) and board context (`context.json`) |
+| `brain-core/src/dictionary/` | Origin-free `Function` (`function.rs`) and `Relation` stack matching (`relation.rs`) |
+| `brain-core/src/core/` | `Position`, `Offset`, `ActivationDimensions`, `EdgeSnapshot`, `NeuronStack`, and `Policy` |
+| `brain-core/src/backup/` | Headerless CSV save/load of durable brain state (12 MySQL-loadable tables) and board context (5 tables) |
 | `brain-napi/` | The Node.js addon: options, channels, frames, shifts, and inspection |
 | `libs/node` | Re-exports the addon with the `Job` class and runner, as the `robot-brain` package |
 
@@ -209,7 +209,7 @@ Every job takes:
 
 | Option | Description |
 |--------|-------------|
-| `--save-brain <label>` | Save a JSON backup (`brain.json`) at the end (and on Ctrl+C) under `<jobDir>/backups/<label>/` |
+| `--save-brain <label>` | Save a headerless CSV backup (12 tables) at the end (and on Ctrl+C) under `<jobDir>/backups/<label>/` |
 | `--load-brain <label>` | Load a labeled backup before the first frame; the backup carries the brain's channels |
 | `--save-context <label>` | Save the board (the open activations) at the end under `<jobDir>/contexts/<label>/` |
 | `--load-context <label>` | Load a saved board, into a brain loaded from the backup saved with it |
@@ -309,7 +309,7 @@ node apps/mnist/jobs/test.js --image-size 14 --save-brain mnist14
 node apps/mnist/jobs/test.js --image-size 14 --load-brain mnist14 --disable-learning --test-data
 ```
 
-Each save is a folder containing `brain.json` (or `context.json`) under the label you choose.
+Each brain save is a folder of 12 headerless CSV files (`brain.csv`, `activation_dimensions.csv`, `channels.csv`, `neuron_dimensions.csv`, `neurons.csv`, `functions.csv`, `function_relations.csv`, `observations.csv`, `observation_edges.csv`, `observation_inner.csv`, `observation_rewards.csv`, `ledger.csv`) loadable directly into MySQL via `LOAD DATA LOCAL INFILE`. Each context save is a folder of 5 headerless CSV files (`context.csv`, `frames.csv`, `activations.csv`, `edges.csv`, `pending_weak.csv`).
 
 For MySQL-based analysis tooling — bulk-loading a backup into a queryable database
 or exporting MySQL state back to a backup folder — see the [`apps/db`](apps/db)
@@ -318,23 +318,23 @@ app. It is not part of the brain core; the brain has no DB dependency.
 ### Backup → MySQL → Backup Round-Trip
 
 Take a backup, push it through MySQL, pull it back out, and verify the rehydrated
-brain reproduces the same result. Uses the Demo 6 stock sequence memorization
-config (KGC,GLD,SPY) — a single episode here ends around `$22,675,481.59`.
+brain reproduces the exact same result. Uses the 3-stock sequence config (`KGC,GOLD,SPY`
+with `--volume`) — Episode 1 ends at `$758,904.99` net profit (`767` functions).
 
 ```bash
-# 1. Run one episode and save a backup
-node apps/stocks/jobs/test.js --no-summary --symbols KGC,GOLD,SPY --context-length 3 --group-mode static --group-threshold 0.7 --forget-rate 0.001 --save-brain roundtrip
+# 1. Run one episode and save the brain (and board context)
+node apps/stocks/jobs/test.js --symbols KGC,GOLD,SPY --volume --save-brain roundtrip --save-context roundtrip
 
-# 2. Import that backup folder into MySQL
+# 2. Import the 12 CSV tables into MySQL (make sure apps/db/db.sql has been applied first)
 node apps/db/import.js apps/stocks/jobs/test/backups/roundtrip
 
 # 3. Delete the original backup, then export MySQL back to the same label
 Remove-Item -Recurse -Force apps/stocks/jobs/test/backups/roundtrip
 node apps/db/export.js apps/stocks/jobs/test/backups/roundtrip
 
-# 4. Load the round-tripped backup and run another episode — should reach
-#    ~$8,441,629.32, matching what a continuous two-episode run produces
-node apps/stocks/jobs/test.js --no-summary --symbols KGC,GOLD,SPY --context-length 3 --group-mode static --group-threshold 0.7 --forget-rate 0.001 --load-brain roundtrip
+# 4. Load the round-tripped backup and run another episode — produces the exact same
+#    result as loading directly from disk before MySQL ($7,115,482,556.57, 6518 trades, 1299 functions)
+node apps/stocks/jobs/test.js --symbols KGC,GOLD,SPY --volume --load-brain roundtrip --load-context roundtrip
 ```
 
 The `apps/db` import uses `LOAD DATA LOCAL INFILE`, which needs `local_infile=ON`
@@ -344,4 +344,4 @@ MySQL) — root has this by default. DB credentials live in [`apps/db/.env`](app
 
 ## License
 
-Copyright 2025-2026 Cagdas Ucar. Licensed under the [Apache License 2.0](LICENSE).
+Copyright 2025-2027 Cagdas Ucar. Licensed under the [Apache License 2.0](LICENSE).

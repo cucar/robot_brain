@@ -1,11 +1,9 @@
-use serde::{Deserialize, Serialize};
-
 use crate::board::ActivationState;
 use crate::core::{ActivationDimensions, Position};
 use crate::types::*;
 
 /// One activation on the board: either a base symbol or an interneuron Call.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct Activation {
     pub id: ActivationId,
     pub neuron_id: NeuronId,

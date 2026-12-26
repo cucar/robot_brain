@@ -1,5 +1,3 @@
-use serde::{Deserialize, Serialize};
-
 use crate::board::{ActivationStack, ActivationState};
 use crate::core::{EdgeSnapshot, Offset};
 use crate::types::*;
@@ -8,7 +6,7 @@ use crate::types::*;
 ///
 /// Born once per adjacent base pair `{base_a, base_b}` with fixed direction-only `offset ∈ {-1, 0, +1}^d`.
 /// Lifted in place as Calls cover its ends; leaves the board immediately when covered or absorbed.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct Edge {
     pub id: EdgeId,
     pub a_base_activation_id: ActivationId,
@@ -17,7 +15,6 @@ pub struct Edge {
     pub a_stack: ActivationStack,
     pub b_stack: ActivationStack,
     /// Live relations currently matched by this edge (full-stack and Call-layer matches).
-    #[serde(skip)]
     pub relation_matches: Vec<RelationMatch>,
 }
 

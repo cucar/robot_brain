@@ -1,14 +1,12 @@
 use std::cmp::Ordering;
 
-use serde::{Deserialize, Serialize};
-
 use crate::core::Offset;
 
 /// A position: one entry per activation dimension, time first (`d == 0`).
 ///
 /// An entry is an exact integer, or `None` where the position has no such dimension.
 /// Up to 4 dimensions (`t, x, y, z`) live inline on the stack with zero heap allocations.
-#[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Position {
     inline: [Option<i32>; 4],
     extra: Vec<Option<i32>>,

@@ -9,7 +9,7 @@
 /// - `recognition`: fixed-point recognition (`Find`, `Fit`, `Elect`, batch activation)
 /// - `learning`: dictionary learning (`Update`: `Leave`, `Cut-Split`, `Inline-Merge`, `Join`; `Create` waves)
 /// - `brain`: top-level `Brain` orchestrator (frames, outcome recording, reap, select)
-/// - `backup`: lossless JSON save / load of the brain and of the board context
+/// - `backup`: lossless headerless CSV save / load of the brain (MySQL-compatible) and of the board context
 pub mod board;
 pub mod brain;
 pub mod core;

@@ -1,10 +1,8 @@
-use serde::{Deserialize, Serialize};
-
 use crate::core::{NeuronStack, Offset};
 use crate::types::{EdgeId, NeuronId, NeuronState, PhaseId};
 
 /// Concrete snapshot of an `Edge` saved in a neuron's `HistoryRow` (`edges` or `absorbed`).
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct EdgeSnapshot {
     pub edge_id: EdgeId,
     pub offset: Offset,

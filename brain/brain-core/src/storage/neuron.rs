@@ -9,7 +9,6 @@
 use std::collections::VecDeque;
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use serde::{Deserialize, Serialize};
 
 use crate::core::{EdgeSnapshot, Offset};
 use crate::dictionary::{Function, Relation};
@@ -20,20 +19,18 @@ use crate::storage::{Observation, OutcomeTally, OutcomeTarget, OutcomeWrite, Rec
 use crate::types::*;
 
 /// Durable neuron state owned inside a `Column`.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct Neuron {
     pub id: NeuronId,
     pub h: usize,
     pub alive: bool,
     /// Interneurons only: the one owned function (`None` for a base neuron or an emptied interneuron).
-    #[serde(default)]
     pub function: Option<Function>,
     /// Monotonic per-neuron `PhaseId` allocator (never reused, never renumbered).
     pub next_phase_id: PhaseId,
     /// Monotonic per-neuron `RelationId` allocator (unique in `relation_index`).
     pub next_relation_id: RelationId,
     /// Reverse index `(neighbor_top_neuron, offset) -> Vec<interneuron_id>` (Finding & uniqueness).
-    #[serde(alias = "listeners")]
     pub function_index: FxHashMap<(NeuronId, Offset), Vec<NeuronId>>,
     /// Back-references `(parent_interneuron, min_stack_depth)` where `0` = top level, `> 0` = deeper in stack.
     pub used_by: Vec<(NeuronId, u32)>,
@@ -41,19 +38,14 @@ pub struct Neuron {
     pub history: VecDeque<Observation>,
     pub next_observation_id: ObservationId,
     /// Partitioned outside-edge index `(covered_by, top_a.phase_id, top_b.neuron_id, offset) -> EdgeIndexData`.
-    #[serde(skip)]
     pub edge_index: FxHashMap<EdgeIndexKey, EdgeIndexData>,
     /// Calls only: inside relation hit/miss summary index `RelationId -> RelationIndexData`.
-    #[serde(skip)]
     pub relation_index: FxHashMap<RelationId, RelationIndexData>,
     /// Reward outcome tally index `(holder_phase, offset_t) -> OutcomeIndexData` (votable base/silent targets only).
-    #[serde(skip)]
     pub outcome_index: FxHashMap<OutcomeIndexKey, OutcomeIndexData>,
     /// Total number of `RewardOutcome` entries held across `self.history` (including interneuron targets).
-    #[serde(skip)]
     pub outcome_count: usize,
     /// Upper bound (`< base_neuron_count`) distinguishing votable base neurons from interneurons.
-    #[serde(skip)]
     base_neuron_count: NeuronId,
 }
 

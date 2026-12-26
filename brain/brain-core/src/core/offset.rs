@@ -1,8 +1,6 @@
 use std::cmp::Ordering;
 use std::hash::{Hash, Hasher};
 
-use serde::{Deserialize, Serialize};
-
 /// Number of activation dimensions stored inline inside `Offset` with zero heap allocation.
 const INLINE_DIMS: usize = 4;
 
@@ -12,7 +10,7 @@ const INLINE_DIMS: usize = 4;
 /// An entry is an exact integer, or `None` where the two endpoints do not share that dimension.
 /// Up to 4 dimensions (`t, x, y, z`) live inline as `[i32; 4]` plus a 4-bit presence mask
 /// (absent inline slots always store `0`), spilling to a boxed `Vec` only beyond 4 dimensions.
-#[derive(PartialEq, Eq, Serialize, Deserialize)]
+#[derive(PartialEq, Eq)]
 pub struct Offset {
     inline: [i32; INLINE_DIMS],
     present_mask: u8,

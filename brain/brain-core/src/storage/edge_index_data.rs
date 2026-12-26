@@ -9,8 +9,6 @@
 
 use std::collections::VecDeque;
 
-use serde::{Deserialize, Serialize};
-
 use crate::core::Offset;
 use crate::types::*;
 
@@ -22,7 +20,7 @@ use crate::types::*;
 pub type EdgeIndexKey = (Option<NeuronId>, PhaseId, NeuronId, Offset);
 
 /// Outside-edge references and summary counters stored under one `EdgeIndexKey`.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default)]
 pub struct EdgeIndexData {
     /// `(observation_id, edge_id, is_base_exact)` tuples in non-decreasing `observation_id` order.
     /// `is_base_exact` is `true` iff both ends are bare base activations with zero lower stack frames.

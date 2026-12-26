@@ -1,13 +1,12 @@
 /// Plain data held by, or handed to, a neuron.
 
 use rustc_hash::FxHashMap;
-use serde::{Deserialize, Serialize};
 
 use crate::core::{EdgeSnapshot, Offset};
 use crate::types::*;
 
 /// What a recorded outcome names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum OutcomeTarget {
     /// An apex activation: its neuron and its phase.
     Neuron(NeuronId, PhaseId),
@@ -27,7 +26,7 @@ impl OutcomeTarget {
 }
 
 /// One apex outcome recorded on an `Observation` within the board window.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct RewardOutcome {
     /// Phase of the recording neuron at the stance point (`0` for base).
     pub holder_phase: PhaseId,
@@ -41,11 +40,9 @@ pub struct RewardOutcome {
 }
 
 /// One observation of a neuron's `H`-bounded history ring: strictly 1 per activation/Call.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct Observation {
-    #[serde(alias = "seq")]
     pub id: ObservationId,
-    #[serde(alias = "act")]
     pub activation_id: ActivationId,
     pub phase: PhaseId,
     /// Parent interneuron that covered this activation (`None` if standalone).
@@ -58,7 +55,6 @@ pub struct Observation {
     /// Multi-lap Calls append additional hit entries for the same `RelationId` as laps accumulate.
     pub inner: Vec<(RelationId, f32)>,
     /// Apex outcomes observed on the frames after this activation, gated by the `future` policy.
-    #[serde(default)]
     pub rewards: Vec<RewardOutcome>,
 }
 
@@ -106,7 +102,7 @@ impl OutcomeTally {
 }
 
 /// Fixed neuron metadata (`alive` flips to `false` on decommissioning).
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct NeuronFacts {
     pub kind: NeuronKind,
     pub neuron_dimension: Option<NeuronDimensionId>,

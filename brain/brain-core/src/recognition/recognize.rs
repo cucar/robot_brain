@@ -24,17 +24,11 @@ impl Brain {
         }
 
         // Gather all active edges touching the frame's new base activations and run wave recognition.
-        let initial_edge_ids: Vec<EdgeId> = self.board.get_edges(&base_activations).iter().map(|edge| edge.id).collect();
+        let initial_edge_ids = self.board.get_activations_edge_ids(&base_activations);
         let elected = self.recognize_edges(&initial_edge_ids, None, Some(&mut activity));
 
         // Record the deepest recognized Call height (`base = 0`, so `levels = max_height + 1`) for frame stats.
-        let max_height = elected
-            .iter()
-            .filter_map(|&activation_id| self.board.activation(activation_id))
-            .map(|activation| activation.height as usize)
-            .max()
-            .unwrap_or(0);
-        self.last_stats.levels = max_height + 1;
+        self.last_stats.levels = self.board.max_height(&elected) + 1;
         activity
     }
 
@@ -52,7 +46,7 @@ impl Brain {
     ) -> Vec<ActivationId> {
 
         // Track every apex elected across waves and every peer Call whose outside edges were lifted.
-        let mut elected = Vec::new();
+        let mut activation_ids = Vec::new();
         let mut touched_peers = Vec::new();
         let mut wave_edge_ids = initial_edge_ids.to_vec();
         let mut match_filter = only_interneuron_id;
@@ -61,20 +55,20 @@ impl Brain {
         while !wave_edge_ids.is_empty() {
 
             // Match the current wave's frontier in one batch, drain winning fits on `Board`, then sync observations.
-            let wave_elected = self.recognize_wave(
+            let wave_activation_ids = self.recognize_wave(
                 &wave_edge_ids,
                 match_filter,
                 only_interneuron_id,
                 activity.as_deref_mut(),
                 &mut touched_peers,
             );
-            if wave_elected.is_empty() {
+            if wave_activation_ids.is_empty() {
                 break;
             }
 
             // Collect all surviving edges touching Calls created or extended in this wave for the next wave.
-            elected.extend(&wave_elected);
-            wave_edge_ids = self.board.get_edges(&wave_elected).iter().map(|edge| edge.id).collect();
+            activation_ids.extend(&wave_activation_ids);
+            wave_edge_ids = self.board.get_activations_edge_ids(&wave_activation_ids);
 
             // Subsequent waves match lifted edges against all living functions so stored matches stay complete.
             match_filter = None;
@@ -84,7 +78,7 @@ impl Brain {
         if let Some(activity_log) = activity {
             self.record_uncovered_peer_activity(&touched_peers, activity_log);
         }
-        elected
+        activation_ids
     }
 
     /// Run one synchronous recognition wave:

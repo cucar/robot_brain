@@ -1,7 +1,6 @@
 use std::collections::VecDeque;
 
 use rustc_hash::FxHashMap;
-use serde::{Deserialize, Serialize};
 
 use crate::core::{NeuronStack, Offset};
 use crate::dictionary::Relation;
@@ -14,9 +13,8 @@ use crate::types::*;
 /// - If `!is_cycle`: `phases.len() == relations.len() + 1`, and `relations[i]` connects `phases[i] -> phases[i + 1]`.
 /// - If `is_cycle`: `phases.len() == relations.len()`, and `relations[i]` connects `phases[i] -> phases[(i + 1) % K]`.
 /// - Chain continuity: `relations[i].top_b().neuron == relations[(i + 1) % K].top_a().neuron` for every consecutive pair.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct Function {
-    #[serde(alias = "rels")]
     pub relations: VecDeque<Relation>,
     pub phases: VecDeque<PhaseId>,
     pub is_cycle: bool,
@@ -24,7 +22,6 @@ pub struct Function {
     /// as opposed to an advancing cycle closing onto a distinct activation). Stored explicitly rather
     /// than inferred from `lap_offset().is_zero()`, because hierarchical closed shapes over multi-pixel
     /// Calls carry only `{-1, 0, +1}^d` touch-point offsets whose sum omits internal Call spans.
-    #[serde(default)]
     pub is_closed_shape: bool,
 }
 

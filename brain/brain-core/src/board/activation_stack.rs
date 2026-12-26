@@ -1,14 +1,11 @@
 use std::ops::Deref;
 
-use serde::{Deserialize, Serialize};
-
 use crate::board::ActivationState;
 use crate::core::NeuronStack;
 use crate::types::*;
 
 /// Bottom (base) -> top stack of live board `ActivationState`s on an active `Edge`.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(transparent)]
+#[derive(Clone, Debug, Default)]
 pub struct ActivationStack(Vec<ActivationState>);
 
 impl ActivationStack {

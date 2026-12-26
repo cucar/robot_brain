@@ -1,22 +1,19 @@
 /**
- * Database import utility — bulk-loads a backup folder of CSVs into MySQL via
- * `LOAD DATA LOCAL INFILE`. The CSV layout is the one produced by the Backup
- * class (and apps/db/export.js), so any backup folder can be round-tripped.
+ * Database import utility — bulk-loads a backup folder of headerless v2 CSVs into MySQL via
+ * `LOAD DATA LOCAL INFILE`. The CSV layout matches `Brain::save` (`brain/brain-core/src/backup/`)
+ * and `apps/db/export.js`, so any backup folder can be losslessly round-tripped through MySQL.
  *
  * Usage:
  *   node apps/db/import.js <backup-folder>
  *
- * <backup-folder> is the path to a single timestamped folder, e.g.
- * apps/stocks/jobs/test/backups/2026-04-25_12-34-56.
+ * <backup-folder> is the path to a backup folder, e.g.
+ * apps/stocks/jobs/test/backups/roundtrip.
  *
  * All target tables are truncated first — this is a full restore, not a merge.
  *
  * Bulk-load tuning: for each table the secondary indexes are dropped before the
- * load and rebuilt afterwards. Maintaining several index B-trees row-by-row
- * during a multi-GB load is the dominant cost (random page I/O once the trees
- * outgrow the buffer pool); loading into a PK-only table and then building each
- * index in one sorted pass is far cheaper. Durability is also relaxed for the
- * duration (innodb_flush_log_at_trx_commit=2) and restored at the end.
+ * load and rebuilt afterwards. Durability is relaxed for the duration
+ * (innodb_flush_log_at_trx_commit=2) and restored at the end.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,23 +21,72 @@ import process from 'node:process';
 import getMySQLConnection from './database.js';
 
 const TABLES = [
-	{ file: 'channels.csv',     table: 'channels',     columns: '(id, name)' },
-	{ file: 'dimensions.csv',   table: 'dimensions',   columns: '(id, name)' },
-	{ file: 'neurons.csv',      table: 'neurons',      columns: '(id, temporal_level, spatial_level)' },
-	{ file: 'base_neurons.csv', table: 'base_neurons', columns: '(neuron_id, channel_id, type, dimension_id, val)' },
-	{ file: 'connections.csv',  table: 'connections',  columns: '(from_neuron_id, to_neuron_id, distance, strength, reward)' },
-	{ file: 'patterns.csv',     table: 'patterns',     columns: '(pattern_neuron_id, parent_neuron_id, strength)' },
-	{ file: 'contexts.csv', table: 'contexts', columns: '(pattern_neuron_id, context_neuron_id, context_age, strength)' },
-	{ file: 'neuron_error_stats.csv', table: 'neuron_error_stats', columns: '(neuron_id, age, n, mean, m2)' }
+	{
+		file: 'brain.csv',
+		table: 'brain',
+		loadClause: '(k, v)',
+	},
+	{
+		file: 'activation_dimensions.csv',
+		table: 'activation_dimensions',
+		loadClause: '(idx, name, radius, size)',
+	},
+	{
+		file: 'channels.csv',
+		table: 'channels',
+		loadClause: '(id, name, @event_dim, @action_dim, axes) SET event_dim = NULLIF(@event_dim, \'\'), action_dim = NULLIF(@action_dim, \'\')',
+	},
+	{
+		file: 'neuron_dimensions.csv',
+		table: 'neuron_dimensions',
+		loadClause: '(id, name, channel_id, kind, resolution, first_neuron_id)',
+	},
+	{
+		file: 'neurons.csv',
+		table: 'neurons',
+		loadClause: '(id, kind, @neuron_dimension_id, bucket, @channel_id, alive, h, next_phase_id, next_relation_id, next_observation_id) SET neuron_dimension_id = NULLIF(@neuron_dimension_id, \'\'), channel_id = NULLIF(@channel_id, \'\')',
+	},
+	{
+		file: 'functions.csv',
+		table: 'functions',
+		loadClause: '(interneuron_id, is_cycle, is_closed_shape, phases)',
+	},
+	{
+		file: 'function_relations.csv',
+		table: 'function_relations',
+		loadClause: '(interneuron_id, seq_idx, relation_id, offset, end_a, end_b)',
+	},
+	{
+		file: 'observations.csv',
+		table: 'observations',
+		loadClause: '(neuron_id, observation_id, activation_id, phase_id, @covered_by) SET covered_by = NULLIF(@covered_by, \'\')',
+	},
+	{
+		file: 'observation_edges.csv',
+		table: 'observation_edges',
+		loadClause: '(neuron_id, observation_id, is_absorbed, seq_idx, edge_id, offset, end_a, end_b)',
+	},
+	{
+		file: 'observation_inner.csv',
+		table: 'observation_inner',
+		loadClause: '(neuron_id, observation_id, seq_idx, relation_id, score)',
+	},
+	{
+		file: 'observation_rewards.csv',
+		table: 'observation_rewards',
+		loadClause: '(neuron_id, observation_id, seq_idx, holder_phase, target_kind, target_id, target_phase, offset, frame, reward)',
+	},
+	{
+		file: 'ledger.csv',
+		table: 'ledger',
+		loadClause: '(seq_idx, neuron_id)',
+	},
 ];
 
 /**
  * Read a table's secondary (non-PRIMARY) indexes from information_schema so we
  * can drop and later rebuild them exactly as defined — no hardcoded DDL that
- * could drift from db.sql. Each entry carries the index name, whether it is
- * UNIQUE, and the column list (with prefix lengths preserved). The PRIMARY key
- * is deliberately excluded: it is the clustered index that defines row order and
- * uniqueness, and the load depends on it.
+ * could drift from db.sql.
  */
 async function getSecondaryIndexes(conn, table) {
 	const [rows] = await conn.query(
@@ -74,14 +120,10 @@ async function main() {
 	const conn = await getMySQLConnection();
 	console.log(`📥 Importing backup: ${folder}`);
 
-	// Enable LOAD DATA LOCAL on the server side. Requires the connecting user to
-	// have SYSTEM_VARIABLES_ADMIN (or SUPER on older MySQL) — root does by default.
-	// Persists for the life of the server, but cheap to re-issue every run.
+	// Enable LOAD DATA LOCAL on the server side (requires SYSTEM_VARIABLES_ADMIN or SUPER).
 	await conn.query('SET GLOBAL local_infile = 1');
 
-	// Relax durability and per-row checks for the bulk load. flush_log_at_trx_commit
-	// is global-only; capture the original so we can restore it in `finally` even if
-	// the load throws. unique/FK checks are session-scoped and reset on disconnect.
+	// Relax durability and per-row checks for the bulk load; restore in `finally`.
 	const [origRows] = await conn.query('SELECT @@GLOBAL.innodb_flush_log_at_trx_commit AS f');
 	const origFlush = origRows[0].f;
 	await conn.query('SET GLOBAL innodb_flush_log_at_trx_commit = 2');
@@ -89,28 +131,23 @@ async function main() {
 	await conn.query('SET SESSION foreign_key_checks = 0');
 
 	try {
-		// Truncate in reverse order so child tables go first; FK checks already off.
+		// Truncate in reverse order so child tables go first.
 		for (const { table } of [...TABLES].reverse()) await conn.query(`TRUNCATE ${table}`);
 
-		for (const { file, table, columns } of TABLES) {
+		for (const { file, table, loadClause } of TABLES) {
 			const filepath = path.resolve(folder, file).replace(/\\/g, '/');
 			if (!fs.existsSync(filepath)) {
 				console.log(`   skip ${table}: ${file} missing`);
 				continue;
 			}
 
-			// Drop secondary indexes so the load maintains only the clustered PK,
-			// then rebuild them in one sorted ALTER after the rows are in. Wrapped in
-			// try/finally so a failed load still restores the indexes.
 			const indexes = await getSecondaryIndexes(conn, table);
-			if (indexes.length)
+			if (indexes.length) {
 				await conn.query(`ALTER TABLE ${table} ${indexes.map(i => `DROP INDEX \`${i.name}\``).join(', ')}`);
+			}
 
 			try {
-				// LOAD DATA LOCAL INFILE: client streams the file to the server. Requires
-				// `localInfile: true` on the connection and `local_infile=ON` server-side
-				// (settable dynamically via `SET GLOBAL local_infile = 1;`).
-				const sql = `LOAD DATA LOCAL INFILE '${filepath}' INTO TABLE ${table} FIELDS TERMINATED BY ',' OPTIONALLY ENCLOSED BY '"' LINES TERMINATED BY '\\n' ${columns}`;
+				const sql = `LOAD DATA LOCAL INFILE '${filepath}' INTO TABLE ${table} FIELDS TERMINATED BY ',' OPTIONALLY ENCLOSED BY '"' LINES TERMINATED BY '\\n' ${loadClause}`;
 				const t = process.hrtime.bigint();
 				const [result] = await conn.query(sql);
 				console.log(`   ${table}: ${result.affectedRows} rows in ${((Number(process.hrtime.bigint() - t)) / 1e9).toFixed(1)}s`);
@@ -125,7 +162,6 @@ async function main() {
 			}
 		}
 	} finally {
-		// Restore durability regardless of how the load ended.
 		await conn.query(`SET GLOBAL innodb_flush_log_at_trx_commit = ${origFlush}`).catch(() => {});
 		await conn.end();
 	}
