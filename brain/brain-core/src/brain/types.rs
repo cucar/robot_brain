@@ -1,7 +1,7 @@
 /// Plain data produced by, or passed between, the `Brain`'s per-frame stages.
 
 use crate::core::{ActivationDimensions, Position};
-use crate::dictionary::FuncDef;
+use crate::dictionary::Function;
 use crate::types::*;
 
 /// One resolved prediction / action output for the frame ahead.
@@ -38,7 +38,7 @@ pub struct FrameStats {
 #[derive(Clone, Debug)]
 pub struct DictionaryEntry {
     pub interneuron_id: NeuronId,
-    pub def: FuncDef,
+    pub function: Function,
     pub description: String,
 }
 

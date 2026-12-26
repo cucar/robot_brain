@@ -6,6 +6,7 @@ use super::frame_activity::FrameActivity;
 use crate::board::{ActivationState, AppliedFit, Edge};
 use crate::brain::Brain;
 use crate::core::Offset;
+use crate::dictionary::Function;
 use crate::types::*;
 
 impl Brain {
@@ -138,31 +139,37 @@ impl Brain {
             };
 
             // Match both full endpoint stacks and any internal Call layers on `edge`.
-            result.push((edge_id, self.match_single_edge(edge, only_interneuron_id)));
+            result.push((edge_id, self.match_edge(edge, only_interneuron_id)));
         }
         result
     }
 
-    /// Match one active `edge`'s full stacks and internal Call layers against `Thalamus`.
-    fn match_single_edge(&self, edge: &Edge, only_interneuron_id: Option<NeuronId>) -> Vec<RelationMatch> {
+    /// Match one active `edge`'s full stacks and internal Call layers against `Thalamus` without allocating.
+    fn match_edge(&self, edge: &Edge, only_interneuron_id: Option<NeuronId>) -> Vec<RelationMatch> {
 
-        // Convert both endpoint stacks to `NeuronState` once so full-stack and Call-layer checks share them.
-        let end_a: Vec<NeuronState> = edge.a_stack.iter().map(ActivationState::to_neuron_state).collect();
-        let end_b: Vec<NeuronState> = edge.b_stack.iter().map(ActivationState::to_neuron_state).collect();
+        // Match full endpoint stacks directly via `ActivationState`'s `StackFrame` view.
+        let mut matches = self
+            .thalamus
+            .match_edge_stacks(&edge.a_stack, &edge.b_stack, &edge.offset, only_interneuron_id);
 
-        // Match the full stacks on both ends for potential new-Call fits.
-        let mut matches = self.thalamus.match_edge_stacks(&end_a, &end_b, &edge.offset, only_interneuron_id);
-
-        // Match every Call sitting along `a_stack` (`idx >= 1`) as a live-Call extension candidate.
-        self.match_stack_calls(&edge.a_stack, &end_a, &end_b, &edge.offset, true, only_interneuron_id, &mut matches);
+        // Match any Call sitting along `a_stack` (`idx >= 1`) as a live-Call extension candidate.
+        if edge.a_stack.len() > 1 {
+            self.match_stack_calls(
+                &edge.a_stack,
+                &edge.b_stack,
+                &edge.offset,
+                true,
+                only_interneuron_id,
+                &mut matches,
+            );
+        }
 
         // Mirror the Call-layer check along `b_stack` (negating the offset) when `b_stack` carries at least one Call.
         if edge.b_stack.len() > 1 {
             let negated_offset = edge.offset.negated();
             self.match_stack_calls(
                 &edge.b_stack,
-                &end_b,
-                &end_a,
+                &edge.a_stack,
                 &negated_offset,
                 false,
                 only_interneuron_id,
@@ -173,19 +180,17 @@ impl Brain {
     }
 
     /// Match every Call standing at index `>= 1` in `stack` at its sliced layer against `other_stack`.
-    #[allow(clippy::too_many_arguments)]
     fn match_stack_calls(
         &self,
         stack: &[ActivationState],
-        own_states: &[NeuronState],
-        other_states: &[NeuronState],
+        other_stack: &[ActivationState],
         call_to_other_offset: &Offset,
         call_on_a: bool,
         only_interneuron_id: Option<NeuronId>,
         out: &mut Vec<RelationMatch>,
     ) {
 
-        // Index 0 is always a base leaf; every entry at `idx >= 1` is an interneuron Call covering `own_states[..idx]`.
+        // Index 0 is always a base leaf; every entry at `idx >= 1` is an interneuron Call covering `stack[..idx]`.
         for (idx, state) in stack.iter().enumerate().skip(1) {
 
             // When refreshing or recognizing a single interneuron, skip Calls belonging to other interneurons.
@@ -193,44 +198,84 @@ impl Brain {
                 continue;
             }
 
-            // Test whether the Call at `idx` can extend across this edge from its sliced inner stack to `other_states`.
+            // Test whether the Call at `idx` can extend across this edge from its sliced inner stack to `other_stack`.
             self.thalamus.match_call_layer(
                 state.neuron_id,
                 state.activation_id,
                 state.phase_id,
                 state.step,
                 call_on_a,
-                &own_states[..idx],
-                other_states,
+                &stack[..idx],
+                other_stack,
                 call_to_other_offset,
                 out,
             );
         }
     }
 
-    /// Refresh stored `relation_matches` on `Board` for a single `interneuron_id` after learning mutated its `FuncDef`.
+    /// Refresh stored `relation_matches` on `Board` for a single `interneuron_id` after learning mutated its `Function`.
     pub(crate) fn refresh_interneuron_edge_matches(&mut self, interneuron_id: NeuronId) {
 
         // Remove stale matches for `interneuron_id` from every active edge on `Board`.
         self.board.clear_relation_matches(interneuron_id);
 
+        // Collect updated matches only for standing edges that can reference `interneuron_id` or its definition.
+        let updated = self.collect_interneuron_edge_matches(interneuron_id);
+        for (edge_id, matches) in updated {
+            self.board.replace_interneuron_edge_matches(edge_id, interneuron_id, matches);
+        }
+    }
+
+    /// Filter standing board edges against `interneuron_id`'s live `Function` endpoints and Calls,
+    /// returning only non-empty `(edge_id, matches)` pairs.
+    fn collect_interneuron_edge_matches(&self, interneuron_id: NeuronId) -> Vec<(EdgeId, Vec<RelationMatch>)> {
+
         // Stop early if `interneuron_id` was retired, has an empty definition, or the board has no active edges.
-        let is_live = self.thalamus.registry.is_alive(interneuron_id)
-            && self.thalamus.def_of(interneuron_id).map_or(false, |def| !def.is_empty());
-        if !is_live || self.board.edges.is_empty() {
-            return;
+        if !self.thalamus.registry.is_alive(interneuron_id) || self.board.edges.is_empty() {
+            return Vec::new();
+        }
+        let Some(def) = self.thalamus.def_of(interneuron_id) else {
+            return Vec::new();
+        };
+        if def.is_empty() {
+            return Vec::new();
         }
 
-        // Re-match every standing edge on `Board` against the updated definition of `interneuron_id`.
-        let all_edge_ids: Vec<EdgeId> = self.board.edges.keys().copied().collect();
-        let updated = self.match_edges(&all_edge_ids, Some(interneuron_id));
-
-        // Store non-empty matches back onto each edge without disturbing other interneurons' matches.
-        for (edge_id, matches) in updated {
+        // Match only edges whose top endpoints match a relation of `def` or whose stacks hold a Call of `interneuron_id`.
+        let mut updated = Vec::new();
+        for edge in self.board.edges.values() {
+            if !Self::edge_may_match_interneuron(edge, interneuron_id, def) {
+                continue;
+            }
+            let matches = self.match_edge(edge, Some(interneuron_id));
             if !matches.is_empty() {
-                self.board.replace_interneuron_edge_matches(edge_id, interneuron_id, matches);
+                updated.push((edge.id, matches));
             }
         }
+        updated
+    }
+
+    /// Fast O(k) pre-filter: whether `edge` carries a live Call of `interneuron_id` or its top endpoint
+    /// neurons match any relation in `def` in either orientation.
+    #[inline]
+    fn edge_may_match_interneuron(edge: &Edge, interneuron_id: NeuronId, def: &Function) -> bool {
+        edge.a_stack.contains_call(interneuron_id)
+            || edge.b_stack.contains_call(interneuron_id)
+            || Self::edge_matches_def_endpoints(edge, def)
+    }
+
+    /// Whether `edge`'s top endpoint neuron pair matches any relation of `def` in forward or reversed order.
+    #[inline]
+    fn edge_matches_def_endpoints(edge: &Edge, def: &Function) -> bool {
+
+        // Compare top endpoint neuron IDs in both orientations against every relation in `def`.
+        let top_a_id = edge.top_a().neuron_id;
+        let top_b_id = edge.top_b().neuron_id;
+        def.relations.iter().any(|relation| {
+            let rel_a = relation.top_a().neuron_id;
+            let rel_b = relation.top_b().neuron_id;
+            (top_a_id == rel_a && top_b_id == rel_b) || (top_a_id == rel_b && top_b_id == rel_a)
+        })
     }
 
     /// Re-match all functions for `edge_ids` whose stacks were rewritten (e.g. after `Inline-Merge` or `load_context`).

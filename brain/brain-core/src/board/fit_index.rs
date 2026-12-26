@@ -9,26 +9,6 @@ use crate::types::*;
 /// Deduplication key `(interneuron_id, extend_call, sorted_activation_ids)` for an indexed fit.
 pub(super) type FitKey = (NeuronId, Option<ActivationId>, Vec<ActivationId>);
 
-/// Build the deduplication key for `fit`.
-pub(super) fn fit_dedup_key(fit: &Fit) -> FitKey {
-    let mut activations: Vec<ActivationId> = fit.slots.iter().map(|&(a, _, _)| a).collect();
-    activations.sort_unstable();
-    (fit.interneuron_id, fit.extend_call, activations)
-}
-
-/// Remove `fit_id` from one inverted-index bucket and drop the bucket if it becomes empty.
-fn remove_from_bucket<K: Eq + std::hash::Hash>(map: &mut FxHashMap<K, Vec<FitId>>, key: K, fit_id: FitId) {
-
-    // Retain all other fit IDs in the bucket, then prune the map entry when empty.
-    let Some(bucket) = map.get_mut(&key) else {
-        return;
-    };
-    bucket.retain(|&id| id != fit_id);
-    if bucket.is_empty() {
-        map.remove(&key);
-    }
-}
-
 /// ID-only secondary index over `Board.fits`.
 ///
 /// Stores no `Fit` objects and no pending work queues — only `FitId` lookups by rank (`by_rank`),
@@ -152,10 +132,10 @@ impl FitIndex {
 
         // Unindex the extended Call (if any) and every slot activation in `fit.slots`.
         if let Some(call_id) = fit.extend_call {
-            remove_from_bucket(&mut self.by_activation, call_id, fit_id);
+            Self::remove_from_bucket(&mut self.by_activation, call_id, fit_id);
         }
         for &(activation_id, _, _) in &fit.slots {
-            remove_from_bucket(&mut self.by_activation, activation_id, fit_id);
+            Self::remove_from_bucket(&mut self.by_activation, activation_id, fit_id);
         }
     }
 
@@ -164,7 +144,20 @@ impl FitIndex {
 
         // Unindex each matched edge from `by_edge`.
         for &(edge_id, _, _) in &fit.matched_edges {
-            remove_from_bucket(&mut self.by_edge, edge_id, fit_id);
+            Self::remove_from_bucket(&mut self.by_edge, edge_id, fit_id);
+        }
+    }
+
+    /// Remove `fit_id` from one inverted-index bucket and drop the bucket if it becomes empty.
+    fn remove_from_bucket<K: Eq + std::hash::Hash>(map: &mut FxHashMap<K, Vec<FitId>>, key: K, fit_id: FitId) {
+
+        // Retain all other fit IDs in the bucket, then prune the map entry when empty.
+        let Some(bucket) = map.get_mut(&key) else {
+            return;
+        };
+        bucket.retain(|&id| id != fit_id);
+        if bucket.is_empty() {
+            map.remove(&key);
         }
     }
 

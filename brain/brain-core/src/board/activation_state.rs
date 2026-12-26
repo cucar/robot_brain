@@ -13,6 +13,7 @@ pub struct ActivationState {
 }
 
 impl ActivationState {
+    /// Convert this activation stack frame into its abstract `NeuronState`.
     #[inline]
     pub fn to_neuron_state(&self) -> NeuronState {
         NeuronState {
@@ -20,5 +21,13 @@ impl ActivationState {
             phase_id: self.phase_id,
             lap: self.lap,
         }
+    }
+}
+
+impl StackFrame for ActivationState {
+    /// Read this activation frame's `(neuron_id, phase_id, lap)` without allocating.
+    #[inline]
+    fn neuron_state(&self) -> NeuronState {
+        self.to_neuron_state()
     }
 }

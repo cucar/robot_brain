@@ -11,7 +11,7 @@ mod thalamus;
 mod types;
 
 pub use edge_index_data::{EdgeIndexData, EdgeIndexKey};
-pub use neuron::{rewrite_stack_inline, Neuron};
+pub use neuron::Neuron;
 pub use outcome_index_data::{OutcomeIndexData, OutcomeIndexKey};
 pub use registry::Registry;
 pub use relation_index_data::RelationIndexData;

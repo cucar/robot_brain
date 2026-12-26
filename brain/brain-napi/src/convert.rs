@@ -6,7 +6,7 @@ use rustc_hash::FxHashMap;
 use brain_core::board::{Activation, Board, Frame};
 use brain_core::brain::{DictionaryEntry, FrameStats, Output};
 use brain_core::core::{Policy, Position};
-use brain_core::dictionary::{FuncDef, Relation};
+use brain_core::dictionary::{Function, Relation};
 use brain_core::storage::NeuronFacts;
 use brain_core::types::*;
 
@@ -128,12 +128,15 @@ pub(crate) fn describe_relation(relation: &Relation, activation_dim_count: usize
     }
 }
 
-pub(crate) fn def_nodes(def: &FuncDef) -> Vec<u32> {
+/// Collect the ordered bead neuron IDs along `def` (including the trailing bead for open threads).
+pub(crate) fn def_nodes(def: &Function) -> Vec<u32> {
+
+    // Walk relations in thread order, appending the final `top_b` when the function is an open thread.
     let mut nodes: Vec<u32> = Vec::with_capacity(def.phases.len());
-    for (i, r) in def.relations.iter().enumerate() {
-        nodes.push(r.top_a().neuron_id);
-        if !def.is_cycle && i + 1 == def.relations.len() {
-            nodes.push(r.top_b().neuron_id);
+    for (idx, relation) in def.relations.iter().enumerate() {
+        nodes.push(relation.top_a().neuron_id);
+        if !def.is_cycle && idx + 1 == def.relations.len() {
+            nodes.push(relation.top_b().neuron_id);
         }
     }
     nodes
@@ -143,25 +146,26 @@ pub(crate) fn def_nodes(def: &FuncDef) -> Vec<u32> {
 pub(crate) fn describe_function_entry(entry: &DictionaryEntry, activation_dim_count: usize) -> FunctionOut {
 
     // Collect the bead node list and convert every relation along the definition.
-    let nodes = def_nodes(&entry.def);
+    let nodes = def_nodes(&entry.function);
     let origin = nodes.first().copied();
     FunctionOut {
         id: entry.interneuron_id,
         description: entry.description.clone(),
         nodes,
         relations: entry
-            .def
+            .function
             .relations
             .iter()
             .map(|relation| describe_relation(relation, activation_dim_count))
             .collect(),
         interneuron: Some(entry.interneuron_id),
-        is_cycle: entry.def.is_cycle,
+        is_cycle: entry.function.is_cycle,
         origin,
     }
 }
 
-pub(crate) fn stamp_def(interneuron_id: NeuronId, def: &FuncDef) -> f64 {
+/// Compute a 52-bit JS-safe structural hash of `def` for dictionary change detection.
+pub(crate) fn stamp_def(interneuron_id: NeuronId, def: &Function) -> f64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     std::hash::Hash::hash(&(interneuron_id, &def.relations, &def.phases, def.is_cycle), &mut hasher);
     (std::hash::Hasher::finish(&hasher) & ((1u64 << 52) - 1)) as f64

@@ -3,9 +3,9 @@ use std::collections::VecDeque;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::fit::Fit;
-use super::fit_index::{fit_dedup_key, FitIndex};
+use super::fit_index::FitIndex;
 use super::fit_rank::FitRank;
-use crate::board::{Activation, ActivationState, AppliedFit, Edge, Frame, LiveExtension, PositionIndex};
+use crate::board::{Activation, ActivationStack, ActivationState, AppliedFit, Edge, Frame, LiveExtension, PositionIndex};
 use crate::core::{ActivationDimensions, EdgeSnapshot, Offset, Policy, Position};
 use crate::types::*;
 
@@ -343,13 +343,13 @@ impl Board {
         // Create the new stack for the edge.
         let new_activation = &self.activations[&new_activation_id];
         debug_assert!(new_activation.covered_by.is_none());
-        let new_stack = vec![ActivationState {
+        let new_stack = ActivationStack::single(ActivationState {
             activation_id: new_activation_id,
             neuron_id: new_activation.neuron_id,
             phase_id: 0,
             lap: 0,
             step: 0,
-        }];
+        });
 
         // Orient canonically to de-dupe, keeping each base activation paired with its stack.
         let ((a_base_activation_id, a_stack), (b_base_activation_id, b_stack)) =
@@ -407,17 +407,17 @@ impl Board {
     }
 
     /// Walk up a base activation's existing `covered_by` chain to construct its full lifted stack.
-    fn build_stack_for_base(&self, base_id: ActivationId) -> Vec<ActivationState> {
+    fn build_stack_for_base(&self, base_id: ActivationId) -> ActivationStack {
         let base = self.activations.get(&base_id).expect("base activation missing from board");
 
         // Bottom of every edge stack is always the base activation itself (`phase 0, lap 0, step 0`).
-        let mut stack = vec![ActivationState {
+        let mut stack = ActivationStack::single(ActivationState {
             activation_id: base.id,
             neuron_id: base.neuron_id,
             phase_id: 0,
             lap: 0,
             step: 0,
-        }];
+        });
 
         // Climb the 1-to-1 `covered_by` chain up to the current apex Call.
         let mut cur = base;
@@ -530,7 +530,7 @@ impl Board {
         // Compute provisional rank and dedup key, replacing any weaker same-key fit.
         let fit_id = self.next_fit_id;
         let rank = FitRank::from_fit(&fit, fit_id, same_channel_tiebreak);
-        let key = fit_dedup_key(&fit);
+        let key = fit.dedup_key();
         let Some(replace_id) = self.fit_index.dedup_action(&key, &rank) else {
             return;
         };
@@ -1076,16 +1076,16 @@ impl Board {
         };
         if let Some(sa) = a_new {
             edge.a_stack.push(sa);
-            edge.a_stack.extend(ancestors.iter().copied());
+            edge.a_stack.extend_from_slice(ancestors);
         }
         if let Some(sb) = b_new {
             edge.b_stack.push(sb);
-            edge.b_stack.extend(ancestors.iter().copied());
+            edge.b_stack.extend_from_slice(ancestors);
         }
 
         // Absorb the edge if both ends now pass through any Call in `chain`.
-        let depth_a = chain.iter().position(|id| edge.a_stack.iter().any(|f| f.activation_id == *id));
-        let depth_b = chain.iter().position(|id| edge.b_stack.iter().any(|f| f.activation_id == *id));
+        let depth_a = chain.iter().position(|id| edge.a_stack.contains_activation(*id));
+        let depth_b = chain.iter().position(|id| edge.b_stack.contains_activation(*id));
         if let (Some(da), Some(db)) = (depth_a, depth_b) {
             self.absorb_extended_edge(edge_id, call_id, apex, chain[da.max(db)], extension);
             return;
@@ -1113,8 +1113,8 @@ impl Board {
             return;
         };
         let mut snap = edge.snapshot();
-        let cut_a = edge.a_stack.iter().position(|f| f.activation_id == absorber).map_or(snap.end_a.len(), |i| i + 1);
-        let cut_b = edge.b_stack.iter().position(|f| f.activation_id == absorber).map_or(snap.end_b.len(), |i| i + 1);
+        let cut_a = edge.a_stack.position_of_activation(absorber).map_or(snap.end_a.len(), |i| i + 1);
+        let cut_b = edge.b_stack.position_of_activation(absorber).map_or(snap.end_b.len(), |i| i + 1);
         snap.end_a.truncate(cut_a);
         snap.end_b.truncate(cut_b);
         if let Some(list) = self.activation_edges.get_mut(&apex) {
@@ -1583,9 +1583,10 @@ impl Board {
             };
 
             // Pick the stack on the far side of the edge from `activation_id`.
-            let other_stack = if edge.a_stack.iter().any(|f| f.activation_id == activation_id) {
+            let other_stack = if edge.a_stack.contains_activation(activation_id) {
                 &edge.b_stack
-            } else {
+            }
+            else {
                 &edge.a_stack
             };
 

@@ -1,6 +1,6 @@
 /// Neuron: durable per-neuron state.
 ///
-/// An interneuron owns one `FuncDef` (`def`) along with monotonic per-neuron `next_phase_id` and
+/// An interneuron owns one `Function` (`function`) along with monotonic per-neuron `next_phase_id` and
 /// `next_relation_id` counters (so a Call needs only `neuron` and `phase_id`, with zero `FuncId`).
 /// Participating neurons hold `function_index` (single reverse index for recognition Finding and
 /// relation uniqueness — no separate `exact_relations` map) and `used_by` back-references (for learning non-firing
@@ -12,8 +12,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 
 use crate::core::{EdgeSnapshot, Offset};
-use crate::dictionary::{match_oriented, match_snap_either, FuncDef, Relation};
-use crate::storage::edge_index_data::{edge_index_key, is_base_exact_ends, EdgeIndexData, EdgeIndexKey};
+use crate::dictionary::{Function, Relation};
+use crate::storage::edge_index_data::{EdgeIndexData, EdgeIndexKey};
 use crate::storage::outcome_index_data::{OutcomeIndexData, OutcomeIndexKey};
 use crate::storage::relation_index_data::RelationIndexData;
 use crate::storage::{Observation, OutcomeTally, OutcomeTarget, OutcomeWrite, RewardOutcome};
@@ -25,9 +25,9 @@ pub struct Neuron {
     pub id: NeuronId,
     pub h: usize,
     pub alive: bool,
-    /// Interneurons only: the one owned function definition (`None` for a base neuron or an emptied interneuron).
+    /// Interneurons only: the one owned function (`None` for a base neuron or an emptied interneuron).
     #[serde(default)]
-    pub def: Option<FuncDef>,
+    pub function: Option<Function>,
     /// Monotonic per-neuron `PhaseId` allocator (never reused, never renumbered).
     pub next_phase_id: PhaseId,
     /// Monotonic per-neuron `RelationId` allocator (unique in `relation_index`).
@@ -66,7 +66,7 @@ impl Neuron {
             id,
             h: h.max(1),
             alive: true,
-            def: None,
+            function: None,
             next_phase_id: 0,
             next_relation_id: 0,
             function_index: FxHashMap::default(),
@@ -113,7 +113,7 @@ impl Neuron {
 
         // Mark dead and drop the function definition along with all history and lookup indexes.
         self.alive = false;
-        self.def = None;
+        self.function = None;
         self.function_index.clear();
         self.used_by.clear();
         self.history.clear();
@@ -236,15 +236,14 @@ impl Neuron {
     fn index_edges(edge_index: &mut FxHashMap<EdgeIndexKey, EdgeIndexData>, observation: &Observation) {
         // Index each outside edge under its `(covered_by, phase_a, top_b_neuron_id, offset)` key.
         for snap in &observation.edges {
-            let Some(key) = edge_index_key(observation.covered_by, snap) else {
+            let Some(key) = snap.index_key(observation.covered_by) else {
                 continue;
             };
 
-            edge_index.entry(key).or_default().insert(
-                observation.id,
-                snap.edge_id,
-                is_base_exact_ends(&snap.end_a, &snap.end_b),
-            );
+            edge_index
+                .entry(key)
+                .or_default()
+                .insert(observation.id, snap.edge_id, snap.is_base_exact());
         }
     }
 
@@ -313,7 +312,7 @@ impl Neuron {
         let mut seen_keys: FxHashSet<EdgeIndexKey> = FxHashSet::default();
 
         for snap in &observation.edges {
-            let Some(key) = edge_index_key(observation.covered_by, snap) else {
+            let Some(key) = snap.index_key(observation.covered_by) else {
                 continue;
             };
 
@@ -410,7 +409,7 @@ impl Neuron {
     /// `Observation`, keeping `edge_index` exact.
     fn merge_edge(&mut self, id: ObservationId, snap: EdgeSnapshot) {
         let edge_id = snap.edge_id;
-        let new_base = is_base_exact_ends(&snap.end_a, &snap.end_b);
+        let new_base = snap.is_base_exact();
         let mut old_entry: Option<(EdgeIndexKey, bool)> = None;
         let new_key: Option<EdgeIndexKey>;
 
@@ -421,11 +420,11 @@ impl Neuron {
             };
 
             let covered_by = obs.covered_by;
-            new_key = edge_index_key(covered_by, &snap);
+            new_key = snap.index_key(covered_by);
 
             if let Some(existing) = obs.edges.iter_mut().find(|e| e.edge_id == edge_id) {
-                let old_key = edge_index_key(covered_by, existing);
-                let old_base = is_base_exact_ends(&existing.end_a, &existing.end_b);
+                let old_key = existing.index_key(covered_by);
+                let old_base = existing.is_base_exact();
                 *existing = snap;
 
                 if old_key == new_key && old_base == new_base {
@@ -500,37 +499,44 @@ impl Neuron {
         new_absorbed: &[EdgeSnapshot],
         consumed_edge_ids: &[EdgeId],
     ) {
-        let mut removed_edges: Vec<(EdgeIndexKey, EdgeId)> = Vec::new();
 
         // Update the observation in place and collect the `edge_index` keys of consumed edges.
-        {
-            let Some(observation) = self.find_observation_mut(id) else {
-                return;
-            };
-
-            let covered_by = observation.covered_by;
-
-            if !consumed_edge_ids.is_empty() {
-                observation.edges.retain(|edge| {
-                    if consumed_edge_ids.contains(&edge.edge_id) {
-                        if let Some(key) = edge_index_key(covered_by, edge) {
-                            removed_edges.push((key, edge.edge_id));
-                        }
-
-                        false
-                    } else {
-                        true
-                    }
-                });
-            }
-
-            Self::merge_observation_inner(observation, new_inner);
-            observation.absorbed.extend_from_slice(new_absorbed);
-        }
+        let Some(observation) = self.find_observation_mut(id) else {
+            return;
+        };
+        let removed_edges = Self::drop_consumed_edges(observation, consumed_edge_ids);
+        Self::merge_observation_inner(observation, new_inner);
+        observation.absorbed.extend_from_slice(new_absorbed);
 
         // Propagate consumed outside edges and updated inner hits to the lookup indexes.
         self.remove_indexed_edges(id, removed_edges);
         self.sync_relation_index_updates(id, new_inner);
+    }
+
+    /// Remove edges in `consumed_edge_ids` from `observation.edges` and return their `(key, edge_id)` pairs.
+    fn drop_consumed_edges(
+        observation: &mut Observation,
+        consumed_edge_ids: &[EdgeId],
+    ) -> Vec<(EdgeIndexKey, EdgeId)> {
+
+        // Skip scanning `observation.edges` when no outside edge was consumed.
+        let mut removed_edges = Vec::new();
+        if consumed_edge_ids.is_empty() {
+            return removed_edges;
+        }
+
+        // Drop each consumed edge and record its index key for removal from `edge_index`.
+        let covered_by = observation.covered_by;
+        observation.edges.retain(|edge| {
+            if !consumed_edge_ids.contains(&edge.edge_id) {
+                return true;
+            }
+            if let Some(key) = edge.index_key(covered_by) {
+                removed_edges.push((key, edge.edge_id));
+            }
+            false
+        });
+        removed_edges
     }
 
     /// Collect `(old_key, new_key, edge_id, is_base)` re-indexing moves when `observation.covered_by`
@@ -545,15 +551,10 @@ impl Neuron {
         // Pair each outside edge's previous `covered_by` key with its new `Some(parent_id)` key.
         for snap in &observation.edges {
             if let (Some(old_key), Some(new_key)) = (
-                edge_index_key(old_covered, snap),
-                edge_index_key(Some(parent_id), snap),
+                snap.index_key(old_covered),
+                snap.index_key(Some(parent_id)),
             ) {
-                moves.push((
-                    old_key,
-                    new_key,
-                    snap.edge_id,
-                    is_base_exact_ends(&snap.end_a, &snap.end_b),
-                ));
+                moves.push((old_key, new_key, snap.edge_id, snap.is_base_exact()));
             }
         }
 
@@ -658,7 +659,7 @@ impl Neuron {
         }
 
         // O(1) exact path when both ends are bare base activations and every entry in the partition is base-exact.
-        if is_base_exact_ends(&relation.end_a, &relation.end_b) && !index_data.has_non_base_entries() {
+        if relation.is_base_exact() && !index_data.has_non_base_entries() {
             return Some(index_data.exact_base_observation_count() as f32);
         }
 
@@ -710,20 +711,23 @@ impl Neuron {
     /// Evaluate a single indexed edge snapshot against `relation` (including self-stripping when `owner_id` is set).
     #[inline]
     fn score_indexed_edge(relation: &Relation, owner_id: Option<NeuronId>, snap: &EdgeSnapshot) -> f32 {
+
         // First score the edge directly without stripping `end_b`.
-        let best = match_oriented(relation, &snap.end_a, &snap.end_b, &snap.offset).map_or(0.0, |err| 1.0 - err);
+        let best = relation
+            .match_oriented(&snap.end_a, &snap.end_b, &snap.offset)
+            .map_or(0.0, |err| 1.0 - err);
 
         // When checking support for `owner_id`, also try stripping `owner_id` off the top of `end_b`.
         let Some(owner_neuron_id) = owner_id else {
             return best;
         };
-
-        if snap.end_b.len() < 2 || snap.end_b.last().map_or(true, |tb| tb.neuron_id != owner_neuron_id) {
+        if snap.end_b.len() < 2 || snap.end_b.top().map_or(true, |tb| tb.neuron_id != owner_neuron_id) {
             return best;
         }
-
-        let stripped_b = &snap.end_b[..snap.end_b.len() - 1];
-        let stripped_gain = match_oriented(relation, &snap.end_a, stripped_b, &snap.offset).map_or(0.0, |err| 1.0 - err);
+        let stripped_b = snap.end_b.lower_slice();
+        let stripped_gain = relation
+            .match_oriented(&snap.end_a, stripped_b, &snap.offset)
+            .map_or(0.0, |err| 1.0 - err);
         best.max(stripped_gain)
     }
 
@@ -858,7 +862,7 @@ impl Neuron {
             (None, None) => total,
             (Some(index_data), None) => {
                 // O(1) exact path when both `relation` and every edge in this direct partition are bare base-to-base.
-                if is_base_exact_ends(&relation.end_a, &relation.end_b) && !index_data.has_non_base_entries() {
+                if relation.is_base_exact() && !index_data.has_non_base_entries() {
                     return total + index_data.exact_base_observation_count() as f32;
                 }
 
@@ -969,9 +973,10 @@ impl Neuron {
 
         // Match the stripped stacks in `relation`'s orientation and convert error to score.
         let error = if at_back {
-            match_oriented(relation, stripped_a, stripped_b, &snap.offset)?
-        } else {
-            match_oriented(relation, stripped_b, stripped_a, &snap.offset.negated())?
+            relation.match_oriented(stripped_a, stripped_b, &snap.offset)?
+        }
+        else {
+            relation.match_oriented(stripped_b, stripped_a, &snap.offset.negated())?
         };
         Some(1.0 - error)
     }
@@ -1341,10 +1346,10 @@ impl Neuron {
         // Score the qualifying orientation(s) without allocating a negated offset.
         let mut best = 0.0f32;
         if try_forward && (!b_is_self || top_b.unwrap().phase_id == phase_b) {
-            best = best.max(match_oriented(relation, stripped_a, stripped_b, &snap.offset).map_or(0.0, |err| 1.0 - err));
+            best = best.max(relation.match_oriented(stripped_a, stripped_b, &snap.offset).map_or(0.0, |err| 1.0 - err));
         }
         if try_reverse && (!b_is_self || top_b.unwrap().phase_id == phase_a) {
-            best = best.max(match_oriented(relation, stripped_b, stripped_a, &relation.offset).map_or(0.0, |err| 1.0 - err));
+            best = best.max(relation.match_oriented(stripped_b, stripped_a, &relation.offset).map_or(0.0, |err| 1.0 - err));
         }
         best
     }
@@ -1401,14 +1406,14 @@ impl Neuron {
         if !try_forward && !try_reverse {
             return 0.0;
         }
-        let stripped_a = &snap.end_a[..snap.end_a.len() - 1];
-        let stripped_b = &snap.end_b[..snap.end_b.len() - 1];
+        let stripped_a = snap.end_a.lower_slice();
+        let stripped_b = snap.end_b.lower_slice();
         let mut best = 0.0f32;
         if try_forward {
-            best = best.max(match_oriented(relation, stripped_a, stripped_b, &snap.offset).map_or(0.0, |err| 1.0 - err));
+            best = best.max(relation.match_oriented(stripped_a, stripped_b, &snap.offset).map_or(0.0, |err| 1.0 - err));
         }
         if try_reverse {
-            best = best.max(match_oriented(relation, stripped_b, stripped_a, &relation.offset).map_or(0.0, |err| 1.0 - err));
+            best = best.max(relation.match_oriented(stripped_b, stripped_a, &relation.offset).map_or(0.0, |err| 1.0 - err));
         }
         best
     }
@@ -1595,8 +1600,12 @@ impl Neuron {
         // Relabel `child` frames on both endpoints of every snapshot in `edges`.
         let mut changed = false;
         for snapshot in edges {
-            changed |= rewrite_stack_inline(&mut snapshot.end_a, child, parent, parent_child_phase, child_to_parent_phase);
-            changed |= rewrite_stack_inline(&mut snapshot.end_b, child, parent, parent_child_phase, child_to_parent_phase);
+            changed |= snapshot
+                .end_a
+                .rewrite_inline(child, parent, parent_child_phase, child_to_parent_phase);
+            changed |= snapshot
+                .end_b
+                .rewrite_inline(child, parent, parent_child_phase, child_to_parent_phase);
         }
         changed
     }
@@ -1854,63 +1863,28 @@ impl Neuron {
         (self.history.len(), tallies)
     }
 
-    /// Check if any `FuncDef` on this neuron already holds a relation matching `candidate` in either
+    /// Check if any `Function` on this neuron already holds a relation matching `candidate` in either
     /// orientation under the Static top gate + per-edge match threshold (`error < 0.5`).
     pub fn holds_matching_relation(&self, candidate: &Relation) -> bool {
 
-        // Check every relation in `self.def` in both forward and reversed orientations.
+        // Check every relation in `self.function` in both forward and reversed orientations.
         let negated_offset = candidate.offset.negated();
-        self.def.as_ref().map_or(false, |def| {
+        self.function.as_ref().map_or(false, |def| {
             def.relations.iter().any(|existing| {
-                match_oriented(existing, &candidate.end_a, &candidate.end_b, &candidate.offset).is_some()
-                    || match_oriented(existing, &candidate.end_b, &candidate.end_a, &negated_offset).is_some()
+                existing
+                    .match_oriented(&candidate.end_a, &candidate.end_b, &candidate.offset)
+                    .is_some()
+                    || existing
+                        .match_oriented(&candidate.end_b, &candidate.end_a, &negated_offset)
+                        .is_some()
             })
         })
     }
 
     /// Check if `self.history` has any call where `relation` matched either direction (`inside` or `beside`).
     pub fn has_any_match_in_history(&self, relation: &Relation) -> bool {
-        self.history.iter().any(|row| {
-            row.edges
-                .iter()
-                .any(|s| match_snap_either(relation, s).is_some())
-        })
+        self.history
+            .iter()
+            .any(|row| row.edges.iter().any(|snap| relation.match_snapshot(snap).is_some()))
     }
-}
-
-/// Relabel `child` frames of a `NeuronState` stack onto `parent` after an Inline-Merge:
-/// stacked `[..., child@p_i, parent@p_child, ...]` collapses to `[..., parent@mapped_p_i, ...]`,
-/// and a `child@p_i` frame with no parent frame over it becomes `parent@mapped_p_i` in place.
-pub fn rewrite_stack_inline(
-    stack: &mut Vec<NeuronState>,
-    child: NeuronId,
-    parent: NeuronId,
-    parent_child_phase: PhaseId,
-    child_to_parent_phase: &FxHashMap<PhaseId, PhaseId>,
-) -> bool {
-
-    let mut changed = false;
-    let mut i = 0;
-    while i < stack.len() {
-        let mapped = (stack[i].neuron_id == child)
-            .then(|| child_to_parent_phase.get(&stack[i].phase_id).copied())
-            .flatten();
-        let Some(mapped_p) = mapped else {
-            i += 1;
-            continue;
-        };
-        let stacked = stack
-            .get(i + 1)
-            .map_or(false, |up| up.neuron_id == parent && up.phase_id == parent_child_phase);
-        if stacked {
-            stack[i + 1].phase_id = mapped_p;
-            stack.remove(i);
-        } else {
-            stack[i].neuron_id = parent;
-            stack[i].phase_id = mapped_p;
-            i += 1;
-        }
-        changed = true;
-    }
-    changed
 }

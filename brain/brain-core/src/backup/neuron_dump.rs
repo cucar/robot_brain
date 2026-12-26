@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use serde::{Deserialize, Serialize};
 
 use crate::core::Offset;
-use crate::dictionary::FuncDef;
+use crate::dictionary::Function;
 use crate::storage::{Neuron, Observation};
 use crate::types::*;
 
@@ -14,7 +14,7 @@ pub(super) struct NeuronDump {
     h: usize,
     alive: bool,
     #[serde(default)]
-    def: Option<FuncDef>,
+    def: Option<Function>,
     next_phase_id: PhaseId,
     #[serde(alias = "next_rel_id")]
     next_relation_id: RelationId,
@@ -35,7 +35,7 @@ impl NeuronDump {
             id: neuron.id,
             h: neuron.h,
             alive: neuron.alive,
-            def: neuron.def.clone(),
+            def: neuron.function.clone(),
             next_phase_id: neuron.next_phase_id,
             next_relation_id: neuron.next_relation_id,
             function_index: neuron.function_index.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
@@ -51,7 +51,7 @@ impl NeuronDump {
         // Restore durable fields and rebuild the `function_index` map from serialized pairs.
         let mut neuron = Neuron::new(self.id, self.h);
         neuron.alive = self.alive;
-        neuron.def = self.def;
+        neuron.function = self.def;
         neuron.next_phase_id = self.next_phase_id;
         neuron.next_relation_id = self.next_relation_id;
         neuron.function_index = self.function_index.into_iter().collect();

@@ -1,6 +1,7 @@
 use crate::brain::{Brain, Output};
 use crate::core::{Offset, Policy, Position};
-use crate::dictionary::{match_oriented, Relation};
+use crate::core::NeuronStack;
+use crate::dictionary::Relation;
 use crate::storage::OutcomeTarget;
 use crate::types::*;
 
@@ -70,16 +71,16 @@ fn test_symmetric_stack_error_and_half_threshold() {
     let relation = Relation {
         relation_id: 0,
         offset: Offset::from_slice(&[0, 1, 0]),
-        end_a: vec![
+        end_a: NeuronStack::new(vec![
             NeuronState { neuron_id: 1, phase_id: 0, lap: 0 },
             NeuronState { neuron_id: 10, phase_id: 1, lap: 0 },
             NeuronState { neuron_id: 20, phase_id: 2, lap: 0 },
-        ],
-        end_b: vec![
+        ]),
+        end_b: NeuronStack::new(vec![
             NeuronState { neuron_id: 2, phase_id: 0, lap: 0 },
             NeuronState { neuron_id: 11, phase_id: 1, lap: 0 },
             NeuronState { neuron_id: 21, phase_id: 2, lap: 0 },
-        ],
+        ]),
     };
 
     let sf = |n, p, l| NeuronState { neuron_id: n, phase_id: p, lap: l };
@@ -87,25 +88,26 @@ fn test_symmetric_stack_error_and_half_threshold() {
     // 1. Exact match -> 0.0 error
     let ea = vec![sf(1, 0, 0), sf(10, 1, 0), sf(20, 2, 0)];
     let eb = vec![sf(2, 0, 0), sf(11, 1, 0), sf(21, 2, 0)];
-    let err = match_oriented(&relation, &ea, &eb, &Offset::from_slice(&[0, 1, 0])).expect("exact match");
+    let err = relation.match_oriented(&ea, &eb, &Offset::from_slice(&[0, 1, 0])).expect("exact match");
     assert!(err.abs() < 1e-6);
 
     // 2. One lower-stack phase mismatch out of 6 units -> error = 1/6 ≈ 0.1667 < 0.5 (accepted!)
     let ea_minor = vec![sf(1, 0, 0), sf(10, 99, 0), sf(20, 2, 0)];
-    let err = match_oriented(&relation, &ea_minor, &eb, &Offset::from_slice(&[0, 1, 0]))
+    let err = relation
+        .match_oriented(&ea_minor, &eb, &Offset::from_slice(&[0, 1, 0]))
         .expect("1/6 error passes < 0.5");
     assert!((err - (1.0 / 6.0)).abs() < 1e-5, "got err = {}", err);
 
     // 3. Top-of-stack hard gate failure (phase_id mismatch) -> None!
     let ea_bad_top = vec![sf(1, 0, 0), sf(10, 1, 0), sf(20, 99, 0)];
-    assert!(match_oriented(&relation, &ea_bad_top, &eb, &Offset::from_slice(&[0, 1, 0])).is_none());
+    assert!(relation.match_oriented(&ea_bad_top, &eb, &Offset::from_slice(&[0, 1, 0])).is_none());
 
     // 4. Per-edge match threshold: 3/6 = 0.5 -> refused (>= 0.5)!
     let ea_half = vec![sf(99, 0, 0), sf(10, 99, 0), sf(20, 2, 0)];
     let eb_half = vec![sf(2, 0, 0), sf(11, 99, 0), sf(21, 2, 0)];
     assert!(
-        match_oriented(&relation, &ea_half, &eb_half, &Offset::from_slice(&[0, 1, 0])).is_none(),
-        "error >= 0.5 must be refused by per-edge D54"
+        relation.match_oriented(&ea_half, &eb_half, &Offset::from_slice(&[0, 1, 0])).is_none(),
+        "error >= 0.5 must be refused by per-edge threshold"
     );
 }
 
@@ -137,14 +139,14 @@ fn test_xy_alternation_full_lifecycle() {
         if frame == 6 {
             let dict = brain.get_dictionary_entries();
             assert_eq!(dict.len(), 1, "Frame 6 should create XY open thread, got {:?}", dict);
-            assert!(!dict[0].def.is_cycle, "Frame 6 XY starts as 1-rel open thread");
-            assert_eq!(dict[0].def.relations.len(), 1);
+            assert!(!dict[0].function.is_cycle, "Frame 6 XY starts as 1-rel open thread");
+            assert_eq!(dict[0].function.relations.len(), 1);
         }
         if frame == 9 {
             let dict = brain.get_dictionary_entries();
             assert_eq!(dict.len(), 1, "Frame 9 should keep single XY interneuron");
-            assert!(dict[0].def.is_cycle, "Frame 9 XY should close into 2-bead cycle via Self-Stripping");
-            assert_eq!(dict[0].def.relations.len(), 2);
+            assert!(dict[0].function.is_cycle, "Frame 9 XY should close into 2-bead cycle via Self-Stripping");
+            assert_eq!(dict[0].function.relations.len(), 2);
         }
         if frame >= 12 {
             // Single live Call on the apex for the entire stretch!
@@ -195,7 +197,7 @@ fn test_xy_alternation_full_lifecycle() {
         };
         brain.process_frame(&[Input { neuron_dimension: dim, bucket: cur, pos: Position::zero() }], Vec::new());
         let dict = brain.get_dictionary_entries();
-        if dict.iter().any(|e| !e.def.is_cycle && e.def.relations.len() == 1) {
+        if dict.iter().any(|e| !e.function.is_cycle && e.function.relations.len() == 1) {
             xy_opened = true;
             break;
         }
@@ -258,7 +260,7 @@ fn test_hollow_square_absorbs_and_closes_then_opens_on_break() {
         brain.process_frame(&full_ring, Vec::new());
     }
     let dict = brain.get_dictionary_entries();
-    let has_closed_loop = dict.iter().any(|e| e.def.is_cycle && e.def.relations.len() == 8);
+    let has_closed_loop = dict.iter().any(|e| e.function.is_cycle && e.function.relations.len() == 8);
     assert!(
         has_closed_loop,
         "Chord-free 8-ring should Inline-Merge & close via absorbed edge into an 8-rel closed loop; got {:?}",
@@ -282,7 +284,7 @@ fn test_hollow_square_absorbs_and_closes_then_opens_on_break() {
     }
     let dict_after = brain.get_dictionary_entries();
     assert!(
-        !dict_after.iter().any(|e| e.def.is_cycle && e.def.relations.len() >= 7),
+        !dict_after.iter().any(|e| e.function.is_cycle && e.function.relations.len() >= 7),
         "After permanently breaking one bead of the ring, the closed loop must open; got {:?}",
         dict_after.iter().map(|e| &e.description).collect::<Vec<_>>()
     );
@@ -320,7 +322,7 @@ fn test_stock_associations_no_fake_cycle() {
     }
     let dict = brain.get_dictionary_entries();
     assert!(
-        dict.iter().all(|e| !e.def.is_cycle),
+        dict.iter().all(|e| !e.function.is_cycle),
         "Guard 1 (offset != 0): association cliques must NEVER close into fake cycles! got {:?}",
         dict.iter().map(|e| &e.description).collect::<Vec<_>>()
     );
@@ -345,7 +347,7 @@ fn test_cut_split_on_broken_interior_relation() {
     }
     let dict_flat = brain.get_dictionary_entries();
     assert!(
-        dict_flat.iter().any(|e| !e.def.is_cycle && e.def.relations.len() == 3),
+        dict_flat.iter().any(|e| !e.function.is_cycle && e.function.relations.len() == 3),
         "Expected 3-rel flat thread a->b->c->d (via Inline-Merge); got {:?}",
         dict_flat.iter().map(|e| &e.description).collect::<Vec<_>>()
     );
@@ -364,7 +366,7 @@ fn test_cut_split_on_broken_interior_relation() {
     let dict_split = brain.get_dictionary_entries();
     // Both `a->b` and `c->d` should survive as independent 1-relation functions, and the 3-relation `a->b->c->d` should be gone!
     assert!(
-        !dict_split.iter().any(|e| e.def.relations.len() == 3),
+        !dict_split.iter().any(|e| e.function.relations.len() == 3),
         "Broken interior relation b->c should Cut-Split the 3-rel thread! got {:?}",
         dict_split.iter().map(|e| &e.description).collect::<Vec<_>>()
     );
@@ -860,9 +862,9 @@ fn test_inline_merge_rewrites_history_board_and_reward_phases() {
     }
     let dictionary = brain.get_dictionary_entries();
     assert_eq!(dictionary.len(), 2);
-    assert!(dictionary.iter().all(|e| !e.def.is_cycle));
-    let first = dictionary.iter().find(|e| e.def.bead_neuron(0) == c).unwrap().interneuron_id;
-    let second = dictionary.iter().find(|e| e.def.bead_neuron(0) == a).unwrap().interneuron_id;
+    assert!(dictionary.iter().all(|e| !e.function.is_cycle));
+    let first = dictionary.iter().find(|e| e.function.bead_neuron(0) == c).unwrap().interneuron_id;
+    let second = dictionary.iter().find(|e| e.function.bead_neuron(0) == a).unwrap().interneuron_id;
     assert_eq!(name_beads(&brain, first), vec![c, d]);
     assert_eq!(name_beads(&brain, second), vec![a, b]);
 
@@ -884,7 +886,7 @@ fn test_inline_merge_rewrites_history_board_and_reward_phases() {
             };
             assert_eq!(name_beads(&brain, third.interneuron_id), vec![first, second]);
             over = Some(third.interneuron_id);
-            second_bead = third.def.phases[1];
+            second_bead = third.function.phases[1];
 
             // Until the merge, a call of the third thread stands at the bead of the second, and records there.
             let n = brain.thalamus.neuron(third.interneuron_id).unwrap();
@@ -900,7 +902,7 @@ fn test_inline_merge_rewrites_history_board_and_reward_phases() {
     let dictionary = brain.get_dictionary_entries();
     assert_eq!(dictionary.len(), 1);
     assert_eq!(dictionary[0].interneuron_id, over);
-    let def = &dictionary[0].def;
+    let def = &dictionary[0].function;
     assert!(!def.is_cycle);
     assert_eq!(name_beads(&brain, over), vec![c, d, a, b]);
     let tip_phase = *def.phases.back().unwrap();
@@ -908,7 +910,7 @@ fn test_inline_merge_rewrites_history_board_and_reward_phases() {
 
     // History: no stack of any neuron names a spliced thread, stacked under the third or bare.
     let is_spliced = |id: NeuronId| id == first || id == second;
-    let names_spliced = |stack: &Vec<NeuronState>| stack.iter().any(|s| is_spliced(s.neuron_id));
+    let names_spliced = |stack: &[NeuronState]| stack.iter().any(|s| is_spliced(s.neuron_id));
     for neuron in brain.thalamus.export_all_neurons() {
         for o in &neuron.history {
             assert!(!o.covered_by.is_some_and(is_spliced), "neuron #{} is still covered by a spliced thread", neuron.id);
@@ -984,8 +986,8 @@ fn test_covered_advancing_cycle_extends_under_its_cover() {
     }
     let dictionary = brain.get_dictionary_entries();
     assert_eq!(dictionary.len(), 2);
-    assert!(dictionary.iter().all(|e| e.def.is_cycle));
-    let inner = dictionary.iter().find(|e| e.def.bead_neuron(0) < 26).unwrap().interneuron_id;
+    assert!(dictionary.iter().all(|e| e.function.is_cycle));
+    let inner = dictionary.iter().find(|e| e.function.bead_neuron(0) < 26).unwrap().interneuron_id;
     let outer = dictionary.iter().find(|e| e.interneuron_id != inner).unwrap().interneuron_id;
 
     // One more lap: z, x, y, x.
@@ -1069,7 +1071,7 @@ fn test_covered_advancing_cycle_survives_past_h_under_cover() {
     }
     let dictionary = brain.get_dictionary_entries();
     assert_eq!(dictionary.len(), 2);
-    let inner = dictionary.iter().find(|e| e.def.bead_neuron(0) < 26).unwrap().interneuron_id;
+    let inner = dictionary.iter().find(|e| e.function.bead_neuron(0) < 26).unwrap().interneuron_id;
     let outer = dictionary.iter().find(|e| e.interneuron_id != inner).unwrap().interneuron_id;
 
     // Enter a lap (`z, x, y, x`) so `outer` covers `inner`.
@@ -1112,6 +1114,8 @@ fn test_covered_advancing_cycle_survives_past_h_under_cover() {
 /// The world runs action 0 through one lap and action 1 through the next, so every stance sees both.
 /// Returns the brain, the letter and action dimensions, the channel, and the two functions: the alternation's and the one over it.
 fn teach_covered_laps(laps: usize) -> (Brain, NeuronDimensionId, NeuronDimensionId, ChannelId, NeuronId, NeuronId) {
+
+    // Build a letters+action brain and teach alternating rewarded laps of `"zxyxyxy"`.
     let mut brain = Brain::new(64, Policy::events_to_actions(), 1, 1, true, Vec::new());
     let ch = brain.declare_channel("letters", Some(("letter", 26)), Some(("act", 2)), &[]);
     let dim = brain.channels[ch as usize].event.unwrap();
@@ -1121,9 +1125,11 @@ fn teach_covered_laps(laps: usize) -> (Brain, NeuronDimensionId, NeuronDimension
             show_rewarded_letter(&mut brain, (dim, act, ch), c, (lap % 2) as u32);
         }
     }
+
+    // Identify the inner alternation function and the outer wrapper function.
     let dictionary = brain.get_dictionary_entries();
     assert_eq!(dictionary.len(), 2);
-    let inner = dictionary.iter().find(|e| e.def.bead_neuron(0) < 26).unwrap().interneuron_id;
+    let inner = dictionary.iter().find(|e| e.function.bead_neuron(0) < 26).unwrap().interneuron_id;
     let outer = dictionary.iter().find(|e| e.interneuron_id != inner).unwrap().interneuron_id;
     (brain, dim, act, ch, inner, outer)
 }
@@ -1412,12 +1418,12 @@ fn test_six_bar_lap_closes_its_cycle_without_a_wrapper() {
     // No second Call of the lap is ever opened, and no function of the lap's function following itself is built.
     let dictionary = brain.get_dictionary_entries();
     assert_eq!(dictionary.len(), 2, "{:?}", dictionary.iter().map(|e| e.description.clone()).collect::<Vec<_>>());
-    let cycles: Vec<_> = dictionary.iter().filter(|e| e.def.is_cycle).collect();
+    let cycles: Vec<_> = dictionary.iter().filter(|e| e.function.is_cycle).collect();
     assert_eq!(cycles.len(), 1);
     let lap_function = cycles[0];
-    assert_eq!(lap_function.def.relations.len(), 4);
+    assert_eq!(lap_function.function.relations.len(), 4);
     for e in &dictionary {
-        for r in e.def.relations.iter() {
+        for r in e.function.relations.iter() {
             assert!(
                 !(r.top_a().neuron_id == lap_function.interneuron_id && r.top_b().neuron_id == lap_function.interneuron_id),
                 "a function of the lap following itself: {}",
@@ -1442,14 +1448,14 @@ fn test_calls_at_different_laps_do_not_seal_a_one_relation_cycle() {
         for &c in &pattern {
             brain.process_frame(&[Input { neuron_dimension: dim, bucket: letter_bucket(c), pos: Position::zero() }], Vec::new());
             if one_relation.is_none() {
-                let entry = brain.get_dictionary_entries().into_iter().find(|e| e.def.bead_neuron(0) >= 26);
-                one_relation = entry.filter(|e| e.def.relations.len() == 1).map(|e| (e.interneuron_id, e.def.is_cycle));
+                let entry = brain.get_dictionary_entries().into_iter().find(|e| e.function.bead_neuron(0) >= 26);
+                one_relation = entry.filter(|e| e.function.relations.len() == 1).map(|e| (e.interneuron_id, e.function.is_cycle));
             }
         }
     }
     let dictionary = brain.get_dictionary_entries();
     assert_eq!(dictionary.len(), 2, "{:?}", dictionary.iter().map(|e| e.description.clone()).collect::<Vec<_>>());
-    let alternation = dictionary.iter().find(|e| e.def.bead_neuron(0) < 26).unwrap();
+    let alternation = dictionary.iter().find(|e| e.function.bead_neuron(0) < 26).unwrap();
     let over = dictionary.iter().find(|e| e.interneuron_id != alternation.interneuron_id).unwrap();
 
     // The relation from one stretch's Call to the next joins Calls at different laps: it is born a thread.
@@ -1458,14 +1464,14 @@ fn test_calls_at_different_laps_do_not_seal_a_one_relation_cycle() {
     assert!(!born_cycle, "ends at different laps are not the same end");
 
     // The other transition joins it, and the two close the whole twelve-frame lap as one cycle.
-    assert!(over.def.is_cycle);
-    assert_eq!(over.def.relations.len(), 2);
-    for r in over.def.relations.iter() {
+    assert!(over.function.is_cycle);
+    assert_eq!(over.function.relations.len(), 2);
+    for r in over.function.relations.iter() {
         assert_eq!(r.top_a().neuron_id, alternation.interneuron_id);
         assert_eq!(r.top_b().neuron_id, alternation.interneuron_id);
         assert_ne!(r.end_a, r.end_b);
     }
-    let laps: Vec<u32> = over.def.relations.iter().map(|r| r.top_a().lap).collect();
+    let laps: Vec<u32> = over.function.relations.iter().map(|r| r.top_a().lap).collect();
     assert_ne!(laps[0], laps[1], "the two stretches end at different laps");
     let board = brain.get_board();
     assert_eq!(board.activations.values().filter(|x| x.covered_by.is_none()).count(), 1, "one Call on the apex");

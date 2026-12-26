@@ -232,18 +232,24 @@ impl JsBrain {
         format!("{:016x}", std::hash::Hasher::finish(&hasher))
     }
 
+    /// Return flattened `[interneuron_id, structural_stamp, ...]` pairs for every living function.
     #[napi]
     pub fn read_function_stamps(&self) -> Vec<f64> {
+
+        // Hash each living dictionary entry into a JS-safe 52-bit stamp paired with its ID.
         let brain = self.inner.borrow();
         brain
             .get_dictionary_entries()
             .iter()
-            .flat_map(|e| [e.interneuron_id as f64, stamp_def(e.interneuron_id, &e.def)])
+            .flat_map(|e| [e.interneuron_id as f64, stamp_def(e.interneuron_id, &e.function)])
             .collect()
     }
 
+    /// Describe the requested interneuron functions in the order given.
     #[napi]
     pub fn describe_functions(&self, ids: Vec<u32>) -> Vec<FunctionOut> {
+
+        // Format each existing interneuron function into a JS `FunctionOut`.
         let brain = self.inner.borrow();
         let activation_dim_count = brain.activation_dimensions.len();
         ids.into_iter()
@@ -252,7 +258,7 @@ impl JsBrain {
                 let entry = DictionaryEntry {
                     interneuron_id,
                     description: def.describe(interneuron_id, activation_dim_count),
-                    def: def.clone(),
+                    function: def.clone(),
                 };
                 Some(describe_function_entry(&entry, activation_dim_count))
             })

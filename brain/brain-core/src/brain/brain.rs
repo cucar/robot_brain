@@ -18,7 +18,7 @@ use rustc_hash::FxHashMap;
 use crate::board::Board;
 use crate::brain::{DictionaryEntry, FrameStats, Output};
 use crate::core::{ActivationDimensions, EdgeSnapshot, Offset, Policy, Position};
-use crate::dictionary::FuncDef;
+use crate::dictionary::Function;
 use crate::recognition::FrameActivity;
 use crate::storage::{NeuronFacts, OutcomeTarget, Registry, Thalamus};
 use crate::types::*;
@@ -419,7 +419,7 @@ impl Brain {
         &self.thalamus.registry
     }
 
-    /// Total number of living `FuncDef`s across all living interneurons.
+    /// Total number of living `Function`s across all living interneurons.
     pub fn count_functions(&self) -> usize {
         self.thalamus.count_functions()
     }
@@ -433,8 +433,10 @@ impl Brain {
             .count()
     }
 
-    /// All living `FuncDef`s across living interneurons in ascending `NeuronId` order.
+    /// All living `Function`s across living interneurons in ascending `NeuronId` order.
     pub fn get_dictionary_entries(&self) -> Vec<DictionaryEntry> {
+
+        // Collect each living interneuron's function and formatted description in ascending ID order.
         let activation_dim_count = self.activation_dimensions.len();
         let mut out = Vec::new();
         for interneuron_id in self.thalamus.living_interneurons() {
@@ -444,15 +446,15 @@ impl Brain {
             let description = def.describe(interneuron_id, activation_dim_count);
             out.push(DictionaryEntry {
                 interneuron_id,
-                def: def.clone(),
+                function: def.clone(),
                 description,
             });
         }
         out
     }
 
-    /// The `FuncDef` owned by `interneuron_id`.
-    pub fn def_of(&self, interneuron_id: NeuronId) -> Option<&FuncDef> {
+    /// The `Function` owned by `interneuron_id`.
+    pub fn def_of(&self, interneuron_id: NeuronId) -> Option<&Function> {
         self.thalamus.def_of(interneuron_id)
     }
 

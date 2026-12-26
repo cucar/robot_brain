@@ -2,8 +2,8 @@
 /// selection votes on base targets only, so nothing calls into this module yet.
 ///
 /// Expands an inferred `(neuron_id, phase_id)` standing at `at: Position` down to base `(NeuronId, Position)`
-/// symbols. Because every `Neuron` owns a monotonic `next_phase_id` across all of its `FuncDef`s,
-/// `phase_id` uniquely identifies both the owning `FuncDef` and the exact anchor bead inside it.
+/// symbols. Because every `Neuron` owns a monotonic `next_phase_id` across all of its `Function`s,
+/// `phase_id` uniquely identifies both the owning `Function` and the exact anchor bead inside it.
 ///
 /// - Open thread: walks backward from `anchor_idx` subtracting `relation.offset` and forward adding `relation.offset`.
 /// - Closed spatial shape (`lap_offset == 0`): walks around the loop from `anchor_idx`.
@@ -13,17 +13,20 @@
 
 use crate::brain::Brain;
 use crate::core::Position;
-use crate::dictionary::FuncDef;
+use crate::dictionary::Function;
 use crate::types::*;
 
 /// Read the `(neuron, phase_id)` of bead `bead_idx` in `def`.
 #[allow(dead_code)]
 #[inline]
-fn bead_symbol(def: &FuncDef, bead_idx: usize) -> (NeuronId, PhaseId) {
+fn bead_symbol(def: &Function, bead_idx: usize) -> (NeuronId, PhaseId) {
+
+    // Read `top_a` for interior/leading beads, or `top_b` of the last relation for the trailing bead.
     if bead_idx < def.relations.len() {
         let top = def.relations[bead_idx].top_a();
         (top.neuron_id, top.phase_id)
-    } else {
+    }
+    else {
         let top = def.relations[bead_idx - 1].top_b();
         (top.neuron_id, top.phase_id)
     }
@@ -31,17 +34,17 @@ fn bead_symbol(def: &FuncDef, bead_idx: usize) -> (NeuronId, PhaseId) {
 
 #[allow(dead_code)]
 impl Brain {
-    /// Find interneuron `neuron_id`'s `FuncDef` and the anchor bead index of `phase_id`.
+    /// Find interneuron `neuron_id`'s `Function` and the anchor bead index of `phase_id`.
     /// Falls back to bead 0 if `phase_id` was removed by Leave/Cut-Split.
-    fn find_def_and_anchor(&self, neuron_id: NeuronId, phase_id: PhaseId) -> Option<(&FuncDef, usize)> {
+    fn find_def_and_anchor(&self, neuron_id: NeuronId, phase_id: PhaseId) -> Option<(&Function, usize)> {
         let n = self.thalamus.neuron(neuron_id)?;
-        let def = n.def.as_ref()?;
+        let def = n.function.as_ref()?;
         let idx = def.phases.iter().position(|&p| p == phase_id).unwrap_or(0);
         Some((def, idx))
     }
 
     /// Expand `(neuron_id, phase_id)` standing at `at` one level down into `(child_neuron_id, child_phase, child_pos)`.
-    /// Returns `None` for base neurons or interneurons with no living `FuncDef`.
+    /// Returns `None` for base neurons or interneurons with no living `Function`.
     pub(crate) fn expand_once(
         &self,
         neuron_id: NeuronId,

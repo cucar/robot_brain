@@ -1,7 +1,7 @@
 /// Thalamus — relay between `Brain` and its partitioned `Neuron`s (`Region[R] -> Column[C] -> Neuron`).
 ///
 /// Owns:
-/// - `Region[R]` tree (all `Neuron`s, each interneuron owning its `FuncDef`s, `function_index`, `used_by`,
+/// - `Region[R]` tree (all `Neuron`s, each interneuron owning its `Function`s, `function_index`, `used_by`,
 ///   `history` of observations (neighborhoods and rewards), `edge_index`, and `relation_index`)
 /// - `Registry`: fixed `NeuronFacts` (`kind`, `neuron_dimension`, `bucket`, `channel`, `alive`).
 
@@ -9,7 +9,7 @@ use rayon::prelude::*;
 
 use super::region::Region;
 use crate::core::{EdgeSnapshot, Offset};
-use crate::dictionary::{FuncDef, Relation};
+use crate::dictionary::{Function, Relation};
 use crate::storage::{Neuron, NeuronFacts, OutcomeTally, OutcomeWrite, Registry};
 use crate::types::*;
 
@@ -70,7 +70,7 @@ impl Thalamus {
     }
 
     /// Collect bidirectional `(src, dst, offset)` entries for `def`'s relations to register in `function_index`.
-    fn collect_function_index_edges(def: &FuncDef) -> Vec<(NeuronId, NeuronId, Offset)> {
+    fn collect_function_index_edges(def: &Function) -> Vec<(NeuronId, NeuronId, Offset)> {
 
         // Emit both forward and reversed relation endpoints for each relation in `def`.
         let mut edges = Vec::with_capacity(def.relations.len() * 2);
@@ -84,7 +84,7 @@ impl Thalamus {
     }
 
     /// Collect the minimum stack depth for each neuron referenced anywhere in `def`.
-    fn collect_used_by_refs(def: &FuncDef) -> Vec<(NeuronId, u32)> {
+    fn collect_used_by_refs(def: &Function) -> Vec<(NeuronId, u32)> {
 
         // Deduplicate referenced neurons, keeping each neuron's shallowest stack depth.
         let mut map = rustc_hash::FxHashMap::<NeuronId, u32>::default();
@@ -122,7 +122,7 @@ impl Thalamus {
     pub fn register_interneuron_indexes(&mut self, interneuron_id: NeuronId) {
 
         // Snapshot relation endpoints and referenced neurons before mutating target neurons.
-        let Some(def) = self.neuron(interneuron_id).and_then(|n| n.def.as_ref()) else {
+        let Some(def) = self.neuron(interneuron_id).and_then(|n| n.function.as_ref()) else {
             return;
         };
         let function_edges = Self::collect_function_index_edges(def);
@@ -134,7 +134,7 @@ impl Thalamus {
     }
 
     /// Remove all `function_index` and `used_by` entries pointing to `interneuron_id` across all living neurons.
-    /// Typically followed by `register_interneuron_indexes(interneuron_id)` when `interneuron_id.def` mutated.
+    /// Typically followed by `register_interneuron_indexes(interneuron_id)` when `interneuron_id.function` mutated.
     pub fn unregister_interneuron_indexes(&mut self, interneuron_id: NeuronId) {
         self.dispatch_living(|n| {
             n.remove_function_index(interneuron_id);
@@ -142,7 +142,7 @@ impl Thalamus {
         });
     }
 
-    /// Synchronize `function_index` and `used_by` after mutating `interneuron_id.def`.
+    /// Synchronize `function_index` and `used_by` after mutating `interneuron_id.function`.
     pub fn sync_interneuron_indexes(&mut self, interneuron_id: NeuronId, old_refs: &[NeuronId]) {
 
         // Strip stale entries from previously referenced neurons, then register current ones.
@@ -155,29 +155,31 @@ impl Thalamus {
         self.register_interneuron_indexes(interneuron_id);
     }
 
-    /// List all living interneurons (in ascending `NeuronId` order) that hold a `FuncDef`.
+    /// List all living interneurons (in ascending `NeuronId` order) that hold a `Function`.
     pub fn living_interneurons(&self) -> Vec<NeuronId> {
+
+        // Filter the registry for living interneurons whose `Neuron.function` is present.
         self.registry
             .iter()
             .filter(|(id, f)| {
-                f.alive && f.kind == NeuronKind::Inter && self.neuron(*id).map_or(false, |n| n.def.is_some())
+                f.alive && f.kind == NeuronKind::Inter && self.neuron(*id).map_or(false, |n| n.function.is_some())
             })
             .map(|(id, _)| id)
             .collect()
     }
 
-    /// Count the `FuncDef`s across all living interneurons.
+    /// Count the `Function`s across all living interneurons.
     pub fn count_functions(&self) -> usize {
         self.registry
             .iter()
             .filter(|(_, f)| f.alive && f.kind == NeuronKind::Inter)
-            .filter(|(id, _)| self.neuron(*id).map_or(false, |n| n.def.is_some()))
+            .filter(|(id, _)| self.neuron(*id).map_or(false, |n| n.function.is_some()))
             .count()
     }
 
-    /// Borrow an interneuron's `FuncDef` for read-only inspection.
-    pub fn def_of(&self, id: NeuronId) -> Option<&FuncDef> {
-        self.neuron(id).and_then(|n| n.def.as_ref())
+    /// Borrow an interneuron's `Function` for read-only inspection.
+    pub fn def_of(&self, id: NeuronId) -> Option<&Function> {
+        self.neuron(id).and_then(|n| n.function.as_ref())
     }
 
     /// Return the parent `NeuronId`s recorded in `neuron_id`'s `used_by` index.
@@ -187,14 +189,14 @@ impl Thalamus {
             .unwrap_or_default()
     }
 
-    /// Return all `NeuronId`s currently referenced anywhere in `interneuron_id`'s `FuncDef`.
+    /// Return all `NeuronId`s currently referenced anywhere in `interneuron_id`'s `Function`.
     pub fn definition_references(&self, interneuron_id: NeuronId) -> Vec<NeuronId> {
 
         // Flatten all neuron references from the interneuron's definition if present.
         self.neuron(interneuron_id)
             .map(|neuron| {
                 neuron
-                    .def
+                    .function
                     .iter()
                     .flat_map(|def| def.referenced_neurons().into_iter().map(|(id, _)| id))
                     .collect()

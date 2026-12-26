@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 
 use serde::{Deserialize, Serialize};
 
-use crate::core::{EdgeSnapshot, Offset};
+use crate::core::Offset;
 use crate::types::*;
 
 /// Key for `Neuron.edge_index`: `(covered_by, top_a.phase_id, top_b.neuron_id, offset)`.
@@ -221,24 +221,4 @@ impl EdgeIndexData {
 
         removed_base
     }
-}
-
-/// True iff a single stack consists of one bare base frame (`phase_id == 0`, `lap == 0`).
-#[inline]
-fn is_bare_base_stack(stack: &[NeuronState]) -> bool {
-    stack.len() == 1 && stack[0].phase_id == 0 && stack[0].lap == 0
-}
-
-/// True iff both ends are bare base stacks with zero lower Call frames.
-#[inline]
-pub(crate) fn is_base_exact_ends(end_a: &[NeuronState], end_b: &[NeuronState]) -> bool {
-    is_bare_base_stack(end_a) && is_bare_base_stack(end_b)
-}
-
-/// Build the `EdgeIndexKey` for an edge snapshot belonging to an observation with `covered_by`.
-#[inline]
-pub(crate) fn edge_index_key(covered_by: Option<NeuronId>, snap: &EdgeSnapshot) -> Option<EdgeIndexKey> {
-    let top_a = snap.top_a()?;
-    let top_b = snap.top_b()?;
-    Some((covered_by, top_a.phase_id, top_b.neuron_id, snap.offset.clone()))
 }

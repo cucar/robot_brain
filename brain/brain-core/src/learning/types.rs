@@ -3,7 +3,7 @@
 use rustc_hash::FxHashSet;
 
 use crate::core::Offset;
-use crate::dictionary::{FuncDef, Relation};
+use crate::dictionary::{Function, Relation};
 use crate::types::{EdgeId, NeuronId, NeuronState, ObservationId, PhaseId};
 
 /// Candidate relation proposed by learning's Thread `Join`.
@@ -35,7 +35,7 @@ pub(crate) struct JoinEligibility {
 /// Thread endpoint context and O(1) deduplication state used while collecting `Join` candidates.
 pub(crate) struct JoinCollectionContext<'a> {
     pub(crate) interneuron_id: NeuronId,
-    pub(crate) definition: &'a FuncDef,
+    pub(crate) definition: &'a Function,
     pub(crate) front_phase: PhaseId,
     pub(crate) back_phase: PhaseId,
     pub(crate) front_neuron_id: NeuronId,

@@ -5,9 +5,9 @@ use std::cmp::Ordering;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::types::{Group, WaveGroupOutcome};
-use crate::board::{ActivationState, Edge};
+use crate::board::Edge;
 use crate::brain::Brain;
-use crate::dictionary::{FuncDef, Relation};
+use crate::dictionary::{Function, Relation};
 use crate::storage::NeuronFacts;
 use crate::types::*;
 
@@ -83,12 +83,12 @@ impl Brain {
     /// Build a zero-ID structural `Relation` directly from an active board `Edge` without cloning.
     fn build_relation_from_edge(edge: &Edge) -> Relation {
 
-        // Convert each activation stack into its corresponding `NeuronState` stack.
+        // Convert each activation stack into its corresponding `NeuronStack`.
         Relation {
             relation_id: 0,
             offset: edge.offset.clone(),
-            end_a: edge.a_stack.iter().map(ActivationState::to_neuron_state).collect(),
-            end_b: edge.b_stack.iter().map(ActivationState::to_neuron_state).collect(),
+            end_a: edge.a_stack.to_neuron_stack(),
+            end_b: edge.b_stack.to_neuron_stack(),
         }
     }
 
@@ -304,7 +304,7 @@ impl Brain {
         Some(winner)
     }
 
-    /// Allocate a brand-new interneuron holding a single-relation `FuncDef` for `relation`
+    /// Allocate a brand-new interneuron holding a single-relation `Function` for `relation`
     /// and register its `function_index` and `used_by` indexes in `Thalamus`.
     fn create_single_relation_interneuron(&mut self, mut relation: Relation) -> NeuronId {
 
@@ -317,7 +317,7 @@ impl Brain {
             relation.relation_id = neuron.alloc_relation_id();
             let p0 = neuron.alloc_phase_id();
             let p1 = if is_self_cycle { None } else { Some(neuron.alloc_phase_id()) };
-            neuron.def = Some(FuncDef::new_single(relation, p0, p1));
+            neuron.function = Some(Function::new_single(relation, p0, p1));
         }
         self.thalamus.register_interneuron_indexes(new_interneuron_id);
         new_interneuron_id

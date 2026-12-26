@@ -35,4 +35,11 @@ impl Fit {
     pub(super) fn min_activation_id(&self) -> ActivationId {
         self.slots.iter().map(|&(a, _, _)| a).min().unwrap_or(ActivationId::MAX)
     }
+
+    /// Deduplication key `(interneuron_id, extend_call, sorted_activation_ids)` for this fit.
+    pub(super) fn dedup_key(&self) -> (NeuronId, Option<ActivationId>, Vec<ActivationId>) {
+        let mut activations: Vec<ActivationId> = self.slots.iter().map(|&(a, _, _)| a).collect();
+        activations.sort_unstable();
+        (self.interneuron_id, self.extend_call, activations)
+    }
 }

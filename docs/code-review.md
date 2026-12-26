@@ -9,14 +9,15 @@ Structured directly around `Brain::process_frame` ([brain.rs](../brain/brain-cor
 | Stage | Entry Point | Status |
 | --- | --- | --- |
 | **0. `start_frame`** | `Brain::start_frame` | **Done** |
-| **1. `recognize_frame`** | `Brain::recognize_frame` | **Mostly done** (refactored; light checks + perf left) |
-| **2. `update_functions`** | `Brain::update_functions` | **Up next** (4 small sub-steps: Leave, Cut-Split, Inline-Merge, Join) |
+| **1. `recognize_frame`** | `Brain::recognize_frame` | **Mostly done** (refactored; light checks left) |
+| **1b. Backup & Remove `serde`** | `backup.rs` & all core structs | **Up next** (restore CSV/MySQL backups, strip all `serde`) |
+| **2. `update_functions`** | `Brain::update_functions` | Pending (4 small sub-steps: Leave, Cut-Split, Inline-Merge, Join) |
 | **3. `create_functions`** | `Brain::create_functions` | Pending |
 | **4. `process_rewards`** | `Brain::process_rewards` | Pending |
 | **5. `prune_outside` & `decommission_neurons`** | `Board::prune_outside` → `Brain::decommission_neurons` | Pending |
 | **6. `infer`** | `Brain::infer` | Pending |
 | **7. `finish_frame`** | `Brain::finish_frame` | Pending |
-| **8. Post-Pipeline** | N-API, Backup, Tests, Docs, Refactors | After Stages 2–7 |
+| **8. Post-Pipeline** | N-API, Tests, Docs, Refactors | After Stages 2–7 |
 
 ---
 
@@ -40,15 +41,21 @@ Refactored significantly (fit assembly & `FitIndex` moved onto `Board`, stateles
   - [ ] **Unified Space = Time (`R26`):** No `offset_t == 0` priority; verify `same_channel_tiebreak` in `FitRank` ([fit_rank.rs](../brain/brain-core/src/board/fit_rank.rs)).
   - [ ] **Mixed-dimension Call bounds (`position.rs`):** Check `lower_to` / `raise_to` ([position.rs](../brain/brain-core/src/core/position.rs#L100-L112)) when a Call covers children with different activation dimensions (missing dim reads as `0`).
   - [ ] **Edge tie-breaking note:** `is_better_edge` ([fitter.rs](../brain/brain-core/src/board/fitter.rs#L38-L43)) still breaks equal-error edge ties by `EdgeId` (`edge_id < best_id`), making multi-stock runs sensitive to edge creation order — decide whether to replace with a deterministic `D2`/position tie-break.
-- **Performance (Tier 2 — partially resolved):**
-  - [ ] **Per-edge stack allocations & full-board refresh scan:**
-    - `match_single_edge` ([recognize.rs](../brain/brain-core/src/recognition/recognize.rs#L146-L171)) allocates two `Vec<NeuronState>`s (`end_a`, `end_b`) per matched edge before checking `function_index` or Call layers, and `collect_indexed_functions` ([matcher.rs](../brain/brain-core/src/storage/matcher.rs#L56-L85)) allocates a `Vec<NeuronId>` and clones `offset` / `negated_offset`.
-    - `refresh_interneuron_edge_matches` ([recognize.rs](../brain/brain-core/src/recognition/recognize.rs#L208-L229), called from Stage 2 on every `FuncDef` mutation) scans **every** standing edge in `self.board.edges` even when unrelated to `interneuron_id`.
-    - *Fix:* check `function_index` / Call layers on `&[ActivationState]` before allocating (or use a zero-allocation view in `match_oriented`), and filter standing edges by `interneuron_id`'s top relation endpoints or live Calls before matching.
+- **Performance (Tier 2 — done):**
+  - [x] **Per-edge stack allocations & full-board refresh scan:** eliminated per-edge `Vec<NeuronState>` conversions via zero-allocation `StackFrame` trait (`types.rs`, `board/activation_state.rs`, `dictionary/relation.rs`), removed `Vec<NeuronId>` / double lookup in `Thalamus::match_edge_stacks` (`storage/matcher.rs`), and pre-filtered standing edges in `refresh_interneuron_edge_matches` (`recognition/recognize.rs`). Verified 21/21 benchmarks `different: 0`.
 
 ---
 
-## Stage 2 — `update_functions` *(Up Next)*
+## Stage 1b — Backup & Context: Restore CSV/MySQL & Remove All `serde` *(Before `update_functions`)*
+
+- **Files:** [backup.rs](../brain/brain-core/src/backup/backup.rs), [neuron_dump.rs](../brain/brain-core/src/backup/neuron_dump.rs), [backup/types.rs](../brain/brain-core/src/backup/types.rs), [Cargo.toml](../brain/brain-core/Cargo.toml), [apps/db/db.sql](../apps/db/db.sql), [apps/db/import.js](../apps/db/import.js), [apps/db/export.js](../apps/db/export.js), and all `brain-core` structs with `serde` derives/attributes.
+- [ ] **Restore headerless CSV backups** matching a v2 MySQL schema (directly loadable via `LOAD DATA INFILE` as on `main`, replacing the unrequested `serde_json` rewrite from `6879e9f`), and update `apps/db/` (`db.sql`, `import.js`, `export.js`).
+- [ ] **Remove all `serde` / `serde_json` everywhere:** delete `serde` and `serde_json` from `Cargo.toml`, strip every `#[derive(Serialize, Deserialize)]` and `#[serde(...)]` attribute from every struct/enum in the codebase, and delete `BrainDump` / `ContextDump` / `NeuronDump`.
+- [ ] **Verify load integrity:** `size >= 1` validation on load, `rebuild_frame_positions`, `refresh_all_edge_matches`, and full save/load + context round-trip tests.
+
+---
+
+## Stage 2 — `update_functions`
 
 Entry point: `Brain::update_functions` ([update.rs](../brain/brain-core/src/learning/update.rs#L58-L97)). Split into 4 independent sub-steps so each can be reviewed cleanly on its own:
 
@@ -88,7 +95,7 @@ Entry point: `Brain::update_functions` ([update.rs](../brain/brain-core/src/lear
 
 ## Stage 3 — `create_functions`
 
-- **Files:** [create.rs](../brain/brain-core/src/learning/create.rs), [neuron.rs](../brain/brain-core/src/storage/neuron.rs#L622-L710) (`uncovered_support_upper_bound`, `uncovered_relation_support_at_least`), [func_def.rs](../brain/brain-core/src/dictionary/func_def.rs).
+- **Files:** [create.rs](../brain/brain-core/src/learning/create.rs), [neuron.rs](../brain/brain-core/src/storage/neuron.rs#L622-L710) (`uncovered_support_upper_bound`, `uncovered_relation_support_at_least`), [function.rs](../brain/brain-core/src/dictionary/function.rs).
 - [ ] **Wave loop & candidate ranking:** `collect_wave_candidate_groups`, `evaluate_wave_group`, `pick_and_prune_wave_winner` (standing count → `same_channel_tiebreak` → uncovered support `>= 3` → `D2` older-neuron tie-break `compare_relation_age`).
 - [ ] **1-bead self-cycle check (fixed Bug 3 — FLAGGED FOR CAREFUL CHECK):**
   - `create_single_relation_interneuron` checks full stack equality `relation.end_a == relation.end_b && !relation.offset.is_zero()` plus `holds_stripped_self_relation`.
@@ -164,9 +171,8 @@ Entry point: `Brain::update_functions` ([update.rs](../brain/brain-core/src/lear
 
 Work through these **after** Stages 2–7 are verified:
 
-### 8a. Boundaries, Backup, Tests & Benchmarks
+### 8a. Boundaries, Tests & Benchmarks
 - [ ] **N-API boundary** ([js_brain.rs](../brain/brain-napi/src/js_brain.rs), [convert.rs](../brain/brain-napi/src/convert.rs), [types.rs](../brain/brain-napi/src/types.rs), `index.d.ts`, `libs/node/src/job.js`): `BrainOptions.t`, `activationDimensions` (`size >= 1`), `shift`, `getLongestReach()` returning `T`, `stats.connections` = outcome count, `Output.estimate` = expected reward (`0` for events), JS position output for missing dims.
-- [ ] **Backup & Context** ([backup.rs](../brain/brain-core/src/backup/backup.rs), [neuron_dump.rs](../brain/brain-core/src/backup/neuron_dump.rs), [backup/types.rs](../brain/brain-core/src/backup/types.rs)): `size >= 1` validation on load, `rebuild_frame_positions`, `refresh_all_edge_matches`, saved JSON compatibility.
 - [ ] **Unit tests** ([tests.rs](../brain/brain-core/src/tests.rs)): review tests for accuracy and remove dead/redundant ones.
 - [ ] **Spatial JS jobs** (`apps/mnist/jobs/test.js`, `apps/shapes/jobs/shapes.js`, `moved-two.js`, `varied-two.js`): verify declared spatial board sizes match each job's grid.
 - [ ] **Full `ten-stocks` verification:** re-run full 5,373-frame `ten-stocks` after review fixes settle.
@@ -178,15 +184,13 @@ Work through these **after** Stages 2–7 are verified:
 - [ ] **Clean up untracked scratch outputs** in `apps/benchmarks/got/uncommitted/`.
 
 ### 8c. Dead Code & Structural Refactors *(Separate Pass — Must Stay Byte-Identical on All 19 Benchmarks)*
-*(Already completed: `FuncRelation` → `Relation`, `JoinCand` → `JoinCandidate`, `CandidateFit`/`RankedFit` → `Fit`/`FitRank`, `ActivateItem`/`PendingCallData` removed, `Board` moved onto `Brain`, `Board.edge_by_base` removed, `recognition/fitter.rs` & `elector.rs` replaced by `board/fitter.rs` & `board/fit_index.rs`.)*
+*(Already completed: `FuncDef` → `Function`, `FuncRelation` → `Relation`, `JoinCand` → `JoinCandidate`, `CandidateFit`/`RankedFit` → `Fit`/`FitRank`, `ActivateItem`/`PendingCallData` removed, `Board` moved onto `Brain`, `Board.edge_by_base` removed, `recognition/fitter.rs` & `elector.rs` replaced by `board/fitter.rs` & `board/fit_index.rs`.)*
 
 - [ ] **Dead code & under-construction `expansion.rs`:** resolve or remove [brain/expansion.rs](../brain/brain-core/src/brain/expansion.rs) (`#[allow(dead_code)]`) and any unused methods/tests. When higher-level inference expansion (`R28`/`R36`/`R45`/`R49`) is resumed, two known items remain in `expansion.rs`: (1) remove the `.unwrap_or(0)` bead-0 fallback in `find_def_and_anchor`, and (2) account for child Call spatial spans instead of adding direction-only touch-point offsets directly onto anchor positions.
 - [ ] **Remaining struct renames to decide:**
-  - `FuncDef` → `FunctionDef`
   - `Registry` / `NeuronFacts` → `NeuronRegistry` / `NeuronMetadata`
   - `Group` (`learning/types.rs`) → `CreateCandidate`
   - `ApexEntry` / `Cand` (`brain/types.rs`) → `ApexSnapshot` / `VoteCandidate`
-  - `BrainDump` / `ContextDump` / `NeuronDump` → keep `*Dump` or rename to `*Backup`
-- [ ] **Move remaining free functions onto structs:** `score_end_stack`, `match_oriented`, `match_snap_either` onto `Relation` ([dictionary/relation.rs](../brain/brain-core/src/dictionary/relation.rs)).
+- [x] **Move remaining free functions onto structs:** `match_oriented`, `match_snap_either` onto `Relation`, stack alignment/rewriting onto `NeuronStack` / `ActivationStack`, `fit_dedup_key` onto `Fit`, `is_base_exact_ends` / `edge_index_key` onto `EdgeSnapshot`, `scrub_top_neuron_from_def` / `strip_lower_stack_neuron` onto `Function`.
 - [ ] **Split remaining `impl Brain` modules into dedicated structs:** `learning/` (`update.rs` into `Pruner`/`Splitter`/`Merger`/`Joiner`, `create.rs` into `Creator`), `connect.rs` (`Connector`), `selection.rs` (`Selector`), `death.rs` (`Reaper`), `backup.rs` (`BackupManager`), and optionally move `Registry` from `Thalamus` to `Brain`.
 - [ ] **Multi-threaded parallelization:** see [docs/proposals/parallelization.md](proposals/parallelization.md).

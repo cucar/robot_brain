@@ -99,24 +99,38 @@ pub struct NeuronState {
     pub lap: u32,
 }
 
+/// Zero-allocation read-only view of one stack frame as a `(neuron_id, phase_id, lap)` state.
+pub trait StackFrame {
+    /// Read this stack frame's `(neuron_id, phase_id, lap)` without allocating.
+    fn neuron_state(&self) -> NeuronState;
+}
+
+impl StackFrame for NeuronState {
+    /// Return a copy of this `NeuronState` directly.
+    #[inline]
+    fn neuron_state(&self) -> NeuronState {
+        *self
+    }
+}
+
 /// One relation matched by a live `Edge` on `Board`.
 #[derive(Clone, Copy, Debug)]
 pub struct RelationMatch {
     /// Function interneuron owning the matched relation.
     pub interneuron_id: NeuronId,
-    /// Local `RelationId` within `interneuron_id`'s `FuncDef`.
+    /// Local `RelationId` within `interneuron_id`'s `Function`.
     pub relation_id: RelationId,
-    /// Position of this relation in `FuncDef.relations` (`0..relation_count`).
+    /// Position of this relation in `Function.relations` (`0..relation_count`).
     pub relation_idx: u16,
-    /// Total relation count `K` in `FuncDef.relations`.
+    /// Total relation count `K` in `Function.relations`.
     pub relation_count: u16,
     /// Bead phase at `relation.end_a`.
     pub phase_a: PhaseId,
     /// Bead phase at `relation.end_b`.
     pub phase_b: PhaseId,
-    /// Whether the owning `FuncDef` is a cycle (`is_cycle`).
+    /// Whether the owning `Function` is a cycle (`is_cycle`).
     pub is_cycle: bool,
-    /// Whether the owning `FuncDef` is a closed spatial shape (`is_closed_shape`).
+    /// Whether the owning `Function` is a closed spatial shape (`is_closed_shape`).
     pub is_closed_shape: bool,
     /// For full-stack matches (`extend_call == None`): `true` if `edge.a -> edge.b` matches `end_a -> end_b`,
     /// `false` if `edge.b -> edge.a` matches `end_a -> end_b`.
