@@ -29,8 +29,6 @@ pub const DEFAULT_T: i32 = 10;
 pub struct Brain {
     pub h: usize,
     pub policy: Policy,
-    /// Optional same-channel tie-break during Greedy Cover & Create (default `true`).
-    pub same_channel_tiebreak: bool,
     pub learning: bool,
     pub activation_dimensions: Vec<ActivationDimension>,
     pub neuron_dimensions: Vec<NeuronDimension>,
@@ -70,7 +68,6 @@ impl Brain {
 
         Brain {
             h: h.max(1),
-            same_channel_tiebreak: true,
             board: Board::new(activation_dimensions.iter().map(|d| d.size).collect(), policy.clone()),
             thalamus: Thalamus::new(regions, columns),
             policy,

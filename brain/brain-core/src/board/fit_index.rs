@@ -6,8 +6,8 @@ use super::fit::Fit;
 use super::fit_rank::FitRank;
 use crate::types::*;
 
-/// Deduplication key `(interneuron_id, extend_call, sorted_activation_ids)` for an indexed fit.
-pub(super) type FitKey = (NeuronId, Option<ActivationId>, Vec<ActivationId>);
+/// Deduplication key `(interneuron_id, sorted_activation_ids)` for an indexed new-Call fit.
+pub(super) type FitKey = (NeuronId, Vec<ActivationId>);
 
 /// ID-only secondary index over `Board.fits`.
 ///
@@ -106,13 +106,10 @@ impl FitIndex {
         self.by_edge.clear();
     }
 
-    /// Register `fit_id` in `by_activation` for `fit.extend_call` and every covered slot.
+    /// Register `fit_id` in `by_activation` for every covered slot in `fit.slots`.
     fn index_activations(&mut self, fit_id: FitId, fit: &Fit) {
 
-        // Index the extended Call itself (if any) plus every slot activation in `fit.slots`.
-        if let Some(call_id) = fit.extend_call {
-            self.by_activation.entry(call_id).or_default().push(fit_id);
-        }
+        // Index every slot activation in `fit.slots`.
         for &(activation_id, _, _) in &fit.slots {
             self.by_activation.entry(activation_id).or_default().push(fit_id);
         }
@@ -127,13 +124,10 @@ impl FitIndex {
         }
     }
 
-    /// Remove `fit_id` from `by_activation` for `fit.extend_call` and every covered slot.
+    /// Remove `fit_id` from `by_activation` for every covered slot in `fit.slots`.
     fn unindex_activations(&mut self, fit_id: FitId, fit: &Fit) {
 
-        // Unindex the extended Call (if any) and every slot activation in `fit.slots`.
-        if let Some(call_id) = fit.extend_call {
-            Self::remove_from_bucket(&mut self.by_activation, call_id, fit_id);
-        }
+        // Unindex every slot activation in `fit.slots`.
         for &(activation_id, _, _) in &fit.slots {
             Self::remove_from_bucket(&mut self.by_activation, activation_id, fit_id);
         }

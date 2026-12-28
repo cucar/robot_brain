@@ -22,14 +22,18 @@ export class LapTrader {
 	 * @param {number} settings.initialCapital - the cash each lap starts with
 	 * @param {number} settings.minPrice - where more stocks say own than there are positions, none priced below this is bought
 	 * @param {number} settings.maxPrice - and none priced at this or above
+	 * @param {'overnight'|'open'|'close'|'intraday'} [settings.strategy='overnight'] - execution schedule matching the brain's training horizon
+	 * @param {number} [settings.stopLossPercent=0] - trailing stop-loss in percent below peak anchor while held (0 disables)
 	 */
-	constructor(symbols, { maxPositions, costPercent, initialCapital, minPrice, maxPrice }) {
+	constructor(symbols, { maxPositions, costPercent, initialCapital, minPrice, maxPrice, strategy = 'overnight', stopLossPercent = 0 } = {}) {
 		this.symbols = symbols;
 		this.maxPositions = maxPositions;
-		this.costRate = costPercent / 100;
+		this.costRate = (costPercent ?? 0) / 100;
 		this.initialCapital = initialCapital;
 		this.minPrice = minPrice;
 		this.maxPrice = maxPrice;
+		this.strategy = strategy;
+		this.stopRate = (stopLossPercent ?? 0) / 100;
 		this.startLap();
 	}
 
@@ -39,7 +43,11 @@ export class LapTrader {
 	startLap() {
 		this.cash = this.initialCapital;
 		this.shares = this.symbols.map(() => 0);
+		this.peakPrices = this.symbols.map(() => 0);
 		this.trades = 0;
+		this.stopHits = 0;
+		this.intradayStopHits = 0;
+		this.gapStopHits = 0;
 		this.costPaid = 0;
 		this.values = [this.initialCapital];
 	}
@@ -66,22 +74,108 @@ export class LapTrader {
 	}
 
 	/**
-	 * Trade to the actions: each stock's last action (1 own, 0 out, null none yet) and its estimate, at these prices.
+	 * Check held positions against the trailing stop over the bar that just elapsed (`prevOpens`, `prevLows`) and the
+	 * new bar's open (`openPrices`).
+	 * An intraday stop fills at `min(prevOpen, stopPrice)`; an overnight gap below stop fills at `openPrice` and
+	 * blocks re-entry on that exact same open tick.
+	 * Returns `{ stoppedAtOpen, events }` where `events` lists `{ symbol, kind, price }` for diagnostics.
 	 */
-	trade(actions, estimates, prices) {
-		const owned = this.chooseOwned(actions, estimates, prices);
-		const { sells, buys } = this.planTrades(owned, prices);
-		for (const [i, count] of sells) this.sell(i, count, prices[i]);
-		for (const [i, count] of buys) this.buy(i, count, prices[i]);
+	applyStops(prevOpens, prevLows, openPrices) {
+		const stoppedAtOpen = new Set();
+		const events = [];
+		if (this.stopRate <= 0) return { stoppedAtOpen, events };
+		for (let i = 0; i < this.symbols.length; i++) {
+			if (this.shares[i] <= 0 || this.peakPrices[i] <= 0) continue;
+			const stopPrice = this.peakPrices[i] * (1 - this.stopRate);
+			if (prevLows[i] > 0 && prevLows[i] <= stopPrice) {
+				const fill = Math.min(prevOpens[i], stopPrice);
+				this.sell(i, this.shares[i], fill);
+				this.peakPrices[i] = 0;
+				this.stopHits++;
+				this.intradayStopHits++;
+				events.push({ symbol: this.symbols[i], kind: 'intraday', price: fill });
+			}
+			else if (openPrices[i] > 0 && openPrices[i] <= stopPrice) {
+				this.sell(i, this.shares[i], openPrices[i]);
+				this.peakPrices[i] = 0;
+				this.stopHits++;
+				this.gapStopHits++;
+				stoppedAtOpen.add(i);
+				events.push({ symbol: this.symbols[i], kind: 'gap', price: openPrices[i] });
+			}
+		}
+		return { stoppedAtOpen, events };
 	}
 
 	/**
-	 * The stocks to own: those whose action is own, with a price.
+	 * Update each held position's trailing peak anchor after the bar's trades settle.
+	 */
+	updateStopAnchors(prices) {
+		if (this.stopRate <= 0) return;
+		for (let i = 0; i < this.symbols.length; i++) {
+			if (this.shares[i] <= 0) this.peakPrices[i] = 0;
+			else if (this.peakPrices[i] <= 0) this.peakPrices[i] = prices[i];
+			else this.peakPrices[i] = Math.max(this.peakPrices[i], prices[i]);
+		}
+	}
+
+	/**
+	 * Trade to the actions: each stock's last action (1 own, 0 out, null none yet) and its estimate.
+	 * - `open`: sell and buy at `openPrices` (keep unchanged positions).
+	 * - `close`: sell and buy at `closePrices` (keep unchanged positions).
+	 * - `intraday`: buy `owned` at `openPrices`, sell all at `closePrices` (zero overnight exposure).
+	 * - `overnight`: sell all held shares at `openPrices`, buy `owned` at `closePrices` (zero daytime exposure).
+	 */
+	trade(actions, estimates, openPrices, closePrices = openPrices, blocked = null) {
+		if (this.strategy === 'overnight') {
+			this.tradeOvernight(actions, estimates, openPrices, closePrices, blocked);
+			return;
+		}
+		if (this.strategy === 'intraday') {
+			const owned = this.chooseOwned(actions, estimates, openPrices, blocked);
+			this.tradeIntraday(owned, openPrices, closePrices);
+			return;
+		}
+		const execPrices = this.strategy === 'close' ? closePrices : openPrices;
+		const owned = this.chooseOwned(actions, estimates, execPrices, blocked);
+		const { sells, buys } = this.planTrades(owned, execPrices);
+		for (const [i, count] of sells) this.sell(i, count, execPrices[i]);
+		for (const [i, count] of buys) this.buy(i, count, execPrices[i]);
+	}
+
+	/**
+	 * Pure intraday day-trade: buy `owned` at `openPrices`, then liquidate all shares back to cash at `closePrices`.
+	 */
+	tradeIntraday(owned, openPrices, closePrices) {
+		const { sells, buys } = this.planTrades(owned, openPrices);
+		for (const [i, count] of sells) this.sell(i, count, openPrices[i]);
+		for (const [i, count] of buys) this.buy(i, count, openPrices[i]);
+		this.symbols.forEach((_, i) => {
+			if (this.shares[i] > 0 && closePrices[i] > 0) this.sell(i, this.shares[i], closePrices[i]);
+		});
+	}
+
+	/**
+	 * Pure overnight trade: liquidate last night's shares at `openPrices`, hold cash during the day, then buy tonight's
+	 * `owned` stocks at `closePrices`.
+	 */
+	tradeOvernight(actions, estimates, openPrices, closePrices, blocked) {
+		this.symbols.forEach((_, i) => {
+			if (this.shares[i] > 0 && openPrices[i] > 0) this.sell(i, this.shares[i], openPrices[i]);
+		});
+		const owned = this.chooseOwned(actions, estimates, closePrices, blocked);
+		if (owned.length === 0 || this.cash <= 0) return;
+		const { buys } = this.planTrades(owned, closePrices);
+		for (const [i, count] of buys) this.buy(i, count, closePrices[i]);
+	}
+
+	/**
+	 * The stocks to own: those whose action is own, with a price (and not blocked by an open-gap stop).
 	 * With more than the positions allow: the best by estimate, then the higher price, then the symbol, within the
 	 * price limits.
 	 */
-	chooseOwned(actions, estimates, prices) {
-		let owned = this.symbols.map((_, i) => i).filter(i => actions[i] === 1 && prices[i] > 0);
+	chooseOwned(actions, estimates, prices, blocked = null) {
+		let owned = this.symbols.map((_, i) => i).filter(i => actions[i] === 1 && prices[i] > 0 && !(blocked?.has(i)));
 		if (owned.length <= this.maxPositions) return owned;
 		owned.sort((a, b) => Math.exp(estimates[b]) - Math.exp(estimates[a]) || prices[b] - prices[a] || compareText(this.symbols[a], this.symbols[b]));
 		owned = owned.filter(i => prices[i] >= this.minPrice && prices[i] < this.maxPrice);

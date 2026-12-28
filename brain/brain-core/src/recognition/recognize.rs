@@ -1,6 +1,8 @@
 /// Recognition coordinator: batches edge matching and wave observation syncs through `Thalamus`
 /// while running greedy fit election locally on `Board`.
 
+use rustc_hash::FxHashSet;
+
 use super::frame_activity::FrameActivity;
 use crate::board::AppliedFit;
 use crate::brain::Brain;
@@ -81,10 +83,11 @@ impl Brain {
         activation_ids
     }
 
-    /// Run one synchronous recognition wave:
-    /// 1. One batch `Thalamus::match_edges` call on `wave_edge_ids`.
-    /// 2. Pure-`Board` greedy election drain, staging observation updates into `wave_ops`.
-    /// 3. One batch `Thalamus::apply_recognition_batch` call writing all Call/child/peer observations.
+    /// Run one synchronous recognition wave in four clear phases:
+    /// 1. Phase 1 (local `Board`): extend Calls touching `wave_edge_ids` using each Call's `function`.
+    /// 2. Phase 2 (`Thalamus` batch): match untouched frontier edges in `wave_edge_ids` for brand-new Calls.
+    /// 3. Phase 3 (local `Board`): assemble and greedily elect winning brand-new Calls.
+    /// 4. Phase 4 (`Thalamus` batch): snapshot new Call outside edges and flush wave observations in one batch.
     fn recognize_wave(
         &mut self,
         wave_edge_ids: &[EdgeId],
@@ -94,44 +97,107 @@ impl Brain {
         touched_peers: &mut Vec<ActivationId>,
     ) -> Vec<ActivationId> {
 
-        // Match this wave's frontier in one batch call to `Thalamus` before mutating `Board`.
-        let mut wave_elected = Vec::new();
+        // Phase 1: extend existing Calls locally on `Board` before matching remaining edges for new Calls.
+        let mut wave_activation_ids = Vec::new();
         let mut wave_ops: Vec<(NeuronId, RecognitionOp)> = Vec::new();
         let mut new_call_indices: Vec<(usize, ActivationId)> = Vec::new();
-        let mut edge_matches = self.match_board_edges(wave_edge_ids, match_filter);
-
-        // Drain all non-overlapping winning fits on `Board` without making per-fit `Thalamus` calls.
-        while let Some(applied) = self.board.apply_best_fit(
-            edge_matches,
+        let lifted_in_phase1 = self.extend_wave_calls(
+            wave_edge_ids,
             only_interneuron_id,
-            self.frame_no,
-            self.same_channel_tiebreak,
-        ) {
+            activity.as_deref_mut(),
+            touched_peers,
+            &mut wave_activation_ids,
+            &mut wave_ops,
+        );
 
-            // Stage `FrameActivity` and per-neuron `RecognitionOp`s for this applied fit.
+        // Phase 2 & 3: match surviving untouched frontier edges in `Thalamus`, then elect brand-new Calls.
+        let remaining_edge_ids: Vec<EdgeId> = wave_edge_ids
+            .iter()
+            .copied()
+            .filter(|edge_id| !lifted_in_phase1.contains(edge_id) && self.board.edge(*edge_id).is_some())
+            .collect();
+        if !remaining_edge_ids.is_empty() {
+            let edge_matches = self.match_board_edges(&remaining_edge_ids, match_filter);
+            self.elect_wave_new_calls(
+                edge_matches,
+                only_interneuron_id,
+                activity.as_deref_mut(),
+                touched_peers,
+                &mut wave_activation_ids,
+                &mut wave_ops,
+                &mut new_call_indices,
+            );
+        }
+
+        // Phase 4: snapshot final post-wave outside edges for newly created Calls and flush the wave batch.
+        if self.learning && !wave_ops.is_empty() {
+            self.populate_new_call_edges(&mut wave_ops, &new_call_indices);
+            self.flush_recognition_batch(wave_ops);
+        }
+        wave_activation_ids
+    }
+
+    /// Phase 1 helper: extend existing Calls touching `wave_edge_ids` locally on `Board`, returning
+    /// the set of `EdgeId`s lifted onto those Calls (which wait for the next wave).
+    fn extend_wave_calls(
+        &mut self,
+        wave_edge_ids: &[EdgeId],
+        only_interneuron_id: Option<NeuronId>,
+        mut activity: Option<&mut FrameActivity>,
+        touched_peers: &mut Vec<ActivationId>,
+        wave_activation_ids: &mut Vec<ActivationId>,
+        wave_ops: &mut Vec<(NeuronId, RecognitionOp)>,
+    ) -> FxHashSet<EdgeId> {
+
+        // Apply all winning local Call extensions and stage their activity and observation updates.
+        let extensions = self.board.extend_calls(wave_edge_ids, only_interneuron_id);
+        let mut lifted_edge_ids: FxHashSet<EdgeId> = FxHashSet::default();
+        let mut unused_new_indices = Vec::new();
+        for applied in extensions {
+            lifted_edge_ids.extend(applied.lifted_peers.iter().map(|&(edge_id, _)| edge_id));
             let apex = applied.apex;
             self.stage_applied_fit(
                 applied,
                 activity.as_deref_mut(),
                 touched_peers,
-                &mut wave_ops,
-                &mut new_call_indices,
+                wave_ops,
+                &mut unused_new_indices,
             );
-            wave_elected.push(apex);
-
-            // Remaining pops in this wave consume already-indexed fits; lifted edges wait for the next wave.
-            edge_matches = Vec::new();
+            wave_activation_ids.push(apex);
         }
-
-        // Snapshot final post-wave outside edges for newly created Calls and flush the wave batch to `Thalamus`.
-        if self.learning && !wave_ops.is_empty() {
-            self.populate_new_call_edges(&mut wave_ops, &new_call_indices);
-            self.flush_recognition_batch(wave_ops);
-        }
-        wave_elected
+        lifted_edge_ids
     }
 
-    /// Stream live `&Edge` references for `edge_ids` directly into one batch call on `Thalamus`.
+    /// Phase 3 helper: drain all non-overlapping winning brand-new Calls on `Board` and stage their ops.
+    #[allow(clippy::too_many_arguments)]
+    fn elect_wave_new_calls(
+        &mut self,
+        mut edge_matches: Vec<(EdgeId, Vec<RelationMatch>)>,
+        only_interneuron_id: Option<NeuronId>,
+        mut activity: Option<&mut FrameActivity>,
+        touched_peers: &mut Vec<ActivationId>,
+        wave_activation_ids: &mut Vec<ActivationId>,
+        wave_ops: &mut Vec<(NeuronId, RecognitionOp)>,
+        new_call_indices: &mut Vec<(usize, ActivationId)>,
+    ) {
+
+        // Pop winning new-Call fits until `FitIndex` is empty; lifted edges wait for the next wave.
+        while let Some(applied) = self.board.apply_best_fit(edge_matches, only_interneuron_id) {
+            let apex = applied.apex;
+            self.stage_applied_fit(
+                applied,
+                activity.as_deref_mut(),
+                touched_peers,
+                wave_ops,
+                new_call_indices,
+            );
+            wave_activation_ids.push(apex);
+            edge_matches = Vec::new();
+        }
+    }
+
+    /// Stream `&Edge` references for `edge_ids` directly into one batch call on `Thalamus`,
+    /// returning `RelationMatch`es that each carry a shared `Arc<Function>`.
     fn match_board_edges(
         &self,
         edge_ids: &[EdgeId],
@@ -141,12 +207,14 @@ impl Brain {
         self.thalamus.match_edges(edges, only_interneuron_id)
     }
 
-    /// Refresh stored `relation_matches` on `Board` for a single `interneuron_id` after learning mutated its `Function`.
+    /// Refresh `Activation.function` and stored `Edge.relation_matches` on `Board` for `interneuron_id`
+    /// after learning mutated or emptied it.
     pub(crate) fn refresh_interneuron_edge_matches(&mut self, interneuron_id: NeuronId) {
 
-        // Remove stale matches for `interneuron_id`, then batch-match standing edges inside `Thalamus`.
+        // Clear stale matches for `interneuron_id`, then fetch its updated `Function` and edge matches in one batch.
         self.board.clear_relation_matches(interneuron_id);
-        let updated = self.thalamus.match_interneuron_edges(interneuron_id, self.board.edges.values());
+        let (function, updated) = self.thalamus.match_interneuron_edges(interneuron_id, self.board.edges.values());
+        self.board.set_call_functions(interneuron_id, function);
         for (edge_id, matches) in updated {
             self.board.replace_interneuron_edge_matches(edge_id, interneuron_id, matches);
         }
@@ -155,7 +223,7 @@ impl Brain {
     /// Re-match all functions for `edge_ids` whose stacks were rewritten (e.g. after `Inline-Merge` or `load_context`).
     pub(crate) fn refresh_edge_matches(&mut self, edge_ids: &[EdgeId]) {
 
-        // Match each rewritten edge in one batch call to `Thalamus` and replace its stored `relation_matches`.
+        // Match each rewritten edge in one batch call to `Thalamus` and replace stored matches.
         if edge_ids.is_empty() {
             return;
         }
@@ -163,12 +231,6 @@ impl Brain {
         for (edge_id, matches) in updated {
             self.board.set_edge_matches(edge_id, matches);
         }
-    }
-
-    /// Recompute stored `relation_matches` across all standing edges on `Board` (used after `backup::load_context`).
-    pub(crate) fn refresh_all_edge_matches(&mut self) {
-        let all_edge_ids: Vec<EdgeId> = self.board.edges.keys().copied().collect();
-        self.refresh_edge_matches(&all_edge_ids);
     }
 
     /// Record `FrameActivity` and stage `RecognitionOp`s for one `AppliedFit` placed by `Board`.

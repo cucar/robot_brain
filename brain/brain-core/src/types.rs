@@ -2,7 +2,10 @@
 ///
 /// The value classes that carry methods live in `core/`.
 
+use std::sync::Arc;
+
 use crate::core::{ActivationDimensions, Position};
+use crate::dictionary::Function;
 
 pub type NeuronId = u32;
 pub type ActivationId = u64;
@@ -110,33 +113,19 @@ impl StackFrame for NeuronState {
     }
 }
 
-/// One relation matched by a live `Edge` on `Board`.
-#[derive(Clone, Copy, Debug)]
+/// One full-stack relation matched by an `Edge` on `Board`.
+#[derive(Clone, Debug)]
 pub struct RelationMatch {
     /// Function interneuron owning the matched relation.
     pub interneuron_id: NeuronId,
+    /// Function definition of `interneuron_id` at match time.
+    pub function: Arc<Function>,
     /// Local `RelationId` within `interneuron_id`'s `Function`.
     pub relation_id: RelationId,
-    /// Position of this relation in `Function.relations` (`0..relation_count`).
+    /// Position of this relation in `Function.relations` (`0..relations.len()`).
     pub relation_idx: u16,
-    /// Total relation count `K` in `Function.relations`.
-    pub relation_count: u16,
-    /// Bead phase at `relation.end_a`.
-    pub phase_a: PhaseId,
-    /// Bead phase at `relation.end_b`.
-    pub phase_b: PhaseId,
-    /// Whether the owning `Function` is a cycle (`is_cycle`).
-    pub is_cycle: bool,
-    /// Whether the owning `Function` is a closed spatial shape (`is_closed_shape`).
-    pub is_closed_shape: bool,
-    /// For full-stack matches (`extend_call == None`): `true` if `edge.a -> edge.b` matches `end_a -> end_b`,
-    /// `false` if `edge.b -> edge.a` matches `end_a -> end_b`.
-    /// For Call-layer matches (`extend_call == Some(_)`): `true` if `call -> other` matches `end_a -> end_b`,
-    /// `false` if `other -> call` matches `end_a -> end_b`.
+    /// `true` if `edge.a -> edge.b` matches `end_a -> end_b`, `false` if `edge.b -> edge.a` matches.
     pub forward: bool,
     /// Stack-alignment error in `[0.0, 0.5)`.
     pub error: f32,
-    /// `None` for a full top-stack match; `Some((call_id, call_phase, call_step, call_on_a))` when matched
-    /// at Call `call_id`'s stack layer (`call_on_a == true` means `call_id` sits in `edge.a_stack`).
-    pub extend_call: Option<(ActivationId, PhaseId, u32, bool)>,
 }

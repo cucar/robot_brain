@@ -1,69 +1,81 @@
-/// Stateless batch edge-to-relation matching on `Thalamus` (zero `Board` ownership dependency).
+/// Stateless batch full-stack edge-to-relation matching on `Thalamus` (zero `Board` ownership dependency).
+
+use std::sync::Arc;
+
+use rustc_hash::FxHashMap;
 
 use super::thalamus::Thalamus;
-use crate::board::{ActivationState, Edge};
+use crate::board::Edge;
 use crate::core::Offset;
 use crate::dictionary::Function;
 use crate::types::*;
 
 impl Thalamus {
-    /// Match every active edge in `edges` against `Thalamus` (either all indexed functions or `only_interneuron_id`),
-    /// returning one `(edge_id, relation_matches)` pair per input edge in one coarse batch call.
+    /// Match full endpoint stacks of every edge in `edges` against `Thalamus` (either all indexed functions
+    /// or `only_interneuron_id`), embedding a shared `Arc<Function>` directly in every `RelationMatch`.
     pub fn match_edges<'a>(
         &self,
         edges: impl IntoIterator<Item = &'a Edge>,
         only_interneuron_id: Option<NeuronId>,
     ) -> Vec<(EdgeId, Vec<RelationMatch>)> {
 
-        // Match full endpoint stacks and all internal Call layers for each edge in the batch.
+        // Match full endpoint stacks per edge, sharing one `Arc<Function>` per matched interneuron within this batch.
         let iter = edges.into_iter();
-        let mut result = Vec::with_capacity(iter.size_hint().0);
+        let mut edge_matches = Vec::with_capacity(iter.size_hint().0);
+        let mut batch_functions: FxHashMap<NeuronId, Arc<Function>> = FxHashMap::default();
         for edge in iter {
-            result.push((edge.id, self.match_edge(edge, only_interneuron_id)));
+            let matches = self.match_edge_stacks(
+                &edge.a_stack,
+                &edge.b_stack,
+                &edge.offset,
+                only_interneuron_id,
+                &mut batch_functions,
+            );
+            edge_matches.push((edge.id, matches));
         }
-        result
+        edge_matches
     }
 
-    /// Filter standing `edges` against `interneuron_id`'s live `Function` endpoints and Calls,
-    /// returning only non-empty `(edge_id, relation_matches)` pairs in one coarse batch call.
+    /// Filter standing `edges` against `interneuron_id`'s current `Function` top endpoints, returning
+    /// `(current_function, non_empty_edge_matches)` in one coarse batch call.
     pub fn match_interneuron_edges<'a>(
         &self,
         interneuron_id: NeuronId,
         edges: impl IntoIterator<Item = &'a Edge>,
-    ) -> Vec<(EdgeId, Vec<RelationMatch>)> {
+    ) -> (Option<Arc<Function>>, Vec<(EdgeId, Vec<RelationMatch>)>) {
 
-        // Stop early if `interneuron_id` was retired or holds no non-empty function.
+        // Return empty immediately if `interneuron_id` was retired or holds no non-empty function.
         if !self.registry.is_alive(interneuron_id) {
-            return Vec::new();
+            return (None, Vec::new());
         }
         let Some(function) = self.neuron(interneuron_id).and_then(|neuron| neuron.function.as_ref()) else {
-            return Vec::new();
+            return (None, Vec::new());
         };
         if function.is_empty() {
-            return Vec::new();
+            return (None, Vec::new());
         }
 
-        // Pre-filter standing edges by Call presence or top-endpoint match before full matching.
+        // Pre-filter standing edges by top-endpoint match, sharing one `Arc<Function>` across all returned matches.
+        let shared = Arc::new(function.clone());
+        let mut batch_functions: FxHashMap<NeuronId, Arc<Function>> = FxHashMap::default();
+        batch_functions.insert(interneuron_id, Arc::clone(&shared));
         let mut updated = Vec::new();
         for edge in edges {
-            if !Self::edge_may_match_interneuron(edge, interneuron_id, function) {
+            if !Self::edge_matches_function_endpoints(edge, &shared) {
                 continue;
             }
-            let matches = self.match_edge(edge, Some(interneuron_id));
+            let matches = self.match_edge_stacks(
+                &edge.a_stack,
+                &edge.b_stack,
+                &edge.offset,
+                Some(interneuron_id),
+                &mut batch_functions,
+            );
             if !matches.is_empty() {
                 updated.push((edge.id, matches));
             }
         }
-        updated
-    }
-
-    /// Fast O(d + k) pre-filter: whether `edge` carries a live Call of `interneuron_id` or its top
-    /// endpoint neurons match any relation in `function` in either orientation.
-    #[inline]
-    fn edge_may_match_interneuron(edge: &Edge, interneuron_id: NeuronId, function: &Function) -> bool {
-        edge.a_stack.contains_call(interneuron_id)
-            || edge.b_stack.contains_call(interneuron_id)
-            || Self::edge_matches_function_endpoints(edge, function)
+        (Some(shared), updated)
     }
 
     /// Whether `edge`'s top endpoint neuron pair matches any relation of `function` in either orientation.
@@ -80,39 +92,6 @@ impl Thalamus {
         })
     }
 
-    /// Match one active `edge`'s full stacks and internal Call layers without allocating stacks.
-    fn match_edge(&self, edge: &Edge, only_interneuron_id: Option<NeuronId>) -> Vec<RelationMatch> {
-
-        // Match full endpoint stacks directly via `ActivationState`'s `StackFrame` view.
-        let mut matches = self.match_edge_stacks(&edge.a_stack, &edge.b_stack, &edge.offset, only_interneuron_id);
-
-        // Match any Call sitting along `a_stack` (`idx >= 1`) as a live-Call extension candidate.
-        if edge.a_stack.len() > 1 {
-            self.match_stack_calls(
-                &edge.a_stack,
-                &edge.b_stack,
-                &edge.offset,
-                true,
-                only_interneuron_id,
-                &mut matches,
-            );
-        }
-
-        // Mirror the Call-layer check along `b_stack` (negating the offset) when `b_stack` carries a Call.
-        if edge.b_stack.len() > 1 {
-            let negated_offset = edge.offset.negated();
-            self.match_stack_calls(
-                &edge.b_stack,
-                &edge.a_stack,
-                &negated_offset,
-                false,
-                only_interneuron_id,
-                &mut matches,
-            );
-        }
-        matches
-    }
-
     /// Match full endpoint stacks `(end_a, end_b, offset)` against all indexed functions
     /// (or only `only_interneuron_id`), returning all matching full-stack `RelationMatch`es.
     ///
@@ -125,6 +104,7 @@ impl Thalamus {
         end_b: &[F],
         offset: &Offset,
         only_interneuron_id: Option<NeuronId>,
+        batch_functions: &mut FxHashMap<NeuronId, Arc<Function>>,
     ) -> Vec<RelationMatch> {
 
         // Require non-empty stacks before checking `only_interneuron_id` or `function_index`.
@@ -136,7 +116,7 @@ impl Thalamus {
         // Short-circuit directly when matching a single newly created or updated interneuron.
         if let Some(only_id) = only_interneuron_id {
             let negated_offset = offset.negated();
-            self.match_interneuron_stacks(only_id, end_a, end_b, offset, &negated_offset, &mut matches);
+            self.match_interneuron_stacks(only_id, end_a, end_b, offset, &negated_offset, batch_functions, &mut matches);
             return matches;
         }
 
@@ -153,13 +133,22 @@ impl Thalamus {
         // Match each indexed interneuron's relations against both orientations of `(end_a, end_b)`.
         let negated_offset = offset.negated();
         for &interneuron_id in function_ids {
-            self.match_interneuron_stacks(interneuron_id, end_a, end_b, offset, &negated_offset, &mut matches);
+            self.match_interneuron_stacks(
+                interneuron_id,
+                end_a,
+                end_b,
+                offset,
+                &negated_offset,
+                batch_functions,
+                &mut matches,
+            );
         }
         matches
     }
 
     /// Append all full-stack forward and reversed relation matches of `interneuron_id` against
     /// `(end_a, end_b, offset)` into `out`.
+    #[allow(clippy::too_many_arguments)]
     fn match_interneuron_stacks<F: StackFrame>(
         &self,
         interneuron_id: NeuronId,
@@ -167,6 +156,7 @@ impl Thalamus {
         end_b: &[F],
         offset: &Offset,
         negated_offset: &Offset,
+        batch_functions: &mut FxHashMap<NeuronId, Arc<Function>>,
         out: &mut Vec<RelationMatch>,
     ) {
 
@@ -182,101 +172,37 @@ impl Thalamus {
         }
 
         // Test every relation of `function` in both forward (`a -> b`) and reversed (`b -> a`) orientations.
+        let mut shared_function: Option<Arc<Function>> = None;
         for (relation_idx, relation) in function.relations.iter().enumerate() {
             if let Some(error) = relation.match_oriented(end_a, end_b, offset) {
-                out.push(function.build_relation_match(interneuron_id, relation_idx, true, error, None));
+                let shared = Self::resolve_batch_function(interneuron_id, function, batch_functions, &mut shared_function);
+                out.push(Function::build_relation_match(shared, interneuron_id, relation_idx, true, error));
             }
             if let Some(error) = relation.match_oriented(end_b, end_a, negated_offset) {
-                out.push(function.build_relation_match(interneuron_id, relation_idx, false, error, None));
+                let shared = Self::resolve_batch_function(interneuron_id, function, batch_functions, &mut shared_function);
+                out.push(Function::build_relation_match(shared, interneuron_id, relation_idx, false, error));
             }
         }
     }
 
-    /// Match every Call standing at index `>= 1` in `stack` at its sliced layer against `other_stack`.
-    fn match_stack_calls(
-        &self,
-        stack: &[ActivationState],
-        other_stack: &[ActivationState],
-        call_to_other_offset: &Offset,
-        call_on_a: bool,
-        only_interneuron_id: Option<NeuronId>,
-        out: &mut Vec<RelationMatch>,
-    ) {
-
-        // Index 0 is always a base leaf; every entry at `idx >= 1` is an interneuron Call covering `stack[..idx]`.
-        for (idx, state) in stack.iter().enumerate().skip(1) {
-
-            // When refreshing or recognizing a single interneuron, skip Calls belonging to other interneurons.
-            if only_interneuron_id.is_some_and(|only| only != state.neuron_id) {
-                continue;
-            }
-
-            // Test whether the Call at `idx` can extend across this edge from its sliced inner stack to `other_stack`.
-            self.match_call_layer(
-                state.neuron_id,
-                state.activation_id,
-                state.phase_id,
-                state.step,
-                call_on_a,
-                &stack[..idx],
-                other_stack,
-                call_to_other_offset,
-                out,
-            );
-        }
-    }
-
-    /// Match one Call's sliced stack layer `(call_stack, other_stack, call_to_other_offset)` against
-    /// the relations of `interneuron_id` adjacent to `call_phase`, appending matches into `out`.
-    #[allow(clippy::too_many_arguments)]
-    fn match_call_layer<F: StackFrame>(
-        &self,
+    /// Lazily resolve one shared `Arc<Function>` for `interneuron_id` within the current batch only when a match occurs.
+    fn resolve_batch_function(
         interneuron_id: NeuronId,
-        call_id: ActivationId,
-        call_phase: PhaseId,
-        call_step: u32,
-        call_on_a: bool,
-        call_stack: &[F],
-        other_stack: &[F],
-        call_to_other_offset: &Offset,
-        out: &mut Vec<RelationMatch>,
-    ) {
+        function: &Function,
+        batch_functions: &mut FxHashMap<NeuronId, Arc<Function>>,
+        local_slot: &mut Option<Arc<Function>>,
+    ) -> Arc<Function> {
 
-        // Locate `call_phase` inside `interneuron_id`'s live `Function`.
-        let Some(function) = self.neuron(interneuron_id).and_then(|neuron| neuron.function.as_ref()) else {
-            return;
-        };
-        if function.is_empty() {
-            return;
+        // Reuse the local slot or batch map so `function.clone()` runs at most once per matched interneuron per batch.
+        if let Some(existing) = local_slot.as_ref() {
+            return Arc::clone(existing);
         }
-        let Some(bead_idx) = function.find_phase_idx(call_phase) else {
-            return;
-        };
-        let extend_call = Some((call_id, call_phase, call_step, call_on_a));
-
-        // Test the forward relation leaving `bead_idx` (`call -> other`, `+offset`).
-        let forward_match = function.adjacent_relation_idx(bead_idx, true).and_then(|relation_idx| {
-            let error = function.relations[relation_idx].match_oriented(call_stack, other_stack, call_to_other_offset)?;
-            Some(function.build_relation_match(interneuron_id, relation_idx, true, error, extend_call))
-        });
-        if let Some(relation_match) = forward_match {
-            out.push(relation_match);
-        }
-
-        // Test the backward relation entering `bead_idx` (`other -> call`, `-offset`) for non-advancing functions.
-        if function.is_advancing_cycle() {
-            return;
-        }
-        let backward_match = function.adjacent_relation_idx(bead_idx, false).and_then(|relation_idx| {
-            let error = function.relations[relation_idx].match_oriented(
-                other_stack,
-                call_stack,
-                &call_to_other_offset.negated(),
-            )?;
-            Some(function.build_relation_match(interneuron_id, relation_idx, false, error, extend_call))
-        });
-        if let Some(relation_match) = backward_match {
-            out.push(relation_match);
-        }
+        let shared = Arc::clone(
+            batch_functions
+                .entry(interneuron_id)
+                .or_insert_with(|| Arc::new(function.clone())),
+        );
+        *local_slot = Some(Arc::clone(&shared));
+        shared
     }
 }

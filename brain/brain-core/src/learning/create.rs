@@ -52,7 +52,7 @@ impl Brain {
         while !groups.is_empty() && self.alive < self.max_neurons {
 
             // Ask `Thalamus` for the single strongest surviving group and prune permanently disqualified peers.
-            let Some(relation_template) = self.thalamus.pick_create_winner(&mut groups, self.same_channel_tiebreak) else {
+            let Some(relation_template) = self.thalamus.pick_create_winner(&mut groups) else {
                 break;
             };
 
@@ -248,17 +248,13 @@ impl Thalamus {
     /// Pick the single best surviving group whose uncovered historical support is `>= 3`, pruning
     /// permanently disqualified groups (and the chosen winner) from `groups` for the rest of the wave.
     ///
-    /// Ranked by: (1) highest `standing_count` on the current board, (2) same-channel preference
-    /// when enabled, (3) highest uncovered `relation_support` across `H` observations, and
+    /// Ranked by: (1) highest `standing_count` on the current board, (2) same-channel preference,
+    /// (3) highest uncovered `relation_support` across `H` observations, and
     /// (4) deterministic older-neuron tie-break.
-    pub(crate) fn pick_create_winner(
-        &self,
-        groups: &mut Vec<Group>,
-        same_channel_tiebreak: bool,
-    ) -> Option<Relation> {
+    pub(crate) fn pick_create_winner(&self, groups: &mut Vec<Group>) -> Option<Relation> {
 
         // Sort descending by `(standing_count, same_channel, older_relation)` so we stop at lower tiers.
-        groups.sort_by(|a, b| Self::compare_group_priority(a, b, same_channel_tiebreak));
+        groups.sort_by(Self::compare_group_priority);
         let mut disqualified = vec![false; groups.len()];
         let mut best: Option<(usize, usize, f32, bool)> = None;
 
@@ -267,7 +263,7 @@ impl Thalamus {
 
             // Stop scanning once we enter a strictly lower `(standing_count, same_channel)` tier than `best`.
             let lower_tier = best.as_ref().is_some_and(|&(_, best_count, _, best_same)| {
-                Self::is_lower_priority_tier(group, best_count, best_same, same_channel_tiebreak)
+                Self::is_lower_priority_tier(group, best_count, best_same)
             });
             if lower_tier {
                 break;
@@ -293,16 +289,15 @@ impl Thalamus {
     }
 
     /// Compare two standing edge groups in descending creation priority order:
-    /// (1) highest `standing_count`, (2) same-channel preference when enabled, and (3) older relation first.
-    fn compare_group_priority(a: &Group, b: &Group, same_channel_tiebreak: bool) -> Ordering {
+    /// (1) highest `standing_count`, (2) same-channel preference, and (3) older relation first.
+    fn compare_group_priority(a: &Group, b: &Group) -> Ordering {
 
+        // TODO: same-channel tie-breaking may be an area of experimentation (e.g., whether cross-channel groups should compete equally).
         // Sort higher standing count and same-channel groups first, breaking ties by older relation.
-        let same_a = same_channel_tiebreak && a.same_channel;
-        let same_b = same_channel_tiebreak && b.same_channel;
         b.edge_ids
             .len()
             .cmp(&a.edge_ids.len())
-            .then_with(|| same_b.cmp(&same_a))
+            .then_with(|| b.same_channel.cmp(&a.same_channel))
             .then_with(|| Self::compare_relation_age(&a.relation, &b.relation))
     }
 
@@ -320,14 +315,8 @@ impl Thalamus {
     }
 
     /// Whether `group` sits in a strictly lower `(standing_count, same_channel)` tier than the current winner.
-    fn is_lower_priority_tier(
-        group: &Group,
-        best_count: usize,
-        best_same_channel: bool,
-        same_channel_tiebreak: bool,
-    ) -> bool {
-        group.edge_ids.len() < best_count
-            || (same_channel_tiebreak && best_same_channel && !group.same_channel)
+    fn is_lower_priority_tier(group: &Group, best_count: usize, best_same_channel: bool) -> bool {
+        group.edge_ids.len() < best_count || (best_same_channel && !group.same_channel)
     }
 
     /// Evaluate one candidate `group` against `best_support`, classifying it as permanently

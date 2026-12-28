@@ -151,9 +151,11 @@ impl ContextCsv {
         Self::restore_board_edges(&mut board, edges);
         board.rebuild_frame_positions();
 
-        // Install the restored board and recompute live edge relation matches against `Thalamus`.
+        // Install the restored board, restore Call functions, and recompute edge relation matches.
         brain.board = board;
-        brain.refresh_all_edge_matches();
+        Self::restore_call_functions(brain);
+        let all_edge_ids: Vec<EdgeId> = brain.board.edges.keys().copied().collect();
+        brain.refresh_edge_matches(&all_edge_ids);
         brain.pending_weak = pending_weak;
         Ok(())
     }
@@ -224,6 +226,7 @@ impl ContextCsv {
                 id: CsvCodec::parse_value(&fields[0], "activations.csv", line, "id")?,
                 neuron_id: CsvCodec::parse_value(&fields[1], "activations.csv", line, "neuron_id")?,
                 kind: CsvCodec::parse_kind(&fields[2], "activations.csv", line)?,
+                function: None,
                 channel: CsvCodec::parse_optional(&fields[3], "activations.csv", line, "channel")?,
                 activation_dimensions: ActivationDimensions::from_indices(&axes),
                 pos: CsvCodec::parse_position(&fields[5], "activations.csv", line)?,
@@ -298,12 +301,18 @@ impl ContextCsv {
     /// Insert restored active edges into `board.edges` and rebuild `board.activation_edges`.
     fn restore_board_edges(board: &mut Board, edges: Vec<Edge>) {
 
-        // Insert each edge and register its ID under both top-of-stack endpoint activations.
+        // Insert each edge and register its ID under every activation in both endpoint stacks.
         for edge in edges {
             let edge_id = edge.id;
-            board.activation_edges.entry(edge.top_a().activation_id).or_default().push(edge_id);
-            board.activation_edges.entry(edge.top_b().activation_id).or_default().push(edge_id);
+            board.index_edge_stacks(&edge);
             board.edges.insert(edge_id, edge);
         }
+    }
+
+    /// Fetch `Arc<Function>` handles from `Thalamus` and attach them onto every restored Call on `board`.
+    fn restore_call_functions(brain: &mut Brain) {
+        let call_neuron_ids = brain.board.get_calls_neuron_ids();
+        let functions = brain.thalamus.get_functions(&call_neuron_ids);
+        brain.board.restore_call_functions(functions);
     }
 }

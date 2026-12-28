@@ -127,7 +127,7 @@ graph TB
         TH["<b>Thalamus</b><br/>neuron registry, stateless matcher,<br/>batch dispatch"]
         subgraph Regions["Regions"]
             direction LR
-            C1["<b>Column</b><br/>neurons: owned FuncDef,<br/>H observations (edges + rewards),<br/>edge/relation/outcome indexes"]
+            C1["<b>Column</b><br/>neurons: owned Function,<br/>H observations (edges + rewards),<br/>edge/relation/outcome indexes"]
             C2["<b>Column</b><br/>..."]
         end
         TH -- "batch calls" --> Regions
@@ -224,6 +224,8 @@ The stock trading job (`apps/stocks/jobs/test.js`) also takes:
 | `--episodes <n>` | Laps of the whole history (1 by default); the trader starts each lap with its starting capital |
 | `--max-positions <n>` | Maximum number of stocks owned at once (1 by default) |
 | `--transaction-cost <n>` | Cost per trade, as a percentage (e.g. `0.02` = 0.02%): buys pay more, sells receive less |
+| `--strategy <name>` | Trading horizon (`overnight` by default; `overnight`, `open`, `close`, or `intraday`), matching brain events/rewards to execution |
+| `--stop-loss <n>` | Trailing stop-loss percentage below peak anchor while held (`0` by default, disabled) |
 | `--initial-capital <n>` | Starting cash of each lap (15000 by default) |
 | `--min-price <n>`, `--max-price <n>` | Where more stocks say own than there are positions, none priced outside these is bought (0 and 5000 by default) |
 | `--holdout <n>`, `--offset <n>` | Leave out the last N rows, or skip the first N |
@@ -319,7 +321,7 @@ app. It is not part of the brain core; the brain has no DB dependency.
 
 Take a backup, push it through MySQL, pull it back out, and verify the rehydrated
 brain reproduces the exact same result. Uses the 3-stock sequence config (`KGC,GOLD,SPY`
-with `--volume`) — Episode 1 ends at `$758,904.99` net profit (`767` functions).
+with `--volume`) — Episode 1 ends at `$61,292,105.38` net profit (`838` functions).
 
 ```bash
 # 1. Run one episode and save the brain (and board context)
@@ -333,7 +335,7 @@ Remove-Item -Recurse -Force apps/stocks/jobs/test/backups/roundtrip
 node apps/db/export.js apps/stocks/jobs/test/backups/roundtrip
 
 # 4. Load the round-tripped backup and run another episode — produces the exact same
-#    result as loading directly from disk before MySQL ($7,115,482,556.57, 6518 trades, 1299 functions)
+#    result as loading directly from disk before MySQL ($533,271,989.05, 10269 trades, 1335 functions)
 node apps/stocks/jobs/test.js --symbols KGC,GOLD,SPY --volume --load-brain roundtrip --load-context roundtrip
 ```
 

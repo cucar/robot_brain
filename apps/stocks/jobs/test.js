@@ -6,9 +6,10 @@
  * transaction cost paid and the trades.
  *
  * usage: node apps/stocks/jobs/test.js [--symbols A,B,...] [--episodes 1] [--max-positions 1]
- *        [--transaction-cost 0] [--initial-capital 15000] [--min-price 0] [--max-price 5000] [--holdout 0]
- *        [--offset 0] [--max-frames N] [--timeframe 1D] [--volume] [--every N] [--no-daily] [--random-baseline] [--seed 1]
- *        [--history-depth 256] [--save-brain <label>] [--load-brain <label>] [--disable-learning]
+ *        [--transaction-cost 0] [--strategy overnight|open|close|intraday] [--stop-loss 0] [--initial-capital 15000]
+ *        [--min-price 0] [--max-price 5000] [--holdout 0] [--offset 0] [--max-frames N] [--timeframe 1D] [--volume]
+ *        [--every N] [--no-daily] [--random-baseline] [--seed 1] [--history-depth 256]
+ *        [--save-brain <label>] [--load-brain <label>] [--disable-learning]
  */
 import path from 'node:path';
 import { runJob, readFlag, readNumber } from 'robot-brain';
@@ -49,6 +50,8 @@ class StockTestJob extends LapChannelsJob {
 			trader: {
 				maxPositions: readNumber('--max-positions', 1),
 				costPercent: readNumber('--transaction-cost', 0),
+				strategy: readFlag('--strategy', 'overnight'),
+				stopLossPercent: readNumber('--stop-loss', 0),
 				initialCapital: readNumber('--initial-capital', 15000),
 				minPrice: readNumber('--min-price', 0),
 				maxPrice: readNumber('--max-price', 5000),

@@ -24,7 +24,7 @@ mod recognition;
 #[cfg(test)]
 mod tests;
 
-pub use crate::board::{Activation, ActivationStack, ActivationState, Board, Edge, Frame, LiveExtension};
+pub use crate::board::{Activation, ActivationStack, ActivationState, Board, CallExtension, Edge, Frame};
 pub use crate::brain::{Brain, DictionaryEntry, FrameStats, Output};
 pub use crate::core::{ActivationDimensions, EdgeSnapshot, NeuronStack, Offset, Policy, Position};
 pub use crate::dictionary::{Function, Relation};

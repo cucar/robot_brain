@@ -28,4 +28,4 @@ pub use activation_state::ActivationState;
 pub use board::Board;
 pub use edge::Edge;
 pub(crate) use position_index::PositionIndex;
-pub use types::{AppliedFit, Frame, LiveExtension};
+pub use types::{AppliedFit, CallExtension, Frame};

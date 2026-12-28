@@ -51,11 +51,11 @@ All newly added or modified Rust code under `brain/` must satisfy these rules
   - Separate distinct logical blocks with **one blank line**.
   - Put a `//` line comment **at the top of every logical block** explaining
     what that block does.
-  - **Leave a blank line after the function's opening `{`** whenever the first
-    line of the body is a `//` code block comment (i.e., always in functions
-    > 5 lines, and in short functions that comment major calls).
-  - Never glue a new `//` comment block directly onto the preceding code line
-    or function `{` without a blank line in between.
+  - **Always leave a blank line before every new `//` comment block** — both
+    after a function's opening `{` and between any preceding code statement and
+    the next `//` comment (never write `some_function();` followed immediately on
+    the next line by `// another comment` / `some_other_function();` with no
+    blank line in between).
   - **Short functions (<= 5 lines)** may omit body comments unless they invoke
     a major function (rule of thumb: > ~100 total lines including its callees),
     in which case that call deserves its own commented logical block.
@@ -63,9 +63,15 @@ All newly added or modified Rust code under `brain/` must satisfy these rules
   `loop`, sequential or nested) in the same function — extract a helper.
 - **No nested `if` statements**: never put an `if` inside another `if` — use
   early returns / `continue`, combined conditions, or extract a helper.
-- **`else` / `else if` on a new line**: never write `} else {` or
-  `} else if ... {` on the same line as the closing brace — put `else` /
-  `else if` on its own line after `}`.
+- **Single-line short guards, `let ... else`, and `if ... else` expressions**:
+  when a simple `if` guard, `let ... else` coalescing check, or ternary-style
+  `if ... { ... } else { ... }` expression fits comfortably on one line, keep
+  it on a single line (e.g., `let Some(f) = x else { return Vec::new(); };`,
+  `if items.is_empty() { return Vec::new(); }`, or
+  `let v = if cond { a } else { b };`).
+- **Multi-line `else` / `else if` on a new line**: when an `if` / `else` spans
+  multiple lines, never write `} else {` or `} else if ... {` on the same line
+  as the closing brace — put `else` / `else if` on its own line after `}`.
 - **Keep scoped `{ ... }` blocks short (<= 5 lines)**: never write a large
   scoped `{ ... }` or `let x = { ... };` block — extract a helper function
   instead.

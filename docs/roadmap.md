@@ -42,9 +42,12 @@ bindings, and robotics — live in [future-work.md](future-work.md).)*
 Even before Version 3 generalization, the Static Wavefront core supports real sequential and spatial
 applications. After the Version 2 merge and publish:
 
+- **First application — Overnight Stock Trader (paper trading):** build and live paper-trade an automated
+  `overnight` trader (e.g., via Alpaca MOC/MOO orders) to test the backtest edge against real-world fills,
+  liquidity/slippage, and live market regimes before risking capital.
 - **Higher-level inference, expansion & action composition (`R28`, `R30`, `R36`, `R45`, `R49`):** finish and test
   inferring interneurons, expanding inferred Calls down to base actions and events (`brain/brain-core/src/brain/expansion.rs`),
   and matching standing multi-frame plans.
-- **Applications & worked examples:** implement and test concrete applications (including cases from
+- **Additional applications & worked examples:** implement and test further concrete applications (including cases from
   [docs/examples/](examples/) and practical static-pattern domains; exact set to be decided upon entering this
   phase).

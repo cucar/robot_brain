@@ -96,25 +96,108 @@ function readSeries(settings) {
 }
 
 /**
- * Read YYYY-MM-DD bar timestamps for a symbol from its JSON file if present, sliced to match `readHistory`.
+ * Read calendar timestamps (`Timestamp` and `YYYY-MM-DD`) matching `expectedLength`, preferring `SPY.json` then the
+ * requested symbols.
  */
-function readDates(folder, symbol, { offset, holdout, maxFrames }) {
-	const jsonPath = path.join(folder, `${symbol}.json`);
-	if (!fs.existsSync(jsonPath)) return [];
-	let bars = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
-	bars = bars.slice(offset, bars.length - holdout);
-	if (maxFrames !== null) bars = bars.slice(0, maxFrames + 1);
-	return bars.map(bar => (bar.Timestamp || '').slice(0, 10));
+function readCalendar(folder, symbols, expectedLength, { offset, holdout, maxFrames }) {
+	const candidates = ['SPY', ...symbols.filter(s => s !== 'SPY')];
+	for (const symbol of candidates) {
+		const jsonPath = path.join(folder, `${symbol}.json`);
+		if (!fs.existsSync(jsonPath)) continue;
+		let bars = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+		bars = bars.slice(offset, bars.length - holdout);
+		if (maxFrames !== null) bars = bars.slice(0, maxFrames + 1);
+		if (bars.length === expectedLength) {
+			return {
+				timestamps: bars.map(bar => bar.Timestamp || ''),
+				dates: bars.map(bar => (bar.Timestamp || '').slice(0, 10)),
+			};
+		}
+	}
+	return { timestamps: [], dates: [] };
 }
 
 /**
- * The seq mode's series: each stock's history, one cycle the whole sequence.
+ * Align per-bar `LowPrice` and `ClosePrice` from `<symbol>.json` onto the CSV open-price series by timestamp.
+ * Filled pre-IPO rows or symbols without JSON fall back to their open price.
+ */
+function readOhlc(folder, symbol, prices, timestamps) {
+	const jsonPath = path.join(folder, `${symbol}.json`);
+	if (!fs.existsSync(jsonPath) || timestamps.length !== prices.length) {
+		return { lows: [...prices], closes: [...prices] };
+	}
+	const bars = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+	const byTimestamp = new Map(bars.map(bar => [bar.Timestamp, bar]));
+	const lows = new Array(prices.length);
+	const closes = new Array(prices.length);
+	for (let i = 0; i < prices.length; i++) {
+		const bar = byTimestamp.get(timestamps[i]);
+		const open = prices[i];
+		const tol = Math.max(1e-4, open * 1e-4);
+		if (bar && Math.abs(bar.OpenPrice - open) <= tol && bar.LowPrice > 0 && bar.ClosePrice > 0) {
+			lows[i] = Math.min(open, bar.LowPrice, bar.ClosePrice);
+			closes[i] = bar.ClosePrice;
+		}
+		else {
+			lows[i] = open;
+			closes[i] = open;
+		}
+	}
+	return { lows, closes };
+}
+
+/**
+ * Percent change from each value in `from` to the corresponding value in `to`.
+ * A change from nothing counts as a rise of 1000%.
+ */
+function readPairChanges(from, to) {
+	return Array.from({ length: from.length }, (_, i) => (from[i] === 0 ? 1000 : (to[i] - from[i]) / from[i] * 100));
+}
+
+/**
+ * The seq mode's series: each stock's history, one cycle the whole sequence, with price moves and volume aligned to
+ * the chosen trading strategy (`open`, `close`, `intraday`, or `overnight`):
+ *   - `open`:      event & reward = `Open[t] → Open[t+1]`
+ *   - `close`:     event & reward = `Close[t] → Close[t+1]`
+ *   - `intraday`:  event & reward = `Open[t] → Close[t]` (prior day's volume so 9:30 AM decision has zero look-ahead)
+ *   - `overnight`: event & reward = `Close[t] → Open[t+1]`
  */
 function readSequence(settings) {
+	const strategy = settings.trader?.strategy ?? 'overnight';
 	const histories = settings.symbols.map(symbol => readHistory(settings.folder, symbol, settings));
-	const series = settings.symbols.map((symbol, i) => ({ name: symbol, moves: histories[i].moves, volumes: histories[i].volumes, filled: histories[i].filled }));
-	const dates = readDates(settings.folder, settings.symbols[0], settings);
-	return { series, prices: histories.map(h => h.prices), dates, cycle: series[0].moves.length };
+	const prices = histories.map(h => h.prices);
+	const { timestamps, dates } = readCalendar(settings.folder, settings.symbols, prices[0].length, settings);
+	const ohlc = settings.symbols.map((symbol, i) => readOhlc(settings.folder, symbol, prices[i], timestamps));
+	const lows = ohlc.map(o => o.lows);
+	const closes = ohlc.map(o => o.closes);
+	const series = settings.symbols.map((symbol, i) => {
+		const h = histories[i];
+		if (strategy === 'close') {
+			return { name: symbol, moves: readChanges(closes[i], false), volumes: h.volumes, filled: h.filled };
+		}
+		if (strategy === 'overnight') {
+			const moves = readPairChanges(closes[i].slice(0, -1), prices[i].slice(1));
+			return { name: symbol, moves, volumes: h.volumes, filled: h.filled };
+		}
+		if (strategy === 'intraday') {
+			const moves = readPairChanges(prices[i], closes[i]);
+			// at Day t+1 Open, Day t's volume has completed while Day t+1's has not — lag volume changes by 1 bar
+			const volumes = [0, ...h.volumes.slice(0, -1)];
+			const filled = [h.filled[0] ?? false, ...h.filled];
+			return { name: symbol, moves, volumes, filled };
+		}
+		// `open`: decision happens at Day t+1 Open before Day t+1's full-day volume is known — lag volume changes by 1 bar
+		const volumes = [0, ...h.volumes.slice(0, -1)];
+		return { name: symbol, moves: h.moves, volumes, filled: h.filled };
+	});
+	return {
+		series,
+		prices,
+		lows,
+		closes,
+		dates,
+		cycle: prices[0].length - 1,
+	};
 }
 
 /* ---------- Small helpers ---------- */
@@ -260,9 +343,11 @@ export class LapChannelsJob extends Job {
 		this.mode = settings.mode;
 		this.isLapMode = this.mode.startsWith('lap');
 		this.showAllFour = settings.all4;
-		const { series, prices, dates, cycle } = readSeries(settings);
+		const { series, prices, lows, closes, dates, cycle } = readSeries(settings);
 		this.series = series;
 		this.prices = prices ?? [];
+		this.lows = lows ?? [];
+		this.closes = closes ?? [];
 		this.dates = dates ?? [];
 		this.cycle = cycle;
 		this.cycles = settings.cycles;
@@ -419,27 +504,42 @@ export class LapChannelsJob extends Job {
 	}
 
 	/**
-	 * The trader, at the price this frame's bar ended at.
+	 * Prices used to mark the portfolio to market at the end of step `at` (`Open` for `open`, `Close` for `close`/`intraday`/`overnight`).
+	 */
+	valuationPricesAt(at) {
+		return this.trader.strategy === 'open' ? this.prices.map(p => p[at]) : this.closes.map(c => c[at]);
+	}
+
+	/**
+	 * The trader, at bar `at`: apply any trailing stops over the bar that just elapsed, execute trades, update stop
+	 * anchors, and record mark-to-market value.
 	 * A stock keeps its last action where the brain says nothing new; where none has an action yet, nothing trades.
 	 */
 	runTrader(k) {
 		this.pending.forEach((action, i) => { if (action !== null) this.lastActions[i] = action; });
 		const at = (k % this.cycle) + 1;
-		const prices = this.prices.map(p => p[at]);
-		if (this.lastActions.some(a => a !== null)) this.trader.trade(this.lastActions, this.estimates, prices);
-		this.trader.recordValue(prices);
-		if (this.daily) this.printDaily(k, at, prices);
-		if (this.reportEvery > 0 && at % this.reportEvery === 0) this.printProgress(k, prices);
-		if (at === this.cycle) this.printTraderLap(k, prices);
+		const openPrices = this.prices.map(p => p[at]);
+		const closePrices = this.closes.length > 0 ? this.closes.map(c => c[at]) : openPrices;
+		const prevOpens = this.prices.map(p => p[at - 1]);
+		const prevLows = this.lows.length > 0 ? this.lows.map(l => l[at - 1]) : prevOpens;
+		const { stoppedAtOpen, events: stopEvents } = this.trader.applyStops(prevOpens, prevLows, openPrices);
+		if (this.lastActions.some(a => a !== null)) this.trader.trade(this.lastActions, this.estimates, openPrices, closePrices, stoppedAtOpen);
+		const valuationPrices = this.valuationPricesAt(at);
+		this.trader.updateStopAnchors(valuationPrices);
+		this.trader.recordValue(valuationPrices);
+		if (this.daily) this.printDaily(k, at, valuationPrices, stopEvents);
+		if (this.reportEvery > 0 && at % this.reportEvery === 0) this.printProgress(k, valuationPrices);
+		if (at === this.cycle) this.printTraderLap(k, valuationPrices);
 	}
 
 	/**
 	 * Per-day portfolio summary line (when `--daily` is enabled): date, frame, held positions, cash, equity, P&L, trades, and frame time.
 	 */
-	printDaily(k, at, prices) {
+	printDaily(k, at, prices, stopEvents = []) {
 		const date = this.dates[at] || `bar-${at}`;
 		const frameMs = this.lastFrameMs != null ? ` | ${formatFixed(this.lastFrameMs, 1)}ms` : '';
-		console.log(`TRADER day ${date} | frame ${k + 1} | ${this.trader.readSummaryTail(prices)} | trades ${this.trader.trades}${frameMs}`);
+		const stops = stopEvents.length > 0 ? ` | STOP:${stopEvents.map(e => `${e.symbol}(${e.kind}@$${e.price.toFixed(2)})`).join(',')}` : '';
+		console.log(`TRADER day ${date} | frame ${k + 1} | ${this.trader.readSummaryTail(prices)} | trades ${this.trader.trades}${stops}${frameMs}`);
 	}
 
 	/**
@@ -474,7 +574,8 @@ export class LapChannelsJob extends Job {
 		const perFrame = this.trader.readPerBarReturn() * 100;
 		const sharpe = this.trader.readSharpe();
 		const signed = (value, decimals) => `${value >= 0 ? '+' : ''}${formatFixed(value, decimals)}`;
-		console.log(`TRADER lap ${Math.floor(k / this.cycle) + 1} | net profit $${formatFixed(profit, 2)} | ROI ${signed(roi, 2)}% | ${signed(perFrame, 6)}%/frame | Sharpe ${sharpe === null ? '-' : formatFixed(sharpe, 2)} | transaction cost $${formatFixed(this.trader.costPaid, 2)} | trades ${this.trader.trades}`);
+		const stops = this.trader.stopRate > 0 ? ` | stops ${this.trader.stopHits} (${this.trader.intradayStopHits} intraday, ${this.trader.gapStopHits} gap)` : '';
+		console.log(`TRADER lap ${Math.floor(k / this.cycle) + 1} | net profit $${formatFixed(profit, 2)} | ROI ${signed(roi, 2)}% | ${signed(perFrame, 6)}%/frame | Sharpe ${sharpe === null ? '-' : formatFixed(sharpe, 2)} | transaction cost $${formatFixed(this.trader.costPaid, 2)} | trades ${this.trader.trades}${stops}`);
 		for (const y of this.trader.summarizeByYear(this.dates)) {
 			console.log(`TRADER year ${y.year} | equity $${formatFixed(y.endEquity, 2)} | P&L ${signed(y.profit, 2)} | ROI ${signed(y.roi, 2)}% | Sharpe ${y.sharpe === null ? '-' : formatFixed(y.sharpe, 2)} | max DD ${formatFixed(y.maxDrawdown, 2)}%`);
 		}
@@ -523,7 +624,7 @@ export class LapChannelsJob extends Job {
 		});
 		let profit = '';
 		if (this.prices.length > 0) {
-			const value = this.trader.readProfit(this.prices.map(p => p[(k % this.cycle) + 1]));
+			const value = this.trader.readProfit(this.valuationPricesAt((k % this.cycle) + 1));
 			profit = ` | net profit $${formatFixed(value, 2)}, ROI ${formatFixed(value / this.trader.initialCapital * 100, 2)}% (${this.trader.trades} trades)`;
 		}
 		const lapSeconds = this.lapStartedAt ? ` | ${((Date.now() - this.lapStartedAt) / 1000).toFixed(1)}s` : '';

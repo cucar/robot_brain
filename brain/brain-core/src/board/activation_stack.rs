@@ -63,6 +63,17 @@ impl ActivationStack {
         self.0.len() > 1 && self.0[1..].iter().any(|frame| frame.neuron_id == interneuron_id)
     }
 
+    /// Iterate over Call `ActivationId`s (`call_id`s) standing at lifted layers (`idx >= 1`),
+    /// optionally filtered to `only_interneuron_id`.
+    #[inline]
+    pub fn get_call_ids(&self, only_interneuron_id: Option<NeuronId>) -> impl Iterator<Item = ActivationId> + '_ {
+        self.0
+            .iter()
+            .skip(1)
+            .filter(move |state| only_interneuron_id.is_none_or(|only| only == state.neuron_id))
+            .map(|state| state.activation_id)
+    }
+
     /// Project the full stack into an abstract `NeuronStack`.
     pub fn to_neuron_stack(&self) -> NeuronStack {
         NeuronStack::new(self.0.iter().map(ActivationState::to_neuron_state).collect())

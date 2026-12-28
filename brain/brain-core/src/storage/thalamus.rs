@@ -5,7 +5,10 @@
 ///   `history` of observations (neighborhoods and rewards), `edge_index`, and `relation_index`)
 /// - `Registry`: fixed `NeuronFacts` (`kind`, `neuron_dimension`, `bucket`, `channel`, `alive`).
 
+use std::sync::Arc;
+
 use rayon::prelude::*;
+use rustc_hash::FxHashMap;
 
 use super::region::Region;
 use crate::core::{EdgeSnapshot, Offset};
@@ -182,6 +185,27 @@ impl Thalamus {
     /// Borrow an interneuron's `Function` for read-only inspection.
     pub fn def_of(&self, id: NeuronId) -> Option<&Function> {
         self.neuron(id).and_then(|n| n.function.as_ref())
+    }
+
+    /// Fetch shared `Arc<Function>` handles for all living interneurons in `interneuron_ids` in one batch.
+    pub fn get_functions(&self, interneuron_ids: &[NeuronId]) -> FxHashMap<NeuronId, Arc<Function>> {
+
+        // Wrap each living interneuron's non-empty `Function` once per requested ID.
+        let mut out = FxHashMap::default();
+        for &interneuron_id in interneuron_ids {
+            let Some(function) = self
+                .registry
+                .is_alive(interneuron_id)
+                .then(|| self.neuron(interneuron_id).and_then(|neuron| neuron.function.as_ref()))
+                .flatten()
+            else {
+                continue;
+            };
+            if !function.is_empty() {
+                out.insert(interneuron_id, Arc::new(function.clone()));
+            }
+        }
+        out
     }
 
     /// Return the parent `NeuronId`s recorded in `neuron_id`'s `used_by` index.

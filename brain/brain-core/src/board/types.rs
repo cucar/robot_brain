@@ -26,9 +26,9 @@ pub struct AppliedFit {
     pub lifted_peers: Vec<(EdgeId, ActivationId)>,
 }
 
-/// What extending a live Call in place did to the edges around it.
+/// What extending a Call in place did to the edges around it.
 #[derive(Clone, Debug, Default)]
-pub struct LiveExtension {
+pub struct CallExtension {
     /// The Call standing on the apex over the extended Call (the extended Call itself when uncovered).
     pub apex: ActivationId,
     /// The Calls covering the extended Call, nearest first.

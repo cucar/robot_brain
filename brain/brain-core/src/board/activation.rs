@@ -1,5 +1,8 @@
+use std::sync::Arc;
+
 use crate::board::ActivationState;
 use crate::core::{ActivationDimensions, Position};
+use crate::dictionary::Function;
 use crate::types::*;
 
 /// One activation on the board: either a base symbol or an interneuron Call.
@@ -8,6 +11,8 @@ pub struct Activation {
     pub id: ActivationId,
     pub neuron_id: NeuronId,
     pub kind: NeuronKind,
+    /// Function definition for interneuron Calls (`None` for base activations).
+    pub function: Option<Arc<Function>>,
     /// Declared base channel (`None` for interneuron Calls), used for same-channel tie-breaking.
     pub channel: Option<ChannelId>,
     pub activation_dimensions: ActivationDimensions,

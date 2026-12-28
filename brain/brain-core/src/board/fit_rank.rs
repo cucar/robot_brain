@@ -8,7 +8,7 @@ use crate::types::*;
 /// Ordered so `BTreeSet::last` returns the highest-priority fit first:
 /// 1. Higher net savings (`matches - misses`),
 /// 2. Fewer misses / lower error,
-/// 3. Optional same-channel tie-breaker (`true` before `false` when enabled),
+/// 3. Same-channel tie-breaker (`true` before `false`),
 /// 4. Lower `interneuron_id`,
 /// 5. Lower `min_activation_id`,
 /// 6. Lower `fit_id` (final unique tie-breaker so distinct fits never collide).
@@ -24,12 +24,14 @@ pub(super) struct FitRank {
 
 impl FitRank {
     /// Build a `FitRank` from `fit` and its unique `fit_id`.
-    pub(super) fn from_fit(fit: &Fit, fit_id: FitId, same_channel_tiebreak: bool) -> Self {
+    pub(super) fn from_fit(fit: &Fit, fit_id: FitId) -> Self {
 
         // Quantize float scores to micro-units (`1e-6`) for an exact, transitive total order.
         let net_micros = (fit.net_savings() * 1_000_000.0).round() as i64;
         let neg_miss_micros = -((fit.misses * 1_000_000.0).round() as i64);
-        let same_channel = same_channel_tiebreak && fit.same_channel;
+
+        // TODO: same-channel tie-breaking may be an area of experimentation (e.g., whether cross-channel fits should compete equally).
+        let same_channel = fit.same_channel;
 
         // Pack deterministic tie-breakers with `Reverse` so lower IDs sort last for `BTreeSet::last`.
         FitRank {

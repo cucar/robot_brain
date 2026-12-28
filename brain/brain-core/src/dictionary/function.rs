@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 
@@ -221,31 +222,33 @@ impl Function {
         )
     }
 
-    /// Build one `RelationMatch` from this function's relation at `relation_idx`.
+    /// Build one full-stack `RelationMatch` from this function's relation at `relation_idx`.
     pub fn build_relation_match(
-        &self,
+        function: Arc<Function>,
         interneuron_id: NeuronId,
         relation_idx: usize,
         forward: bool,
         error: f32,
-        extend_call: Option<(ActivationId, PhaseId, u32, bool)>,
     ) -> RelationMatch {
 
-        // Extract relation ID, endpoint phases, and function topology flags into a `Copy` match record.
-        let (phase_a, phase_b) = self.relation_phases(relation_idx);
+        // Pack the matched relation identity, shared function handle, orientation, and error.
+        let relation_id = function.relations[relation_idx].relation_id;
         RelationMatch {
             interneuron_id,
-            relation_id: self.relations[relation_idx].relation_id,
+            function,
+            relation_id,
             relation_idx: relation_idx as u16,
-            relation_count: self.relations.len() as u16,
-            phase_a,
-            phase_b,
-            is_cycle: self.is_cycle,
-            is_closed_shape: self.is_closed_shape,
             forward,
             error,
-            extend_call,
         }
+    }
+
+    /// Next `(relation_idx, next_bead_idx)` when stepping from `bead_idx` in `going_forward` direction.
+    pub fn next_step_indices(&self, bead_idx: usize, going_forward: bool) -> Option<(usize, usize)> {
+        let relation_idx = self.adjacent_relation_idx(bead_idx, going_forward)?;
+        let (a_idx, b_idx) = self.relation_beads(relation_idx);
+        let next_bead = if going_forward { b_idx } else { a_idx };
+        Some((relation_idx, next_bead))
     }
 
     /// Next relation index adjacent to `bead_idx` in `going_forward` direction, if one exists.

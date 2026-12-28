@@ -44,7 +44,6 @@ impl BrainCsv {
             ("policy_past", CsvCodec::format_policy_grid(&brain.policy.past)),
             ("policy_future", CsvCodec::format_policy_grid(&brain.policy.future)),
             ("action_policy", CsvCodec::format_action_policy(brain.policy.action)),
-            ("same_channel_tiebreak", CsvCodec::format_bool(brain.same_channel_tiebreak)),
             ("frame_no", brain.frame_no.to_string()),
             ("alive", brain.alive.to_string()),
             ("base_count", brain.base_count.to_string()),
@@ -406,10 +405,6 @@ impl BrainCsv {
                 "policy_past" => policy.past = CsvCodec::parse_policy_grid(&fields[1], "brain.csv", line)?,
                 "policy_future" => policy.future = CsvCodec::parse_policy_grid(&fields[1], "brain.csv", line)?,
                 "action_policy" => policy.action = CsvCodec::parse_action_policy(&fields[1], "brain.csv", line)?,
-                "same_channel_tiebreak" => {
-                    brain.same_channel_tiebreak =
-                        CsvCodec::parse_bool(&fields[1], "brain.csv", line, "same_channel_tiebreak")?;
-                }
                 "frame_no" => brain.frame_no = CsvCodec::parse_value(&fields[1], "brain.csv", line, "frame_no")?,
                 "alive" => brain.alive = CsvCodec::parse_value(&fields[1], "brain.csv", line, "alive")?,
                 "base_count" => brain.base_count = CsvCodec::parse_value(&fields[1], "brain.csv", line, "base_count")?,

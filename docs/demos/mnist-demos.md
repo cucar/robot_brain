@@ -55,14 +55,12 @@ The options:
 
 **Expected output of the 14×14 run (`--silent-black`, 5,000 train / 10,000 test):**
 ```
-EPISODE 1 | dictionary changed | functions 963 | right 1461/5000 | calls on the apex per image 3.4
-TEST after episode 1 | 10000 unseen images, learning off | spoke 10000 | right 2988 (29.9%) | calls on the apex per image 3.5 | 3s
+EPISODE 1 | dictionary changed | functions 967 | right 1472/5000 | calls on the apex per image 3.4
+TEST after episode 1 | 10000 unseen images, learning off | spoke 10000 | right 2955 (29.6%) | calls on the apex per image 3.5 | 3s
 ```
 
-**29.9% on the held-out test set from 5,000 training images**, one pass (`963` functions, training takes about 22 seconds
-and frozen evaluation on 10,000 test images takes about 3 seconds). *(Regression from 56.9% on the previous build —
-largely driven by Bug #3 `is_self_cycle` in [bugs.md](bugs.md) sealing bars of different lengths into dead-end 1-bead
-cycles.)*
+**29.6% on the held-out test set from 5,000 training images**, one pass (`967` functions, training takes about 26 seconds
+and frozen evaluation on 10,000 test images takes about 3 seconds).
 
 ---
 
@@ -72,8 +70,8 @@ Each row is one training pass with `--silent-black`, then a frozen evaluation on
 
 | image | training images | test images | held-out test | train pass | evaluation | functions |
 | --- | --- | --- | --- | --- | --- | --- |
-| 14×14 | 5,000 (500 per digit) | 10,000 | **29.9%** | about 22 s | about 3 s (about 0.3 ms an image) | 963 |
-| 28×28 | 1,000 (100 per digit) | 2,000 | **16.9%** | about 8 s | about 2 s (about 1.0 ms an image) | 415 |
+| 14×14 | 5,000 (500 per digit) | 10,000 | **29.6%** | about 26 s | about 3 s (about 0.3 ms an image) | 967 |
+| 28×28 | 1,000 (100 per digit) | 2,000 | **17.6%** | about 10 s | about 2 s (about 1.0 ms an image) | 411 |
 
 ```bash
 node apps/mnist/jobs/test.js --image-size 28 --silent-black --per-class 100 --max-test-images 2000
@@ -114,17 +112,16 @@ node apps/mnist/jobs/test.js --image-size 14 --silent-black --per-class 1000 --m
 
 | training on the same 10,000 images (`--silent-black`) | right, of the same 2,000 test images | functions |
 |---|---|---|
-| regular, the digits mixed | 532 (26.6%) | 1,652 |
-| split, two digits at a time | 425 (21.2%) | 1,561 |
-| **forgetting** | 107 (**5.4 points**) | |
+| regular, the digits mixed | 540 (27.0%) | 1,651 |
+| split, two digits at a time | 416 (20.8%) | 1,563 |
+| **forgetting** | 124 (**6.2 points**) | |
 
-Learning the digits two at a time builds a dictionary of similar size to learning them mixed, and loses 107 of the
-532 answers (**5.4 points** forgetting, vs. 7.5 points on the previous build — though headline accuracy is regressed
-from 52.9% / 45.4% due to the open Wavefront bugs in [bugs.md](bugs.md)).
+Learning the digits two at a time builds a dictionary of similar size to learning them mixed, and loses 124 of the
+540 answers (**6.2 points** forgetting).
 
 The split run prints its figure on the line `TEST after task 4`, and the regular run on `TEST after episode 1`.
 
-The split run takes about 44 seconds (`1s` test). The regular run takes about 73 seconds (`1s` test).
+The split run takes about 35 seconds (`1s` test). The regular run takes about 95 seconds (`1s` test).
 
 **Literature baselines:** naive backprop ~20%, EWC / regularization methods ~20–25%, replay-based methods 70–90% (but
 they store and replay old examples), joint-training upper bound ~98%. Citations: van de Ven & Tolias 2019; Hsu et al.
@@ -158,7 +155,7 @@ The collapse: 94.5% (joint) -> 19.4% (sequential), a 75pp drop to the ~20% chanc
 Each task hits ~98–99% the moment it is trained, then drops to **0%** as the next task overwrites those weights.
 
 By the measure above, the MLP forgets 75 points: 94.5% trained on all ten digits at once, 19.6% trained in turn. The
-brain forgets 5.4 points: 26.6% with the digits mixed, 21.2% in turn.
+brain forgets 6.2 points: 27.0% with the digits mixed, 20.8% in turn.
 
 ---
 
@@ -174,12 +171,12 @@ node apps/mnist/jobs/test.js --image-size 14 --silent-black --train-images <n> -
 
 | benchmark | training images × episodes | right | functions | the dictionary last changed | run time |
 |---|---|---|---|---|---|
-| `mnist-1x60` | 1 × 60 | 1/1 in the last episode; 59/60 over the run | 11 | episode 15 | about 0.2 s |
-| `mnist-10x20` | 10 × 20 | 10/10 in the last episode; 183/200 over the run | 39 | episode 12 | about 0.2 s |
-| `mnist-100` | 100 × 10 | 99/100 in the last episode; 743/1,000 over the run | 270 | episode 10 (still changing) | about 1.4 s |
-| `mnist-1000` | 1,000 × 1 | 229/1,000 | 262 | still changing | about 1.3 s |
+| `mnist-1x60` | 1 × 60 | 1/1 in the last episode; 59/60 over the run | 9 | episode 11 | about 0.2 s |
+| `mnist-10x20` | 10 × 20 | 10/10 in the last episode; 183/200 over the run | 39 | episode 13 | about 0.2 s |
+| `mnist-100` | 100 × 10 | 99/100 in the last episode; 745/1,000 over the run | 270 | episode 10 (still changing) | about 2.1 s |
+| `mnist-1000` | 1,000 × 1 | 234/1,000 | 262 | still changing | about 1.8 s |
 
-One image shown again and again is said right from the second episode on, and its dictionary settles at episode 15;
+One image shown again and again is said right from the second episode on, and its dictionary settles at episode 11;
 ten images are all right from the fourth episode on.
 
 The data are the four raw (gunzipped) idx files of the standard MNIST set; their MD5 sums:

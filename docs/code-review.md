@@ -11,6 +11,7 @@ Structured directly around `Brain::process_frame` ([brain.rs](../brain/brain-cor
 | **0. `start_frame`** | `Brain::start_frame` | **Done** |
 | **1. `recognize_frame`** | `Brain::recognize_frame` | **Mostly done** (refactored; light checks left) |
 | **1b. Backup & Remove `serde`** | `backup/` & all core structs | **Done** (headerless CSV + MySQL v2, zero `serde`) |
+| **1c. Refactor `Board`** | `board/board.rs` | Pending (split oversized `Board` into focused files + check `extend_calls` indexing) |
 | **2. `update_functions`** | `Brain::update_functions` | Pending (4 small sub-steps: Leave, Cut-Split, Inline-Merge, Join) |
 | **3. `create_functions`** | `Brain::create_functions` | Pending |
 | **4. `process_rewards`** | `Brain::process_rewards` | Pending |
@@ -53,6 +54,15 @@ Refactored significantly (fit assembly & `FitIndex` moved onto `Board`, stateles
 - [x] **Restore headerless CSV backups** matching a v2 MySQL schema (12 durable CSV tables directly loadable via `LOAD DATA LOCAL INFILE`, plus 5 context CSV tables), and updated `apps/db/` (`db.sql`, `import.js`, `export.js`).
 - [x] **Remove all `serde` / `serde_json` everywhere:** deleted `serde` and `serde_json` from `brain/brain-core/Cargo.toml`, stripped every `#[derive(Serialize, Deserialize)]` and `#[serde(...)]` attribute from every struct/enum in `brain-core`, and deleted `neuron_dump.rs` / `backup/types.rs` (`BrainDump` / `ContextDump` / `NeuronDump`).
 - [x] **Verify load integrity:** `size >= 1` validation on load, `rebuild_frame_positions`, `refresh_all_edge_matches`, `register_interneuron_indexes` rebuild, 27/27 unit tests, MNIST backup/restore + MySQL round-trip, and `KGC,GOLD,SPY` MySQL round-trip.
+
+---
+
+## Stage 1c — Refactor `Board` *(Pending)*
+
+- **File:** [board.rs](../brain/brain-core/src/board/board.rs) (~2,050 lines — too large as a single file).
+- [ ] **Split `Board` into focused `impl Board` modules** under `brain/brain-core/src/board/` (following the pattern already established by [fitter.rs](../brain/brain-core/src/board/fitter.rs)): e.g., frame lifecycle & base admission, Phase 1 Call extension, Phase 3 new-Call election & placement, Inline-Merge Call-tree rewriting, queries/inspection, pruning, and backup restore.
+- [ ] **Evaluate indexing for `extend_calls`:** check whether replacing the flat `Vec` scan (`pop_best_scored_extension` / `rescore_overlapping_extensions`) with an indexed structure (or unifying with `FitIndex`) and narrowing `find_best_extension_start` edge scans improves clarity and performance on dense multi-channel boards (e.g., 20–50 stocks).
+- [ ] **Eliminate `only_interneuron_id` plumbing (with Stages 2 & 3):** remove the `Option<NeuronId>` filter threaded through `recognize_edges` / `Thalamus::match_edges` / `Board::extend_calls` / `Board::apply_best_fit` / `fitter.rs` by either converting post-learning recognition (`Create` / `Join` / `Inline-Merge`) to a batch pass or calling targeted `Board` methods directly with that `interneuron_id`.
 
 ---
 
