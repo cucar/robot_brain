@@ -189,11 +189,11 @@ node apps/stocks/jobs/test.js --symbols KGC,GOLD,SPY --episodes 5 --volume
 | 1 | 52.74% | 55.71% | 51.41% | 1.31 | 838 |
 | 2 | 54.90% | 56.35% | 54.81% | 1.95 | 1,335 |
 | 3 | 59.48% | 62.00% | 59.39% | 3.27 | 1,865 |
-| 4 | 65.48% | 67.31% | 64.92% | 4.71 | 2,383 |
-| 5 | 68.83% | 70.27% | 68.84% | 5.96 | 2,933 |
+| 4 | 65.51% | 67.67% | 64.97% | 4.72 | 2,386 |
+| 5 | 68.94% | 71.97% | 69.09% | 6.06 | 2,947 |
 
-All three stocks climb across the five laps to `68.83%` (KGC), `70.27%` (GOLD), and `68.84%` (SPY), reaching `2,933`
-functions (`highest call level 5`, Sharpe `5.96` in lap 5). The full 5-lap run takes about 6 minutes (`353s`). GOLD is
+All three stocks climb across the five laps to `68.94%` (KGC), `71.97%` (GOLD), and `69.09%` (SPY), reaching `2,947`
+functions (`highest call level 5`, Sharpe `6.06` in lap 5). The full 5-lap run takes about 4½ minutes (`273s`). GOLD is
 graded only on its real bars, 15,233 over the five laps, against 26,864 for KGC and SPY.
 
 Without `--volume` the fifth lap ends at 58.07%, 57.93% and 58.05% (peaking at 60.15%, 62.49% and 60.30% in lap 4), with

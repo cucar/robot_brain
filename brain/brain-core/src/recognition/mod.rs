@@ -1,10 +1,11 @@
-/// Unified Recognition: coordinating `Thalamus`'s stateless edge matching with `Board`'s live fit assembly.
+/// Unified Recognition: coordinating `Thalamus`'s stateless edge matching with `Board`'s local Call election.
 ///
 /// Zero artificial level buckets and zero Space-before-Time split:
-/// - `Thalamus` owns the dictionary (`Function` + `function_index`) and statelessly matches one edge's stacks to `RelationMatch`es.
-/// - `Board` owns primary state (`activations`, `edges` with `relation_matches`, `fits`), assembles and trims
-///   fits directly from stored edge matches, and applies the winning fit in `Board::apply_best_fit`.
-/// - `Brain` coordinates the two: matching new/lifted edges via `Thalamus` and feeding them into `Board::apply_best_fit`.
+/// - `Thalamus` owns the dictionary (`Function` + `function_index`) and statelessly matches edges to `RelationMatch`es.
+/// - `Board` owns primary state (`activations` and `edges` with `relation_matches`), extends live Calls locally in
+///   `Board::extend_calls`, and elects new Calls using an ephemeral `FitIndex` in `Board::elect_new_calls`.
+/// - `Brain` coordinates the two: extending Calls locally, batch-matching untouched frontier edges via `Thalamus`,
+///   and feeding matches into `Board::elect_new_calls`.
 ///
 /// Files:
 /// - `recognize`: coordinator loop (`recognize_frame`, `recognize_edges`, `match_edges`, `observe_applied_fit`)

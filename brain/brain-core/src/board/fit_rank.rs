@@ -3,7 +3,7 @@ use std::cmp::Reverse;
 use super::fit::Fit;
 use crate::types::*;
 
-/// Strict total-order ranking key for a live `Fit` indexed inside `FitIndex`.
+/// Strict total-order ranking key for a new-Call `Fit` indexed inside `FitIndex`.
 ///
 /// Ordered so `BTreeSet::last` returns the highest-priority fit first:
 /// 1. Higher net savings (`matches - misses`),
@@ -23,7 +23,7 @@ pub(super) struct FitRank {
 }
 
 impl FitRank {
-    /// Build a `FitRank` from `fit` and its unique `fit_id`.
+    /// Build a `FitRank` from a brand-new Call `fit` and its unique `fit_id`.
     pub(super) fn from_fit(fit: &Fit, fit_id: FitId) -> Self {
 
         // Quantize float scores to micro-units (`1e-6`) for an exact, transitive total order.

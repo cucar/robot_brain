@@ -8,6 +8,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::activation::Activation;
 use super::board::Board;
+use super::call_extension::CallExtension;
 use super::edge::Edge;
 use super::fit::Fit;
 use crate::board::ActivationState;
@@ -19,15 +20,15 @@ use crate::types::*;
 type BestFitsMap = FxHashMap<(NeuronId, Vec<ActivationId>), Fit>;
 
 impl Board {
-    // ─────────────────────── Local Call Fit Extension ────────────────────────
+    // ─────────────────────── Local Call Extension ────────────────────────────
 
-    /// Build one eligible 1-ring boundary extension `Fit` per candidate `(neighbor_id, target_phase)` on
-    /// `call_id`'s external edges in `self.activation_edges[&call_id]` (no walking, zero `Thalamus` calls).
-    pub(super) fn extend_call_fits(&self, call_id: ActivationId) -> Vec<Fit> {
+    /// Find every eligible 1-neighbor `CallExtension` for `call_id` on its external edges in
+    /// `self.activation_edges[&call_id]` (no walking, zero `Thalamus` calls).
+    pub(super) fn find_call_extensions(&self, call_id: ActivationId) -> Vec<CallExtension> {
 
         // `call_id` must be a live interneuron Call; `function == None` only occurs on retired Calls aging off the board.
-        let call = self.activations.get(&call_id).expect("extend_call_fits called with missing Call");
-        assert_eq!(call.kind, NeuronKind::Inter, "extend_call_fits called on non-Call activation");
+        let call = self.activations.get(&call_id).expect("find_call_extensions called with missing Call");
+        assert_eq!(call.kind, NeuronKind::Inter, "find_call_extensions called on non-Call activation");
         let Some(function) = call.function.as_ref() else { return Vec::new(); };
         assert!(!function.is_empty(), "Call activation carries empty Function");
 
@@ -41,16 +42,16 @@ impl Board {
             self.collect_covered_phases(call)
         };
 
-        // Test every external edge of `call_id` and build candidate 1-slot `Fit`s directly.
-        let mut fits = Vec::new();
+        // Test every external edge of `call_id` and build `CallExtension` proposals directly.
+        let mut extensions = Vec::new();
         for &edge_id in edge_ids {
             let edge = self.edges.get(&edge_id).expect("activation_edges references missing edge");
-            self.test_boundary_edge(edge, call_id, call, function, &covered_phases, &mut fits);
+            self.test_boundary_edge(edge, call_id, call, function, &covered_phases, &mut extensions);
         }
 
-        // Filter to eligible fits and sort deterministically by `(neighbor_id, target_phase)` and `edge_id`.
-        Self::finalize_extension_fits(&mut fits);
-        fits
+        // Filter to eligible extensions and sort deterministically by `(neighbor_id, target_phase)` and `edge_id`.
+        Self::finalize_call_extensions(&mut extensions);
+        extensions
     }
 
     /// Gather all `PhaseId`s currently covered by `call`.
@@ -68,15 +69,15 @@ impl Board {
     }
 
     /// Test one external edge of `call_id` against the forward (and backward for non-advancing functions)
-    /// boundary relations of `function`, recording matching edges directly onto `fits`.
+    /// boundary relations of `function`, recording matching edges directly onto `extensions`.
     fn test_boundary_edge(
         &self,
         edge: &Edge,
         call_id: ActivationId,
         call: &Activation,
-        function: &Arc<Function>,
+        function: &Function,
         covered_phases: &FxHashSet<PhaseId>,
-        fits: &mut Vec<Fit>,
+        extensions: &mut Vec<CallExtension>,
     ) {
 
         // Slice `edge` at `call_id`'s stack layer and verify the neighbor endpoint is uncovered and distinct.
@@ -93,8 +94,9 @@ impl Board {
         if is_advancing && (call_state.phase_id != call.phase_id || call_state.step != call.step) { return; }
 
         // Test the forward relation leaving `bead_idx` (`call -> neighbor`), then backward for non-advancing functions.
-        self.try_boundary_direction(
+        Self::try_boundary_direction(
             edge.id,
+            call_id,
             call,
             function,
             bead_idx,
@@ -104,11 +106,12 @@ impl Board {
             &offset,
             neighbor_id,
             covered_phases,
-            fits,
+            extensions,
         );
         if !is_advancing {
-            self.try_boundary_direction(
+            Self::try_boundary_direction(
                 edge.id,
+                call_id,
                 call,
                 function,
                 bead_idx,
@@ -118,7 +121,7 @@ impl Board {
                 &offset,
                 neighbor_id,
                 covered_phases,
-                fits,
+                extensions,
             );
         }
     }
@@ -126,10 +129,10 @@ impl Board {
     /// Test one direction (`going_forward`) of `function` from `bead_idx` across `(call_stack, neighbor_stack, offset)`.
     #[allow(clippy::too_many_arguments)]
     fn try_boundary_direction(
-        &self,
         edge_id: EdgeId,
+        call_id: ActivationId,
         call: &Activation,
-        function: &Arc<Function>,
+        function: &Function,
         bead_idx: usize,
         going_forward: bool,
         call_stack: &[ActivationState],
@@ -137,7 +140,7 @@ impl Board {
         call_to_neighbor_offset: &Offset,
         neighbor_id: ActivationId,
         covered_phases: &FxHashSet<PhaseId>,
-        fits: &mut Vec<Fit>,
+        extensions: &mut Vec<CallExtension>,
     ) {
 
         // Look up the adjacent relation and reject already-covered target phases on non-advancing functions.
@@ -155,57 +158,66 @@ impl Board {
             relation.match_oriented(neighbor_stack, call_stack, &call_to_neighbor_offset.negated())
         };
         let Some(error) = error else { return; };
-        self.record_boundary_fit(call, function, neighbor_id, target_phase, edge_id, relation.relation_id, error, fits);
+        Self::record_call_extension(
+            call_id,
+            call,
+            function,
+            neighbor_id,
+            target_phase,
+            edge_id,
+            relation.relation_id,
+            error,
+            extensions,
+        );
     }
 
-    /// Record one matching boundary edge directly onto the 1-slot `Fit` for `(neighbor_id, target_phase)`,
-    /// creating that `Fit` on first match or updating/appending its `matched_edges` in place.
+    /// Record one matching boundary edge directly onto the `CallExtension` for `(neighbor_id, target_phase)`,
+    /// creating it on first match or updating/appending its `matched_edges` in place.
     #[allow(clippy::too_many_arguments)]
-    fn record_boundary_fit(
-        &self,
+    fn record_call_extension(
+        call_id: ActivationId,
         call: &Activation,
-        function: &Arc<Function>,
+        function: &Function,
         neighbor_id: ActivationId,
         target_phase: PhaseId,
         edge_id: EdgeId,
         relation_id: RelationId,
         error: f32,
-        fits: &mut Vec<Fit>,
+        extensions: &mut Vec<CallExtension>,
     ) {
 
-        // Merge into an existing `Fit` for `(neighbor_id, target_phase)` if one was already created.
-        if let Some(fit) = fits.iter_mut().find(|f| f.slots[0].0 == neighbor_id && f.slots[0].1 == target_phase) {
-            fit.add_or_replace_edge(edge_id, relation_id, error);
+        // Merge into an existing `CallExtension` for `(neighbor_id, target_phase)` if one was already created.
+        if let Some(extension) =
+            extensions.iter_mut().find(|ext| ext.neighbor_id == neighbor_id && ext.target_phase == target_phase)
+        {
+            extension.add_or_replace_edge(edge_id, relation_id, error);
             return;
         }
 
-        // Otherwise build a new 1-slot `Fit` carrying `function` and this initial boundary edge.
+        // Otherwise create a new 1-neighbor `CallExtension` proposal with this initial boundary edge.
         let lap = if function.is_advancing_cycle() {
             (call.stretch_count as usize / function.relations.len()) as u32
         }
         else {
             0
         };
-        let slots = vec![(neighbor_id, target_phase, lap)];
-        fits.push(Fit {
-            interneuron_id: call.neuron_id,
-            function: Arc::clone(function),
-            same_channel: self.check_same_channel(&slots),
-            slots,
+        extensions.push(CallExtension {
+            call_id,
+            neighbor_id,
+            target_phase,
+            lap,
             matched_edges: vec![(edge_id, relation_id, error)],
-            matches: 1.0 - error,
-            misses: error,
         });
     }
 
-    /// Filter `fits` to eligible candidates and sort both `fits` and each fit's `matched_edges` deterministically.
-    fn finalize_extension_fits(fits: &mut Vec<Fit>) {
+    /// Filter `extensions` to eligible proposals and sort both `extensions` and each `matched_edges` deterministically.
+    fn finalize_call_extensions(extensions: &mut Vec<CallExtension>) {
 
-        // Keep only eligible fits ordered by `(neighbor_id, target_phase)` with `edge_id`-sorted matched edges.
-        fits.retain(Fit::is_eligible);
-        fits.sort_by_key(|fit| (fit.slots[0].0, fit.slots[0].1));
-        for fit in fits.iter_mut() {
-            fit.matched_edges.sort_by_key(|&(edge_id, _, _)| edge_id);
+        // Keep only eligible extensions ordered by `(neighbor_id, target_phase)` with `edge_id`-sorted matched edges.
+        extensions.retain(CallExtension::is_eligible);
+        extensions.sort_by_key(|extension| (extension.neighbor_id, extension.target_phase));
+        for extension in extensions.iter_mut() {
+            extension.matched_edges.sort_by_key(|&(edge_id, _, _)| edge_id);
         }
     }
 

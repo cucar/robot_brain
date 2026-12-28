@@ -1,7 +1,7 @@
 CHURN lap 1 | stood at the start 0 | still the same 0 (0.00%) | changed 0 | gone 0 | started in the lap 970 | removed in the lap 132 | stand at the end 838
 CHURN lap 2 | stood at the start 838 | still the same 652 (77.80%) | changed 56 | gone 130 | started in the lap 662 | removed in the lap 165 | stand at the end 1335
 CHURN lap 3 | stood at the start 1335 | still the same 1111 (83.22%) | changed 133 | gone 91 | started in the lap 649 | removed in the lap 119 | stand at the end 1865
-CHURN lap 4 | stood at the start 1865 | still the same 1477 (79.20%) | changed 284 | gone 104 | started in the lap 664 | removed in the lap 146 | stand at the end 2383
-CHURN lap 5 | stood at the start 2383 | still the same 1874 (78.64%) | changed 413 | gone 96 | started in the lap 705 | removed in the lap 155 | stand at the end 2933
+CHURN lap 4 | stood at the start 1865 | still the same 1481 (79.41%) | changed 283 | gone 101 | started in the lap 662 | removed in the lap 141 | stand at the end 2386
+CHURN lap 5 | stood at the start 2386 | still the same 1858 (77.87%) | changed 432 | gone 96 | started in the lap 720 | removed in the lap 159 | stand at the end 2947
 
-⏱️  Total Execution Time: 5m
+⏱️  Total Execution Time: 4m
