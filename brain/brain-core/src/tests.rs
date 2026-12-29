@@ -1025,12 +1025,12 @@ fn test_inline_merge_rewrites_history_board_and_reward_phases() {
     let calls: Vec<_> = board.activations.values().filter(|x| x.neuron_id == over).collect();
     assert_eq!(calls.len(), 2, "this lap's call and the lap before's are both inside the window");
     for call in calls {
-        let covered: Vec<NeuronId> = call.covers.iter().map(|id| board.activations[id].neuron_id).collect();
+        let covered: Vec<NeuronId> = call.covers.iter().map(|&(id, _, _)| board.activations[&id].neuron_id).collect();
         assert_eq!(covered, vec![c, d, a, b]);
         assert_eq!(call.phase_id, tip_phase);
         assert_eq!(call.stretch_count, 4);
-        for (step, id) in call.covers.iter().enumerate() {
-            let state = board.activations[id].covered_by.expect("covered");
+        for (step, &(id, _, _)) in call.covers.iter().enumerate() {
+            let state = board.activations[&id].covered_by.expect("covered");
             assert_eq!((state.activation_id, state.neuron_id), (call.id, over));
             assert_eq!(state.phase_id, def.phases[step]);
         }
@@ -1556,7 +1556,7 @@ fn test_calls_at_different_laps_do_not_seal_a_one_relation_cycle() {
         assert_eq!(r.top_b().neuron_id, alternation.interneuron_id);
         assert_ne!(r.end_a, r.end_b);
     }
-    let laps: Vec<u32> = over.function.relations.iter().map(|r| r.top_a().lap).collect();
+    let laps: Vec<i32> = over.function.relations.iter().map(|r| r.top_a().lap).collect();
     assert_ne!(laps[0], laps[1], "the two stretches end at different laps");
     let board = brain.get_board();
     assert_eq!(board.activations.values().filter(|x| x.covered_by.is_none()).count(), 1, "one Call on the apex");

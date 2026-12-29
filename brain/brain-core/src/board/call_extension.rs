@@ -6,7 +6,7 @@ pub(super) struct CallExtension {
     pub call_id: ActivationId,
     pub neighbor_id: ActivationId,
     pub target_phase: PhaseId,
-    pub lap: u32,
+    pub lap: i32,
     /// Matched active boundary edges `(EdgeId, RelationId, error)` connecting `call_id` to `neighbor_id`.
     pub matched_edges: Vec<(EdgeId, RelationId, f32)>,
 }
@@ -27,23 +27,22 @@ impl CallExtension {
         self.matches() - self.misses()
     }
 
-    /// Strict majority match: `matches > misses` with at least one matched edge.
-    pub(super) fn is_eligible(&self) -> bool {
-        self.matches() > self.misses() + 1e-6 && !self.matched_edges.is_empty()
-    }
-
     /// Add `(edge_id, relation_id, error)` to this extension, or replace an existing match for the same
-    /// `relation_id` when `(error, edge_id)` is strictly better.
+    /// `relation_id` when `(error, edge_id)` is strictly better, keeping `matched_edges` ordered by `edge_id`.
     pub(super) fn add_or_replace_edge(&mut self, edge_id: EdgeId, relation_id: RelationId, error: f32) {
 
-        // Append a brand-new relation match directly.
+        // Append a brand-new relation match and keep `matched_edges` ordered by `edge_id`.
         let Some(existing) = self.matched_edges.iter_mut().find(|entry| entry.1 == relation_id) else {
             self.matched_edges.push((edge_id, relation_id, error));
+            self.matched_edges.sort_by_key(|&(id, _, _)| id);
             return;
         };
 
         // Otherwise replace the existing match for `relation_id` only when `(error, edge_id)` is better.
         let is_better = error < existing.2 - 1e-6 || ((error - existing.2).abs() <= 1e-6 && edge_id < existing.0);
-        if is_better { *existing = (edge_id, relation_id, error); }
+        if is_better {
+            *existing = (edge_id, relation_id, error);
+            self.matched_edges.sort_by_key(|&(id, _, _)| id);
+        }
     }
 }

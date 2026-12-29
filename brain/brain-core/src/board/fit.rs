@@ -10,7 +10,7 @@ pub(super) struct Fit {
     /// Function definition backing this candidate fit (moved onto the Call `Activation` if elected).
     pub function: Arc<Function>,
     /// Ordered child `(ActivationId, PhaseId, lap)` slots to cover.
-    pub slots: Vec<(ActivationId, PhaseId, u32)>,
+    pub slots: Vec<(ActivationId, PhaseId, i32)>,
     /// Matched active board edges `(EdgeId, RelationId, error)` (every `error < 0.5`).
     pub matched_edges: Vec<(EdgeId, RelationId, f32)>,
     /// Total hit score `Σ(1 - error)`.

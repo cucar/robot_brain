@@ -27,14 +27,15 @@ pub struct Activation {
     pub height: u32,
     /// Current tip `phase_id` (`0` for base; monotonic `PhaseId` for Calls).
     pub phase_id: PhaseId,
-    /// Current tip `lap` (`0` for base, open threads, and closed shapes; `0, 1, 2, ...` for advancing cycles).
-    pub lap: u32,
+    /// Current tip `lap` (`0` for base, open threads, and closed shapes; signed integer laps for advancing cycles).
+    pub lap: i32,
     /// Current tip `step` (`0..stretch - 1`).
     pub step: u32,
     /// Total covered steps across this Call's lifetime (`>= 1`; survives pruning of older covered children).
     pub stretch_count: u32,
-    /// Ordered child `ActId`s covered by this Call (empty for base).
-    pub covers: Vec<ActivationId>,
+    /// Ordered `(activation_id, phase_id, lap)` entries covered by this Call (empty for base).
+    /// Retained across child pruning so already-filled `(phase_id, lap)` phases never reopen.
+    pub covers: Vec<(ActivationId, PhaseId, i32)>,
     /// Prior `(frame, phase_id, pos)` tips held by an in-place extended temporal Call on recent frames,
     /// so reward outcomes record exact `(prev_phase -> next_phase)` transitions at each stance.
     pub past_tips: Vec<(FrameNumber, PhaseId, Position)>,
@@ -56,8 +57,21 @@ impl Activation {
         self.stretch_count.max(1)
     }
 
+    /// True iff this activation is uncovered (stands on the apex of the board).
     #[inline]
     pub fn on_apex(&self) -> bool {
         self.covered_by.is_none()
+    }
+
+    /// True iff `activation_id` is already covered by this Call.
+    #[inline]
+    pub fn covers_activation(&self, activation_id: ActivationId) -> bool {
+        self.covers.iter().any(|&(child_id, _, _)| child_id == activation_id)
+    }
+
+    /// True iff `(phase_id, lap)` of this Call's function is already covered.
+    #[inline]
+    pub fn covers_phase(&self, phase_id: PhaseId, lap: i32) -> bool {
+        self.covers.iter().any(|&(_, covered_phase, covered_lap)| covered_phase == phase_id && covered_lap == lap)
     }
 }

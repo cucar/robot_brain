@@ -459,8 +459,8 @@ impl Board {
         let mut applied = Vec::new();
         while let Some(extension) = extensions.pop() {
 
-            // Drop remaining proposals targeting the same neighbor or phase (or advancing tip) before mutating the board.
-            self.prune_invalidated_extensions(&mut extensions, &extension);
+            // Drop remaining proposals targeting the same neighbor or `(call, phase, lap)` before mutating the board.
+            Self::prune_invalidated_extensions(&mut extensions, &extension);
 
             // Apply the winning extension directly onto `extension.call_id` and record its board receipt.
             applied.push(self.apply_call_extension(extension));
@@ -512,7 +512,7 @@ impl Board {
     fn extension_sort_key(
         &self,
         extension: &CallExtension,
-    ) -> (i64, i64, bool, Reverse<NeuronId>, Reverse<ActivationId>, Reverse<ActivationId>, Reverse<PhaseId>) {
+    ) -> (i64, i64, bool, Reverse<NeuronId>, Reverse<ActivationId>, Reverse<ActivationId>, Reverse<PhaseId>, Reverse<i32>) {
 
         // Quantize float scores to micro-units (`1e-6`) and pair with deterministic tie-breakers.
         let net_micros = (extension.net_savings() * 1_000_000.0).round() as i64;
@@ -529,6 +529,7 @@ impl Board {
             Reverse(extension.neighbor_id),
             Reverse(extension.call_id),
             Reverse(extension.target_phase),
+            Reverse(extension.lap),
         )
     }
 
@@ -563,7 +564,7 @@ impl Board {
     fn extend_call(
         &mut self,
         call_id: ActivationId,
-        new_slots: &[(ActivationId, PhaseId, u32 /* lap */)],
+        new_slots: &[(ActivationId, PhaseId, i32 /* lap */)],
         matched_edge_ids: &[EdgeId],
     ) -> ExtendedEdges {
 
@@ -617,7 +618,7 @@ impl Board {
         call_id: ActivationId,
         call_neuron_id: NeuronId,
         base_step: u32,
-        new_slots: &[(ActivationId, PhaseId, u32)],
+        new_slots: &[(ActivationId, PhaseId, i32)],
     ) -> (
         FxHashMap<ActivationId, ActivationState>,
         Position,
@@ -625,7 +626,7 @@ impl Board {
         ActivationDimensions,
         bool,
         u32,
-        Option<(Position, PhaseId, u32, u32)>,
+        Option<(Position, PhaseId, i32, u32)>,
     ) {
 
         // Seed accumulated Call bounds and metadata from the existing Call activation.
@@ -637,7 +638,7 @@ impl Board {
         let mut any_strong = call.strong;
         let mut max_height = call.height;
         let mut slot_by_activation_id: FxHashMap<ActivationId, ActivationState> = FxHashMap::default();
-        let mut tip_new: Option<(Position, PhaseId, u32, u32)> = None;
+        let mut tip_new: Option<(Position, PhaseId, i32, u32)> = None;
 
         // Mark each new child covered and fold its bounds, strength, height, and latest-time tip.
         for (offset_idx, &(child_id, phase_id, lap)) in new_slots.iter().enumerate() {
@@ -669,20 +670,20 @@ impl Board {
         &mut self,
         call_id: ActivationId,
         old_frame: FrameNumber,
-        new_slots: &[(ActivationId, PhaseId, u32)],
+        new_slots: &[(ActivationId, PhaseId, i32)],
         lo: &Position,
         hi: &Position,
         extra_dimensions: &ActivationDimensions,
         any_strong: bool,
         max_height: u32,
-        tip_new: Option<(Position, PhaseId, u32, u32)>,
+        tip_new: Option<(Position, PhaseId, i32, u32)>,
     ) -> FrameNumber {
 
         // Append newly covered children and update stretch, bounds, strength, and height.
         let Some(call) = self.activations.get_mut(&call_id) else {
             return old_frame;
         };
-        call.covers.extend(new_slots.iter().map(|&(child_id, _, _)| child_id));
+        call.covers.extend_from_slice(new_slots);
         call.stretch_count += new_slots.len() as u32;
         call.lo = lo.clone();
         call.hi = hi.clone();
@@ -696,11 +697,11 @@ impl Board {
         );
         call.height = max_height;
 
-        // Advance the Call's tip only when `tip_new` is at or after the current tip frame (record `past_tips` on forward time steps).
+        // Advance the Call's tip only when `tip_new` does not regress in time (or backward in lap on the same frame).
         let Some((tip_pos, tip_phase, tip_lap, tip_step)) = tip_new else {
             return old_frame;
         };
-        if tip_pos[0] < call.pos[0] {
+        if tip_pos[0] < call.pos[0] || (tip_pos[0] == call.pos[0] && tip_lap < call.lap) {
             return old_frame;
         }
         if tip_pos[0] > call.pos[0] {
@@ -839,24 +840,21 @@ impl Board {
     }
 
     /// Drop remaining extension proposals invalidated by `chosen`:
-    /// any proposal targeting `chosen.neighbor_id`, and any proposal on `chosen.call_id` targeting
-    /// `chosen.target_phase` (or any phase on an advancing cycle whose tip just moved).
-    fn prune_invalidated_extensions(&self, extensions: &mut Vec<CallExtension>, chosen: &CallExtension) {
+    /// any proposal targeting `chosen.neighbor_id`, and any proposal on `chosen.call_id`
+    /// targeting the same `(chosen.target_phase, chosen.lap)`.
+    fn prune_invalidated_extensions(extensions: &mut Vec<CallExtension>, chosen: &CallExtension) {
 
-        // Advancing cycles extend only from their single tip, so once `chosen` advances the tip no other proposal on this Call stays valid.
-        let is_advancing = self.activations[&chosen.call_id]
-            .function
-            .as_ref()
-            .is_some_and(|function| function.is_advancing_cycle());
-
-        // Retain only proposals whose neighbor is still uncovered and whose Call phase/tip was not just claimed.
+        // Retain only proposals whose neighbor is still uncovered and whose Call `(phase, lap)` was not just claimed.
         extensions.retain(|extension| {
 
             // The neighbor `chosen.neighbor_id` is about to be covered, so no other proposal may claim it.
             if extension.neighbor_id == chosen.neighbor_id { return false; }
 
-            // On the winning Call, drop competing proposals for the now-filled `target_phase` (or any proposal on an advancing cycle).
-            if extension.call_id == chosen.call_id && (is_advancing || extension.target_phase == chosen.target_phase) {
+            // On the winning Call, drop competing proposals for the now-filled `(target_phase, lap)`.
+            if extension.call_id == chosen.call_id
+                && extension.target_phase == chosen.target_phase
+                && extension.lap == chosen.lap
+            {
                 return false;
             }
             true
@@ -988,7 +986,7 @@ impl Board {
         &mut self,
         neuron_id: NeuronId,
         function: Arc<Function>,
-        covered_slots: &[(ActivationId, PhaseId, u32 /* lap */)],
+        covered_slots: &[(ActivationId, PhaseId, i32 /* lap */)],
         matched_edge_ids: &[EdgeId],
     ) -> (ActivationId, Vec<EdgeSnapshot>, Vec<(EdgeId, ActivationId)>) {
 
@@ -1028,7 +1026,7 @@ impl Board {
             lap: tip_lap,
             step: tip_idx as u32,
             stretch_count: stretch,
-            covers: covered_slots.iter().map(|&(c, _, _)| c).collect(),
+            covers: covered_slots.to_vec(),
             past_tips: Vec::new(),
             covered_by: None,
             covered_at: None,
@@ -1064,7 +1062,7 @@ impl Board {
     /// Compute bounding box, dimensions, tip index, strength, and max child height across `covered_slots`.
     fn compute_new_call_metadata(
         &self,
-        covered_slots: &[(ActivationId, PhaseId, u32)],
+        covered_slots: &[(ActivationId, PhaseId, i32)],
     ) -> (ActivationDimensions, Position, Position, usize, bool, u32) {
 
         // Scan each covered child once to build the union bounds and locate the latest-time tip.
@@ -1095,7 +1093,7 @@ impl Board {
         &mut self,
         call_id: ActivationId,
         neuron_id: NeuronId,
-        covered_slots: &[(ActivationId, PhaseId, u32)],
+        covered_slots: &[(ActivationId, PhaseId, i32)],
     ) -> FxHashMap<ActivationId, ActivationState> {
 
         // Record 1-to-1 `covered_by` metadata on each child activation.
@@ -1167,7 +1165,7 @@ impl Board {
     /// Capture `(activation_id, neuron_id, kind, observation_id)` for each slot before covering.
     fn snapshot_covered_children(
         &self,
-        slots: &[(ActivationId, PhaseId, u32)],
+        slots: &[(ActivationId, PhaseId, i32)],
     ) -> Vec<(ActivationId, NeuronId, NeuronKind, Option<ObservationId>)> {
 
         // Read pre-cover metadata from `self.activations` for observation syncing in `Brain`.
@@ -1181,7 +1179,7 @@ impl Board {
     }
 
     /// Collect deduplicated active edge IDs touching any activation in `new_slots` without detaching them.
-    fn collect_touching_edges(&self, new_slots: &[(ActivationId, PhaseId, u32)]) -> FxHashSet<EdgeId> {
+    fn collect_touching_edges(&self, new_slots: &[(ActivationId, PhaseId, i32)]) -> FxHashSet<EdgeId> {
 
         // Read each newly covered child's adjacency list and deduplicate shared edges.
         let mut touching: FxHashSet<EdgeId> = FxHashSet::default();
@@ -1418,27 +1416,41 @@ impl Board {
         parent: NeuronId,
         child_to_parent_phase: &FxHashMap<PhaseId, PhaseId>,
     ) {
-        let covers = {
-            let Some(call) = self.activations.get_mut(&call_id) else {
-                return;
-            };
-            call.neuron_id = parent;
-            call.observation_id = None;
-            call.phase_id = child_to_parent_phase.get(&call.phase_id).copied().unwrap_or(call.phase_id);
-            for tip in call.past_tips.iter_mut() {
-                tip.1 = child_to_parent_phase.get(&tip.1).copied().unwrap_or(tip.1);
-            }
-            call.covers.clone()
-        };
-        for gid in covers {
-            let Some(state) = self.activations.get_mut(&gid).and_then(|g| g.covered_by.as_mut()) else {
-                continue;
-            };
-            if state.activation_id == call_id {
-                state.neuron_id = parent;
-                state.phase_id = child_to_parent_phase.get(&state.phase_id).copied().unwrap_or(state.phase_id);
-            }
+
+        // Retarget the bare child Call to `parent` and collect its covered entries.
+        let Some(covers) = self.retarget_bare_child_call(call_id, parent, child_to_parent_phase) else { return; };
+
+        // Update each covered child's `covered_by` state to match `parent` and its remapped phase.
+        for (gid, _, _) in covers {
+            let Some(state) = self.activations.get_mut(&gid).and_then(|g| g.covered_by.as_mut()) else { continue; };
+            if state.activation_id != call_id { continue; }
+            state.neuron_id = parent;
+            state.phase_id = child_to_parent_phase.get(&state.phase_id).copied().unwrap_or(state.phase_id);
         }
+    }
+
+    /// Retarget `call_id` to `parent`, remap its tip, `covers`, and `past_tips`, and return a copy of `covers`.
+    fn retarget_bare_child_call(
+        &mut self,
+        call_id: ActivationId,
+        parent: NeuronId,
+        child_to_parent_phase: &FxHashMap<PhaseId, PhaseId>,
+    ) -> Option<Vec<(ActivationId, PhaseId, i32)>> {
+
+        // Update the Call's neuron identity, tip phase, and covered phase records in place.
+        let call = self.activations.get_mut(&call_id)?;
+        call.neuron_id = parent;
+        call.observation_id = None;
+        call.phase_id = child_to_parent_phase.get(&call.phase_id).copied().unwrap_or(call.phase_id);
+        call.covers.iter_mut().for_each(|(_, phase_id, _)| {
+            *phase_id = child_to_parent_phase.get(phase_id).copied().unwrap_or(*phase_id);
+        });
+
+        // Remap past tip phases and return the updated cover list for updating covered children.
+        for tip in call.past_tips.iter_mut() {
+            tip.1 = child_to_parent_phase.get(&tip.1).copied().unwrap_or(tip.1);
+        }
+        Some(call.covers.clone())
     }
 
     /// Hand the activations a live child Call covers to the parent Call over it, then drop the child Call.
@@ -1448,27 +1460,16 @@ impl Board {
         slot: ActivationState,
         child_to_parent_phase: &FxHashMap<PhaseId, PhaseId>,
     ) {
-        let parent_id = slot.activation_id;
-        let grandchildren: Vec<ActivationId> =
-            call.covers.iter().copied().filter(|g| self.activations.contains_key(g)).collect();
 
-        // Each activation the child Call covered is now covered by the parent Call at the spliced bead.
-        for &gid in &grandchildren {
-            let Some(g) = self.activations.get_mut(&gid) else {
-                continue;
-            };
-            let Some(old) = g.covered_by else {
-                continue;
-            };
-            let phase_id = child_to_parent_phase.get(&old.phase_id).copied().unwrap_or(old.phase_id);
-            g.covered_by = Some(ActivationState {
-                activation_id: parent_id,
-                neuron_id: slot.neuron_id,
-                phase_id,
-                lap: slot.lap,
-                step: old.step,
-            });
-        }
+        // Reparent every surviving grandchild of `call` onto `parent_id` and record its spliced cover entry.
+        let parent_id = slot.activation_id;
+        let grandchildren: Vec<ActivationId> = call
+            .covers
+            .iter()
+            .map(|&(g, _, _)| g)
+            .filter(|g| self.activations.contains_key(g))
+            .collect();
+        let spliced_covers = self.reparent_inlined_grandchildren(&grandchildren, slot, child_to_parent_phase);
         let tip_child = grandchildren
             .iter()
             .copied()
@@ -1481,47 +1482,24 @@ impl Board {
         };
         let tip_cover = old_covers
             .iter()
-            .copied()
+            .map(|&(c, _, _)| c)
             .find(|c| self.activations.get(c).and_then(|a| a.covered_by).map_or(false, |s| s.step == parent_step));
-        let mut covers: Vec<ActivationId> = Vec::with_capacity(old_covers.len() + grandchildren.len());
-        for c in old_covers.iter().copied() {
-            if c == call.id {
-                covers.extend(grandchildren.iter().copied());
-            } else {
-                covers.push(c);
-            }
-        }
-        if !old_covers.contains(&call.id) {
-            covers.extend(grandchildren.iter().copied());
-        }
+        let covers = Self::splice_inlined_covers(&old_covers, call.id, &spliced_covers);
 
-        // Steps count every covered activation, so renumber them along the parent Call.
+        // Renumber steps along the spliced parent Call and update its height and tip metadata.
         let first_step = old_stretch.saturating_sub(old_covers.len() as u32);
-        let mut max_height = 0u32;
-        for (k, &c) in covers.iter().enumerate() {
-            let Some(a) = self.activations.get_mut(&c) else {
-                continue;
-            };
-            max_height = max_height.max(a.height);
-            if let Some(state) = a.covered_by.as_mut() {
-                if state.activation_id == parent_id {
-                    state.step = first_step + k as u32;
-                }
-            }
-        }
+        let max_height = self.renumber_parent_cover_steps(parent_id, &covers, first_step);
         let tip_of_parent = if tip_cover == Some(call.id) { tip_child } else { tip_cover };
         let tip_state = tip_of_parent.and_then(|t| self.activations.get(&t)).and_then(|a| a.covered_by);
         if let Some(p) = self.activations.get_mut(&parent_id) {
             p.stretch_count = first_step + covers.len() as u32;
             p.covers = covers;
             p.height = max_height + 1;
-            if let Some(state) = tip_state {
-                p.phase_id = state.phase_id;
-                p.step = state.step;
-            }
+            p.phase_id = tip_state.map_or(p.phase_id, |state| state.phase_id);
+            p.step = tip_state.map_or(p.step, |state| state.step);
         }
 
-        // The child Call leaves the board.
+        // Remove the absorbed child Call from the board and every frame's call list.
         self.activations.remove(&call.id);
         self.activation_edges.remove(&call.id);
         for fr in self.frames.iter_mut() {
@@ -1529,19 +1507,95 @@ impl Board {
         }
     }
 
+    /// Reparent each surviving grandchild onto `slot.activation_id` and return the spliced `(id, phase_id, lap)` entries.
+    fn reparent_inlined_grandchildren(
+        &mut self,
+        grandchildren: &[ActivationId],
+        slot: ActivationState,
+        child_to_parent_phase: &FxHashMap<PhaseId, PhaseId>,
+    ) -> Vec<(ActivationId, PhaseId, i32)> {
+
+        // Reassign each grandchild's `covered_by` state to the parent Call at its remapped phase and lap.
+        let mut spliced_covers: Vec<(ActivationId, PhaseId, i32)> = Vec::with_capacity(grandchildren.len());
+        for &gid in grandchildren {
+            let Some(g) = self.activations.get_mut(&gid) else { continue; };
+            let Some(old) = g.covered_by else { continue; };
+            let phase_id = child_to_parent_phase.get(&old.phase_id).copied().unwrap_or(old.phase_id);
+            spliced_covers.push((gid, phase_id, slot.lap));
+            g.covered_by = Some(ActivationState {
+                activation_id: slot.activation_id,
+                neuron_id: slot.neuron_id,
+                phase_id,
+                lap: slot.lap,
+                step: old.step,
+            });
+        }
+        spliced_covers
+    }
+
+    /// Replace `child_call_id` inside `old_covers` with `spliced_covers` (or append if already absent).
+    fn splice_inlined_covers(
+        old_covers: &[(ActivationId, PhaseId, i32)],
+        child_call_id: ActivationId,
+        spliced_covers: &[(ActivationId, PhaseId, i32)],
+    ) -> Vec<(ActivationId, PhaseId, i32)> {
+
+        // Copy `old_covers` in order, expanding `child_call_id` into `spliced_covers` where it stood.
+        let mut covers: Vec<(ActivationId, PhaseId, i32)> =
+            Vec::with_capacity(old_covers.len() + spliced_covers.len());
+        let mut replaced_child = false;
+        for &entry in old_covers {
+            if entry.0 == child_call_id {
+                covers.extend(spliced_covers.iter().copied());
+                replaced_child = true;
+            }
+            else {
+                covers.push(entry);
+            }
+        }
+        if !replaced_child {
+            covers.extend(spliced_covers.iter().copied());
+        }
+        covers
+    }
+
+    /// Renumber `covered_by.step` sequentially along `covers` for `parent_id` and return the max child height.
+    fn renumber_parent_cover_steps(
+        &mut self,
+        parent_id: ActivationId,
+        covers: &[(ActivationId, PhaseId, i32)],
+        first_step: u32,
+    ) -> u32 {
+
+        // Steps count every covered activation, so renumber live entries owned by `parent_id` in order.
+        let mut max_height = 0u32;
+        for (k, &(c, _, _)) in covers.iter().enumerate() {
+            let Some(a) = self.activations.get_mut(&c) else { continue; };
+            max_height = max_height.max(a.height);
+            let Some(state) = a.covered_by.as_mut() else { continue; };
+            if state.activation_id == parent_id {
+                state.step = first_step + k as u32;
+            }
+        }
+        max_height
+    }
+
     /// Update tip and past-tip phases on live Calls of `parent` whose tip stood on `parent_child_phase`.
     fn update_parent_inline_tips(&mut self, parent: NeuronId, parent_child_phase: PhaseId, tip_phase: PhaseId) {
 
-        // Rewrite `phase_id` and every matching `past_tips` entry on Calls of `parent`.
+        // Rewrite `phase_id`, `past_tips`, and any surviving `covers` phase entries on Calls of `parent`.
         for activation in self.activations.values_mut() {
-            if activation.neuron_id != parent {
-                continue;
-            }
+            if activation.neuron_id != parent { continue; }
             activation
                 .past_tips
                 .iter_mut()
                 .filter(|tip| tip.1 == parent_child_phase)
                 .for_each(|tip| tip.1 = tip_phase);
+            activation
+                .covers
+                .iter_mut()
+                .filter(|(_, phase_id, _)| *phase_id == parent_child_phase)
+                .for_each(|(_, phase_id, _)| *phase_id = tip_phase);
             if activation.phase_id == parent_child_phase {
                 activation.phase_id = tip_phase;
             }
@@ -1850,11 +1904,8 @@ impl Board {
             self.activation_edges.remove(activation_id);
         });
 
-        // Trim pruned child IDs and aged-off past tips on surviving live Calls.
+        // Trim aged-off past tips on surviving live Calls (keep `covers` so pruned `(phase_id, lap)` entries never reopen).
         for activation in self.activations.values_mut() {
-            if !activation.covers.is_empty() {
-                activation.covers.retain(|cid| !dead_activations.contains(cid));
-            }
             if !activation.past_tips.is_empty() {
                 activation.past_tips.retain(|(f, _, _)| *f >= min_frame);
             }

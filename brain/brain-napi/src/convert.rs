@@ -274,7 +274,7 @@ pub(crate) fn describe_activation(
         gone: false,
         level: a.height,
         covered_at: a.covered_at,
-        covers: a.covers.iter().filter_map(|cid| ref_map.get(cid).cloned()).collect(),
+        covers: a.covers.iter().filter_map(|&(cid, _, _)| ref_map.get(&cid).cloned()).collect(),
         coverers: a
             .covered_by
             .and_then(|parent| ref_map.get(&parent.activation_id).cloned())

@@ -129,7 +129,7 @@ pub struct PoseOut {
     pub neuron: u32,
     pub from: u32,
     pub to: u32,
-    pub laps: u32,
+    pub laps: i32,
 }
 
 #[derive(Clone)]

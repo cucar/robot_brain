@@ -365,6 +365,37 @@ impl CsvCodec {
         Ok(ActivationStack::new(frames))
     }
 
+    /// Encode a Call's covered `(activation_id, phase_id, lap)` entries as space-separated `id:phase:lap` tokens.
+    pub(super) fn format_covers(covers: &[(ActivationId, PhaseId, i32)]) -> String {
+        covers
+            .iter()
+            .map(|&(activation_id, phase_id, lap)| format!("{}:{}:{}", activation_id, phase_id, lap))
+            .collect::<Vec<String>>()
+            .join(" ")
+    }
+
+    /// Decode space-separated `id:phase:lap` tokens into a Call's `covers` list.
+    pub(super) fn parse_covers(
+        text: &str,
+        name: &str,
+        line: usize,
+    ) -> Result<Vec<(ActivationId, PhaseId, i32)>, String> {
+
+        // Parse each whitespace-separated `activation_id:phase_id:lap` token.
+        let mut covers = Vec::new();
+        for token in text.split_whitespace() {
+            let parts: Vec<&str> = token.split(':').collect();
+            if parts.len() != 3 {
+                return Err(format!("{}:{}: invalid cover entry '{}'", name, line, token));
+            }
+            let activation_id = Self::parse_value(parts[0], name, line, "cover_activation_id")?;
+            let phase_id = Self::parse_value(parts[1], name, line, "cover_phase_id")?;
+            let lap = Self::parse_value(parts[2], name, line, "cover_lap")?;
+            covers.push((activation_id, phase_id, lap));
+        }
+        Ok(covers)
+    }
+
     /// Encode a slice of integers as space-separated decimal strings.
     pub(super) fn format_list<T: ToString>(items: &[T]) -> String {
         items.iter().map(ToString::to_string).collect::<Vec<String>>().join(" ")

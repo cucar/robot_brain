@@ -6,7 +6,7 @@ pub struct ActivationState {
     pub activation_id: ActivationId,
     pub neuron_id: NeuronId,
     pub phase_id: PhaseId,
-    pub lap: u32,
+    pub lap: i32,
     pub step: u32,
 }
 

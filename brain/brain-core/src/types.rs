@@ -96,7 +96,7 @@ pub struct Input {
 pub struct NeuronState {
     pub neuron_id: NeuronId,
     pub phase_id: PhaseId,
-    pub lap: u32,
+    pub lap: i32,
 }
 
 /// Zero-allocation read-only view of one stack frame as a `(neuron_id, phase_id, lap)` state.
