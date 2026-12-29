@@ -16,6 +16,7 @@ mod activation_state;
 mod board;
 mod call_extension;
 mod edge;
+mod extender;
 mod fit;
 mod fit_index;
 mod fit_rank;

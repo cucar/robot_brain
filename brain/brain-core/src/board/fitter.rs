@@ -1,14 +1,11 @@
-/// Pure-`Board` fit assembly:
-/// 1. Local Call extension using each Call's `Activation.function` (zero `Thalamus` calls).
-/// 2. New-Call fit assembly from stored full-stack `Edge.relation_matches` (each carrying its `Arc<Function>`).
+/// Pure-`Board` new-Call fit assembly from stored full-stack `Edge.relation_matches`
+/// (each carrying its shared `Arc<Function>`).
 
 use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::activation::Activation;
 use super::board::Board;
-use super::call_extension::CallExtension;
 use super::edge::Edge;
 use super::fit::Fit;
 use crate::dictionary::Function;
@@ -18,95 +15,6 @@ use crate::types::*;
 type BestFitsMap = FxHashMap<(NeuronId, Vec<ActivationId>), Fit>;
 
 impl Board {
-    // ─────────────────────── Local Call Extension ────────────────────────────
-
-    /// Find every eligible 1-neighbor `CallExtension` for `call_id` on its external edges in
-    /// `self.activation_edges[&call_id]` (no walking, zero `Thalamus` calls).
-    pub(super) fn find_call_extensions(&self, call_id: ActivationId) -> Vec<CallExtension> {
-
-        // `call_id` must be a live interneuron Call; `function == None` only occurs on retired Calls aging off the board.
-        let call = self.activations.get(&call_id).expect("find_call_extensions called with missing Call");
-        assert_eq!(call.kind, NeuronKind::Inter, "find_call_extensions called on non-Call activation");
-        let Some(function) = call.function.as_ref() else { return Vec::new(); };
-        assert!(!function.is_empty(), "Call activation carries empty Function");
-
-        // Gather `call_id`'s external edges from the board's per-activation edge index.
-        let Some(edge_ids) = self.activation_edges.get(&call_id) else { return Vec::new(); };
-        if edge_ids.is_empty() { return Vec::new(); }
-
-        // Check every external edge of `call_id` and merge any single-edge extension into `extensions`.
-        let mut extensions = Vec::new();
-        for &edge_id in edge_ids {
-
-            // Look up the active edge and merge its extension into `extensions` if it fits `call_id`.
-            let edge = self.edges.get(&edge_id).expect("activation_edges references missing edge");
-            if let Some(extension) = self.find_edge_extension(edge, call_id, call, function) {
-                Self::merge_call_extension(&mut extensions, extension);
-            }
-        }
-        extensions
-    }
-
-    /// Check one external edge of `call_id` against the relations adjacent to `call_state.phase_id`
-    /// in `function`, returning a single-edge `CallExtension` if it fits an uncovered `(phase, lap)`.
-    fn find_edge_extension(
-        &self,
-        edge: &Edge,
-        call_id: ActivationId,
-        call: &Activation,
-        function: &Function,
-    ) -> Option<CallExtension> {
-
-        // Slice `edge` at `call_id`'s stack layer and verify board edge/stack invariants.
-        let (call_state, call_stack, neighbor_stack, offset, neighbor_id) =
-            edge.slice_for_call(call_id).expect("activation_edges references edge without call_id at layer >= 1");
-        assert_ne!(neighbor_id, call_id, "active edge has call_id on both ends");
-        assert_ne!(
-            edge.top_a().activation_id,
-            edge.top_b().activation_id,
-            "active edge shares the same apex on both ends"
-        );
-        assert!(!call.covers_activation(neighbor_id), "active edge top is already covered by call");
-        let neighbor = self.activations.get(&neighbor_id).expect("active edge top missing from board activations");
-        assert!(neighbor.covered_by.is_none(), "active edge top is already covered");
-
-        // Match the edge's offset and stacks against the relations of `call_state.phase_id` in `function`.
-        let (relation_id, target_phase, target_lap, error) =
-            function.match_phase_relation(call_state.phase_id, call_state.lap, call_stack, neighbor_stack, &offset)?;
-
-        // Skip if `(target_phase, target_lap)` was already filled — either by an earlier live activation
-        // (another uncovered neighbor sits at the same offset) or by a pruned earlier lap of an advancing cycle.
-        if call.covers_phase(target_phase, target_lap) { return None; }
-
-        // Build the single-edge `CallExtension` proposal for this open `(target_phase, target_lap)`.
-        Some(CallExtension {
-            call_id,
-            neighbor_id,
-            target_phase,
-            lap: target_lap,
-            matched_edges: vec![(edge.id, relation_id, error)],
-        })
-    }
-
-    /// Merge one single-edge `CallExtension` into `extensions`, combining `matched_edges` on matching
-    /// `(neighbor_id, target_phase, lap)` or appending it if new.
-    fn merge_call_extension(extensions: &mut Vec<CallExtension>, incoming: CallExtension) {
-
-        // Merge into an existing `CallExtension` for `(neighbor_id, target_phase, lap)` if one was already created.
-        if let Some(existing) = extensions.iter_mut().find(|ext| {
-            ext.neighbor_id == incoming.neighbor_id
-                && ext.target_phase == incoming.target_phase
-                && ext.lap == incoming.lap
-        }) {
-            let (edge_id, relation_id, error) = incoming.matched_edges[0];
-            existing.add_or_replace_edge(edge_id, relation_id, error);
-            return;
-        }
-
-        // Otherwise append this as a new 1-neighbor `CallExtension` proposal.
-        extensions.push(incoming);
-    }
-
     // ─────────────────────── New-Call Fit Assembly ───────────────────────────
 
     /// Assemble all deduplicated eligible new-Call `Fit`s reachable from stored `relation_matches` on `edge_ids`.
