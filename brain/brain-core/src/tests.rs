@@ -554,8 +554,11 @@ fn test_call_lives_while_one_covered_position_is_inside_the_window() {
         let calls: Vec<_> = board.activations.values().filter(|a| a.kind == NeuronKind::Inter).collect();
         assert_eq!(calls.len(), 1);
         let call = calls[0];
-        assert!(call.lo[0] < 27, "the Call's earliest covered frame scrolled off long ago");
-        assert_eq!(call.hi[0], 30);
+        assert!(
+            call.covers.iter().any(|&(child_id, _, _)| !board.activations.contains_key(&child_id)),
+            "the Call's earliest covered activations scrolled off long ago"
+        );
+        assert_eq!(board.latest_covered_frame(call.id), 30);
         assert_eq!(call.pos[0], 30);
 
         // The extended Call is listed under the frame its tip stands in, and under no other frame.
@@ -1028,7 +1031,7 @@ fn test_inline_merge_rewrites_history_board_and_reward_phases() {
         let covered: Vec<NeuronId> = call.covers.iter().map(|&(id, _, _)| board.activations[&id].neuron_id).collect();
         assert_eq!(covered, vec![c, d, a, b]);
         assert_eq!(call.phase_id, tip_phase);
-        assert_eq!(call.stretch_count, 4);
+        assert_eq!(call.stretch(), 4);
         for (step, &(id, _, _)) in call.covers.iter().enumerate() {
             let state = board.activations[&id].covered_by.expect("covered");
             assert_eq!((state.activation_id, state.neuron_id), (call.id, over));
@@ -1047,7 +1050,8 @@ fn test_inline_merge_rewrites_history_board_and_reward_phases() {
         let board = brain.get_board();
         let newest = board.activations.values().filter(|x| x.neuron_id == over).max_by_key(|x| x.pos[0]).unwrap();
         assert_eq!(newest.covers.len(), 4);
-        assert_eq!(newest.hi[0] - newest.lo[0], 3);
+        let frames: Vec<i32> = newest.covers.iter().map(|&(cid, _, _)| board.activations[&cid].pos[0]).collect();
+        assert_eq!(frames.iter().max().unwrap() - frames.iter().min().unwrap(), 3);
     }
     assert_eq!(brain.get_dictionary_entries().len(), 1);
     assert_eq!(name_beads(&brain, over), vec![c, d, a, b]);
@@ -1097,7 +1101,7 @@ fn test_covered_advancing_cycle_extends_under_its_cover() {
         assert_eq!(ic.covered_frame, Some(covered_at as FrameNumber));
         (oc.id, ic.id, oc.phase_id)
     };
-    let stretch_at_cover = brain.get_board().activations[&inner_call].stretch_count;
+    let stretch_at_cover = brain.get_board().activations[&inner_call].stretch();
 
     // y, x, y: the covered Call keeps extending, one activation a frame, under the cover it already has.
     for (i, &c) in pattern[4..].iter().enumerate() {
@@ -1108,15 +1112,15 @@ fn test_covered_advancing_cycle_extends_under_its_cover() {
         let oc = &board.activations[&outer_call];
         assert_eq!(ic.covered_by.map(|s| s.activation_id), Some(outer_call), "still covered");
         assert_eq!(ic.pos[0], now, "the covered Call's tip follows the input");
-        assert_eq!(ic.hi[0], now);
-        assert_eq!(ic.stretch_count, stretch_at_cover + 1 + i as u32);
+        assert_eq!(board.latest_covered_frame(ic.id), now as FrameNumber);
+        assert_eq!(ic.stretch(), stretch_at_cover + 1 + i as u32);
         let newest = board.activations.values().find(|x| x.kind != NeuronKind::Inter && x.pos[0] == now).unwrap();
         assert_eq!(newest.covered_by.map(|s| s.activation_id), Some(inner_call));
 
-        // The cover keeps its anchor and its phase, and only its bounds grow.
-        assert_eq!(oc.pos[0], covered_at, "the covering Call's anchor stays where its bead matched");
+        // The cover keeps its anchor and its phase, and its latest covered frame advances.
+        assert_eq!(oc.pos[0], covered_at, "the covering Call's anchor stays where its phase matched");
         assert_eq!(oc.phase_id, outer_phase);
-        assert_eq!(oc.hi[0], now, "the covering Call's bounds take in the new position");
+        assert_eq!(board.latest_covered_frame(oc.id), now as FrameNumber, "the covering Call covers the new position");
         assert!(oc.covered_by.is_none());
         assert_eq!(board.activations.values().filter(|x| x.covered_by.is_none()).count(), 1, "one Call on the apex");
     }
@@ -1258,7 +1262,11 @@ fn test_a_cover_anchored_earlier_votes_at_its_offset_and_silences_its_child() {
     let fno = brain.frame_no as i32;
     let (cover_phase, child_phase) = {
         let board = brain.get_board();
-        let covers: Vec<_> = board.activations.values().filter(|a| a.neuron_id == outer && a.hi[0] == fno).collect();
+        let covers: Vec<_> = board
+            .activations
+            .values()
+            .filter(|a| a.neuron_id == outer && board.latest_covered_frame(a.id) == fno as FrameNumber)
+            .collect();
         assert_eq!(covers.len(), 1);
         let cover = covers[0];
         assert_eq!(cover.pos[0], fno - 3, "the cover's anchor is three frames old");
@@ -1305,8 +1313,12 @@ fn test_a_call_votes_across_unseen_frames_at_a_share_that_falls_with_its_gap() {
         let said = brain.process_frame(&[], Vec::new()).into_iter().find(|o| o.neuron_dimension == act).expect("the cover votes");
         let fno = brain.frame_no as i32;
         let board = brain.get_board();
-        let cover = board.activations.values().find(|a| a.neuron_id == outer && a.hi[0] == last_shown).expect("the cover");
-        assert_eq!(fno - cover.hi[0], gap);
+        let cover = board
+            .activations
+            .values()
+            .find(|a| a.neuron_id == outer && board.latest_covered_frame(a.id) == last_shown as FrameNumber)
+            .expect("the cover");
+        assert_eq!(fno as FrameNumber - board.latest_covered_frame(cover.id), gap as FrameNumber);
         assert_eq!((said.bucket, said.voters), (bucket, 1));
 
         // Its share is what its observations give the action, times 1 / (gap + 1).

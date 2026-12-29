@@ -199,15 +199,18 @@ pub(crate) fn describe_activation(
     activation_dim_count: usize,
 ) -> ActivationOut {
 
-    // Compute per-dimension span (`reach`) covered by `a`.
+    // Compute per-dimension span (`reach`) covered by `a` from its live covered base leaves.
     let window_t = board.size[0];
+    let leaf_positions = collect_covered_base_positions(board, a.id);
     let reach: Vec<i32> = (0..activation_dim_count)
         .map(|d| {
             if d == 0 {
                 window_t - 1
-            } else if a.activation_dimensions.has(d) {
-                (a.hi[d] - a.lo[d] + 1).max(1)
-            } else {
+            }
+            else if a.activation_dimensions.has(d) {
+                dimension_span(&leaf_positions, d)
+            }
+            else {
                 0
             }
         })
@@ -273,7 +276,7 @@ pub(crate) fn describe_activation(
         on_apex: a.on_apex(),
         gone: false,
         level: a.height,
-        covered_at: a.covered_at,
+        covered_at: a.covered_frame.map(|covered| (covered - a.pos[0] as i64).max(0) as u32),
         covers: a.covers.iter().filter_map(|&(cid, _, _)| ref_map.get(&cid).cloned()).collect(),
         coverers: a
             .covered_by
@@ -287,6 +290,39 @@ pub(crate) fn describe_activation(
         },
         relations,
     }
+}
+
+/// Collect live base leaf positions covered beneath `root_id`.
+fn collect_covered_base_positions<'a>(board: &'a Board, root_id: ActivationId) -> Vec<&'a Position> {
+
+    // Traverse the live cover hierarchy iteratively, collecting base activation positions.
+    let mut positions = Vec::new();
+    let mut stack = vec![root_id];
+    while let Some(id) = stack.pop() {
+        let Some(activation) = board.activation(id) else { continue; };
+        if activation.kind == NeuronKind::Inter {
+            stack.extend(activation.covers.iter().map(|&(child_id, _, _)| child_id));
+        }
+        else {
+            positions.push(&activation.pos);
+        }
+    }
+    positions
+}
+
+/// Compute the covered coordinate span (`max - min + 1`, at least `1`) along dimension `dim`.
+fn dimension_span(positions: &[&Position], dim: usize) -> i32 {
+
+    // Find the minimum and maximum coordinate along `dim` across all leaves carrying `dim`.
+    let mut min_val = i32::MAX;
+    let mut max_val = i32::MIN;
+    for pos in positions {
+        let Some(val) = pos.get(dim) else { continue; };
+        min_val = min_val.min(val);
+        max_val = max_val.max(val);
+    }
+    if min_val > max_val { return 1; }
+    (max_val - min_val + 1).max(1)
 }
 
 pub(crate) fn describe_frame(

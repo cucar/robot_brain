@@ -195,7 +195,8 @@ impl Brain {
             let height = voter.height;
 
             // A voter covering the current frame counts in full; one that last covered `gap` frames back weighs `1 / (gap + 1)`.
-            let gap = (self.frame_no - voter.hi[0] as FrameNumber).max(0) as f64;
+            let latest_frame = self.board.latest_covered_frame(*activation_id);
+            let gap = (self.frame_no - latest_frame).max(0) as f64;
             let recency = 1.0 / (gap + 1.0);
 
             // Compute this voter's own totals per `(neuron_dimension, position)` for share and reward normalization.

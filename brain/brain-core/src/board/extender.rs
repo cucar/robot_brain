@@ -227,7 +227,7 @@ impl Board {
         let new_slots = [(extension.neighbor_id, extension.target_phase, extension.lap)];
         let covered_children = self.snapshot_covered_children(&new_slots);
 
-        // Remove the matched boundary edges, cover the neighbor, grow Call/ancestor bounds, and lift/absorb its remaining edges.
+        // Remove the matched boundary edges, cover the neighbor, update Call/ancestor metadata, and lift/absorb its remaining edges.
         let matched_edge_ids: Vec<EdgeId> = extension.matched_edges.iter().map(|&(edge_id, _, _)| edge_id).collect();
         let extended = self.extend_call(extension.call_id, &new_slots, &matched_edge_ids);
 
@@ -256,34 +256,36 @@ impl Board {
 
         // Read existing Call metadata and its covering ancestor chain up to the apex.
         let call = &self.activations[&call_id];
-        let (call_neuron_id, base_step, old_frame) = (call.neuron_id, call.stretch_count, call.pos[0] as FrameNumber);
+        let (call_neuron_id, base_step) = (call.neuron_id, call.covers.len() as u32);
         let ancestors = self.list_covering_states(call_id);
         let apex = ancestors.last().map_or(call_id, |s| s.activation_id);
         let mut chain: Vec<ActivationId> = vec![call_id];
         chain.extend(ancestors.iter().map(|s| s.activation_id));
 
-        // Remove matched edges, mark new children covered, update the Call and its covering ancestors.
+        // Remove the matched boundary edges from the active board before mutating child coverage.
         self.remove_edges(matched_edge_ids);
-        let (slot_by_activation_id, lo, hi, extra_dimensions, any_strong, max_height, tip_new) =
+
+        // Mark each newly absorbed child as covered by `call_id` and compute updated metadata, height, and tip.
+        let (slot_by_activation_id, extra_dimensions, any_strong, max_height, tip_new) =
             self.mark_extended_children(call_id, call_neuron_id, base_step, new_slots);
-        let new_frame = self.apply_extension_to_call(
+
+        // Update `call_id`'s covers, dimensions, tip, and frame filing in place.
+        self.apply_extension_to_call(
             call_id,
-            old_frame,
             new_slots,
-            &lo,
-            &hi,
             &extra_dimensions,
             any_strong,
             max_height,
             tip_new,
         );
-        if new_frame != old_frame {
-            self.file_under_frame(call_id, new_frame);
-        }
-        self.grow_ancestor_bounds(&ancestors, &lo, &hi, &extra_dimensions, any_strong, max_height);
 
-        // Lift or absorb every remaining active edge touching the newly covered children.
+        // Propagate updated dimensions, strength, and height upward to any covering ancestor Calls.
+        self.update_covering_ancestors(&ancestors, &extra_dimensions, any_strong, max_height);
+
+        // Gather all remaining active edges touching the newly covered children.
         let touching = self.collect_touching_edges(new_slots);
+
+        // Lift each remaining touching edge through `chain` or absorb it if both ends now share a Call in `chain`.
         let mut extended = ExtendedEdges { apex, covering: chain[1..].to_vec(), ..Default::default() };
         for edge_id in touching {
             self.lift_or_absorb_extended_edge(
@@ -298,7 +300,7 @@ impl Board {
         extended
     }
 
-    /// Mark newly extended children as covered by `call_id` and compute updated Call bounds, height, and tip.
+    /// Mark newly extended children as covered by `call_id` and compute updated Call metadata, height, and tip.
     fn mark_extended_children(
         &mut self,
         call_id: ActivationId,
@@ -307,37 +309,29 @@ impl Board {
         new_slots: &[(ActivationId, PhaseId, i32)],
     ) -> (
         FxHashMap<ActivationId, ActivationState>,
-        Position,
-        Position,
         ActivationDimensions,
         bool,
         u32,
         Option<(Position, PhaseId, i32, u32)>,
     ) {
 
-        // Seed accumulated Call bounds and metadata from the existing Call activation.
+        // Seed accumulated Call metadata from the existing Call activation.
         let frame_no = self.frame_no();
         let call = &self.activations[&call_id];
-        let mut lo = call.lo.clone();
-        let mut hi = call.hi.clone();
         let mut extra_dimensions = call.activation_dimensions.clone();
         let mut any_strong = call.strong;
         let mut max_height = call.height;
         let mut slot_by_activation_id: FxHashMap<ActivationId, ActivationState> = FxHashMap::default();
         let mut tip_new: Option<(Position, PhaseId, i32, u32)> = None;
 
-        // Mark each new child covered and fold its bounds, strength, height, and latest-time tip.
+        // Mark each new child covered and fold its dimensions, strength, height, and latest-time tip.
         for (offset_idx, &(child_id, phase_id, lap)) in new_slots.iter().enumerate() {
             let step = base_step + offset_idx as u32;
             let state = ActivationState { activation_id: call_id, neuron_id: call_neuron_id, phase_id, lap, step };
             slot_by_activation_id.insert(child_id, state);
             let Some(child) = self.activations.get_mut(&child_id) else { continue; };
-            let age = (frame_no - child.pos[0] as i64).max(0) as u32;
             child.covered_by = Some(state);
-            child.covered_at = Some(age);
             child.covered_frame = Some(frame_no);
-            lo = lo.lower_to(&child.lo);
-            hi = hi.raise_to(&child.hi);
             if tip_new.as_ref().map_or(true, |(pos, _, _, _)| child.pos[0] >= pos[0]) {
                 tip_new = Some((child.pos.clone(), phase_id, lap, step));
             }
@@ -345,30 +339,26 @@ impl Board {
             any_strong |= child.strong;
             max_height = max_height.max(child.height + 1);
         }
-        (slot_by_activation_id, lo, hi, extra_dimensions, any_strong, max_height, tip_new)
+        (slot_by_activation_id, extra_dimensions, any_strong, max_height, tip_new)
     }
 
-    /// Apply extended children's bounds, tip (never regressing backward in time), and covers onto `call_id`.
-    /// Returns the Call's resulting tip frame.
+    /// Apply extended children's metadata, tip (never regressing backward in time), and covers onto `call_id`,
+    /// re-filing `call_id` under its new tip frame whenever the frame number advances.
+    #[allow(clippy::too_many_arguments)]
     fn apply_extension_to_call(
         &mut self,
         call_id: ActivationId,
-        old_frame: FrameNumber,
         new_slots: &[(ActivationId, PhaseId, i32)],
-        lo: &Position,
-        hi: &Position,
         extra_dimensions: &ActivationDimensions,
         any_strong: bool,
         max_height: u32,
         tip_new: Option<(Position, PhaseId, i32, u32)>,
-    ) -> FrameNumber {
+    ) {
 
-        // Append newly covered children and update stretch, bounds, strength, and height.
-        let Some(call) = self.activations.get_mut(&call_id) else { return old_frame; };
+        // Append newly covered children and update dimensions, strength, and height.
+        let Some(call) = self.activations.get_mut(&call_id) else { return; };
+        let old_frame = call.pos[0] as FrameNumber;
         call.covers.extend_from_slice(new_slots);
-        call.stretch_count += new_slots.len() as u32;
-        call.lo = lo.clone();
-        call.hi = hi.clone();
         call.activation_dimensions = extra_dimensions.clone();
         call.strong = any_strong;
         assert!(
@@ -380,19 +370,21 @@ impl Board {
         call.height = max_height;
 
         // Advance the Call's tip only when `tip_new` does not regress in time (or backward in lap on the same frame).
-        let Some((tip_pos, tip_phase, tip_lap, tip_step)) = tip_new else { return old_frame; };
-        if tip_pos[0] < call.pos[0] || (tip_pos[0] == call.pos[0] && tip_lap < call.lap) {
-            return old_frame;
-        }
+        let Some((tip_pos, tip_phase, tip_lap, tip_step)) = tip_new else { return; };
+        if tip_pos[0] < call.pos[0] || (tip_pos[0] == call.pos[0] && tip_lap < call.lap) { return; }
         if tip_pos[0] > call.pos[0] {
-            call.past_tips.push((call.pos[0] as FrameNumber, call.phase_id, call.pos.clone()));
+            call.past_tips.push((old_frame, call.phase_id, call.pos.clone()));
         }
         let new_frame = tip_pos[0] as FrameNumber;
         call.pos = tip_pos;
         call.phase_id = tip_phase;
         call.lap = tip_lap;
         call.step = tip_step;
-        new_frame
+
+        // Re-file `call_id` into `self.frames[new_frame].calls` whenever its tip moved to a different frame.
+        if new_frame != old_frame {
+            self.file_under_frame(call_id, new_frame);
+        }
     }
 
     /// List Call `activation_id` in the frame record of `frame` and in no other.
@@ -405,23 +397,20 @@ impl Board {
         self.push_call_to_frame(activation_id, frame);
     }
 
-    /// Expand every covering ancestor Call's bounds, dimensions, strength, and height while preserving its anchor `pos`.
-    fn grow_ancestor_bounds(
+    /// Propagate updated dimensions, strength, and height to covering ancestor Calls
+    /// while preserving each ancestor's anchor `pos`.
+    fn update_covering_ancestors(
         &mut self,
         ancestors: &[ActivationState],
-        lo: &Position,
-        hi: &Position,
         extra_dimensions: &ActivationDimensions,
         any_strong: bool,
         child_height: u32,
     ) {
 
-        // Propagate bounds and height upward from nearest covering Call to the apex.
+        // Propagate dimensions, strength, and height upward from nearest covering Call to the apex.
         let mut below_height = child_height;
         for state in ancestors {
             let Some(ancestor) = self.activations.get_mut(&state.activation_id) else { continue; };
-            ancestor.lo = ancestor.lo.lower_to(lo);
-            ancestor.hi = ancestor.hi.raise_to(hi);
             ancestor.activation_dimensions = ancestor.activation_dimensions.union(extra_dimensions);
             ancestor.strong |= any_strong;
             ancestor.height = ancestor.height.max(below_height + 1);

@@ -77,19 +77,14 @@ impl ContextCsv {
                 CsvCodec::format_optional(activation.channel),
                 CsvCodec::format_list(activation.activation_dimensions.space()),
                 CsvCodec::format_position(&activation.pos),
-                CsvCodec::format_position(&activation.lo),
-                CsvCodec::format_position(&activation.hi),
-                activation.opened_at.to_string(),
                 CsvCodec::format_bool(activation.strong),
                 activation.height.to_string(),
                 activation.phase_id.to_string(),
                 activation.lap.to_string(),
                 activation.step.to_string(),
-                activation.stretch_count.to_string(),
                 CsvCodec::format_covers(&activation.covers),
                 CsvCodec::format_past_tips(&activation.past_tips),
                 covered_by,
-                CsvCodec::format_optional(activation.covered_at),
                 CsvCodec::format_optional(activation.covered_frame),
                 CsvCodec::format_optional(activation.observation_id),
             ];
@@ -214,13 +209,13 @@ impl ContextCsv {
         // Parse every activation row with full geometry, phase/lap, cover, and tip metadata.
         let mut activations = Vec::new();
         CsvCodec::read_rows(folder, "activations.csv", |line, fields| {
-            CsvCodec::expect_columns("activations.csv", line, fields, 21)?;
+            CsvCodec::expect_columns("activations.csv", line, fields, 16)?;
             let axes: Vec<usize> = CsvCodec::parse_list(&fields[4], "activations.csv", line, "axis")?;
-            let covered_by = if fields[17].is_empty() {
+            let covered_by = if fields[13].is_empty() {
                 None
             }
             else {
-                Some(CsvCodec::parse_activation_state(&fields[17], "activations.csv", line)?)
+                Some(CsvCodec::parse_activation_state(&fields[13], "activations.csv", line)?)
             };
             activations.push(Activation {
                 id: CsvCodec::parse_value(&fields[0], "activations.csv", line, "id")?,
@@ -230,21 +225,16 @@ impl ContextCsv {
                 channel: CsvCodec::parse_optional(&fields[3], "activations.csv", line, "channel")?,
                 activation_dimensions: ActivationDimensions::from_indices(&axes),
                 pos: CsvCodec::parse_position(&fields[5], "activations.csv", line)?,
-                lo: CsvCodec::parse_position(&fields[6], "activations.csv", line)?,
-                hi: CsvCodec::parse_position(&fields[7], "activations.csv", line)?,
-                opened_at: CsvCodec::parse_value(&fields[8], "activations.csv", line, "opened_at")?,
-                strong: CsvCodec::parse_bool(&fields[9], "activations.csv", line, "strong")?,
-                height: CsvCodec::parse_value(&fields[10], "activations.csv", line, "height")?,
-                phase_id: CsvCodec::parse_value(&fields[11], "activations.csv", line, "phase_id")?,
-                lap: CsvCodec::parse_value(&fields[12], "activations.csv", line, "lap")?,
-                step: CsvCodec::parse_value(&fields[13], "activations.csv", line, "step")?,
-                stretch_count: CsvCodec::parse_value(&fields[14], "activations.csv", line, "stretch_count")?,
-                covers: CsvCodec::parse_covers(&fields[15], "activations.csv", line)?,
-                past_tips: CsvCodec::parse_past_tips(&fields[16], "activations.csv", line)?,
+                strong: CsvCodec::parse_bool(&fields[6], "activations.csv", line, "strong")?,
+                height: CsvCodec::parse_value(&fields[7], "activations.csv", line, "height")?,
+                phase_id: CsvCodec::parse_value(&fields[8], "activations.csv", line, "phase_id")?,
+                lap: CsvCodec::parse_value(&fields[9], "activations.csv", line, "lap")?,
+                step: CsvCodec::parse_value(&fields[10], "activations.csv", line, "step")?,
+                covers: CsvCodec::parse_covers(&fields[11], "activations.csv", line)?,
+                past_tips: CsvCodec::parse_past_tips(&fields[12], "activations.csv", line)?,
                 covered_by,
-                covered_at: CsvCodec::parse_optional(&fields[18], "activations.csv", line, "covered_at")?,
-                covered_frame: CsvCodec::parse_optional(&fields[19], "activations.csv", line, "covered_frame")?,
-                observation_id: CsvCodec::parse_optional(&fields[20], "activations.csv", line, "observation_id")?,
+                covered_frame: CsvCodec::parse_optional(&fields[14], "activations.csv", line, "covered_frame")?,
+                observation_id: CsvCodec::parse_optional(&fields[15], "activations.csv", line, "observation_id")?,
             });
             Ok(())
         })?;

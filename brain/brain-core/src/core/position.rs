@@ -96,20 +96,6 @@ impl Position {
         })
     }
 
-    /// Copy with each entry lowered to `other`'s where that one is smaller.
-    pub fn lower_to(&self, other: &Position) -> Position {
-        // A dimension only one of the two has reads as zero on the other.
-        let count = self.len().max(other.len());
-        Position::make(count, |d| if self.has(d) || other.has(d) { Some(self[d].min(other[d])) } else { None })
-    }
-
-    /// Copy with each entry raised to `other`'s where that one is larger.
-    pub fn raise_to(&self, other: &Position) -> Position {
-        // A dimension only one of the two has reads as zero on the other.
-        let count = self.len().max(other.len());
-        Position::make(count, |d| if self.has(d) || other.has(d) { Some(self[d].max(other[d])) } else { None })
-    }
-
     /// Compare spatial activation dimensions (`d >= 1`) lexicographically, a dimension without a value reading as zero.
     pub fn compare_space(&self, other: &Position) -> Ordering {
         let count = self.len().max(other.len());

@@ -199,16 +199,12 @@ impl Board {
         let pos = pos.with(0, frame_no as i32);
 
         // Reject activations that fall outside the current sliding board window.
-        if !self.is_inside(&activation_dimensions, &pos, &pos) {
-            return None;
-        }
+        if !self.is_inside(&activation_dimensions, &pos) { return None; }
 
         // Enforce at most one base activation per `(neuron_dimension, position)` on the current frame.
-        if !self.current_frame_positions.insert((neuron_dimension, pos.clone())) {
-            return None;
-        }
+        if !self.current_frame_positions.insert((neuron_dimension, pos.clone())) { return None; }
 
-        // Allocate a leaf activation: single point (`lo == hi == pos`), height 0, uncovered.
+        // Allocate a leaf activation at `pos`, height 0, uncovered.
         let id = self.next_activation_id;
         self.next_activation_id += 1;
         let activation = Activation {
@@ -218,20 +214,15 @@ impl Board {
             function: None,
             channel,
             activation_dimensions: activation_dimensions.clone(),
-            lo: pos.clone(),
-            hi: pos.clone(),
             pos: pos.clone(),
-            opened_at: frame_no,
             strong,
             height: 0,
             phase_id: 0,
             lap: 0,
             step: 0,
-            stretch_count: 1,
             covers: Vec::new(),
             past_tips: Vec::new(),
             covered_by: None,
-            covered_at: None,
             covered_frame: None,
             observation_id: None,
         };
@@ -261,21 +252,18 @@ impl Board {
         Some(id)
     }
 
-    /// Whether the bounds lo-hi of an activation still meet the board.
-    fn is_inside(&self, activation_dimensions: &ActivationDimensions, lo: &Position, hi: &Position) -> bool {
+    /// Whether a base activation at `pos` stands inside the current sliding board window.
+    fn is_inside(&self, activation_dimensions: &ActivationDimensions, pos: &Position) -> bool {
+
         // Time: the board holds the last `T` frames.
         let t = self.size[0];
-        if hi[0] < self.origin[0] - (t - 1) {
-            return false;
-        }
+        if pos[0] < self.origin[0] - (t - 1) { return false; }
 
         // Space: every declared spatial activation dimension holds `[origin, origin + size)`.
         for &d in activation_dimensions.space() {
             let size = self.size[d];
             let from = self.origin[d];
-            if hi[d] < from || lo[d] >= from + size {
-                return false;
-            }
+            if pos[d] < from || pos[d] >= from + size { return false; }
         }
         true
     }
@@ -549,10 +537,8 @@ impl Board {
         matched_edge_ids: &[EdgeId],
     ) -> (ActivationId, Vec<EdgeSnapshot>, Vec<(EdgeId, ActivationId)>) {
 
-        // Compute aggregate Call bounds, tip position/phase/lap, height, and allocate the Call activation.
-        let frame_no = self.frame_no();
-        let stretch = covered_slots.len().max(1) as u32;
-        let (activation_dimensions, lo, hi, tip_idx, strong, max_child_height) =
+        // Compute aggregate Call metadata, tip position/phase/lap, height, and allocate the Call activation.
+        let (activation_dimensions, tip_idx, strong, max_child_height) =
             self.compute_new_call_metadata(covered_slots);
         let (tip_cid, tip_phase, tip_lap) = covered_slots[tip_idx];
         let tip_pos = self.activations[&tip_cid].pos.clone();
@@ -576,19 +562,14 @@ impl Board {
             channel: None,
             activation_dimensions,
             pos: tip_pos,
-            lo,
-            hi,
-            opened_at: frame_no,
             strong,
             height,
             phase_id: tip_phase,
             lap: tip_lap,
             step: tip_idx as u32,
-            stretch_count: stretch,
             covers: covered_slots.to_vec(),
             past_tips: Vec::new(),
             covered_by: None,
-            covered_at: None,
             covered_frame: None,
             observation_id: None,
         };
@@ -613,16 +594,14 @@ impl Board {
         (call_id, absorbed, lifted_peers)
     }
 
-    /// Compute bounding box, dimensions, tip index, strength, and max child height across `covered_slots`.
+    /// Compute dimensions, tip index, strength, and max child height across `covered_slots`.
     fn compute_new_call_metadata(
         &self,
         covered_slots: &[(ActivationId, PhaseId, i32)],
-    ) -> (ActivationDimensions, Position, Position, usize, bool, u32) {
+    ) -> (ActivationDimensions, usize, bool, u32) {
 
-        // Scan each covered child once to build the union bounds and locate the latest-time tip.
+        // Scan each covered child once to fold dimensions, strength, height, and latest-time tip.
         let mut activation_dimensions = ActivationDimensions::time();
-        let mut lo = Position::zero();
-        let mut hi = Position::zero();
         let mut strong = false;
         let mut max_child_height = 0u32;
         let mut tip_idx = covered_slots.len().saturating_sub(1);
@@ -630,8 +609,6 @@ impl Board {
         for (idx, &(cid, _, _)) in covered_slots.iter().enumerate() {
             let child = &self.activations[&cid];
             activation_dimensions = activation_dimensions.union(&child.activation_dimensions);
-            lo = if idx == 0 { child.lo.clone() } else { lo.lower_to(&child.lo) };
-            hi = if idx == 0 { child.hi.clone() } else { hi.raise_to(&child.hi) };
             if child.pos[0] >= tip_t {
                 tip_t = child.pos[0];
                 tip_idx = idx;
@@ -639,7 +616,7 @@ impl Board {
             strong |= child.strong;
             max_child_height = max_child_height.max(child.height);
         }
-        (activation_dimensions, lo, hi, tip_idx, strong, max_child_height)
+        (activation_dimensions, tip_idx, strong, max_child_height)
     }
 
     /// Mark all children in `covered_slots` as covered by `call_id` and return their parent `ActivationState` map.
@@ -657,9 +634,7 @@ impl Board {
             let state = ActivationState { activation_id: call_id, neuron_id, phase_id, lap, step: step_idx as u32 };
             slot_by_activation_id.insert(cid, state);
             if let Some(child) = self.activations.get_mut(&cid) {
-                let age = (frame_no - child.pos[0] as i64).max(0) as u32;
                 child.covered_by = Some(state);
-                child.covered_at = Some(age);
                 child.covered_frame = Some(frame_no);
             }
         }
@@ -1036,24 +1011,19 @@ impl Board {
         child_to_parent_phase: &FxHashMap<PhaseId, PhaseId>,
     ) {
 
-        // Reparent every surviving grandchild of `call` onto `parent_id` and record its spliced cover entry.
+        // Reparent every grandchild of `call` onto `parent_id` and record all spliced cover entries.
         let parent_id = slot.activation_id;
-        let grandchildren: Vec<ActivationId> = call
+        let spliced_covers = self.reparent_inlined_grandchildren(&call.covers, slot, child_to_parent_phase);
+        let tip_child = call
             .covers
             .iter()
             .map(|&(g, _, _)| g)
-            .filter(|g| self.activations.contains_key(g))
-            .collect();
-        let spliced_covers = self.reparent_inlined_grandchildren(&grandchildren, slot, child_to_parent_phase);
-        let tip_child = grandchildren
-            .iter()
-            .copied()
             .find(|g| self.activations.get(g).and_then(|a| a.covered_by).map_or(false, |s| s.step == call.step));
 
         // Splice the covered activations into the parent Call where the child Call stood.
-        let (old_covers, old_stretch, parent_step) = {
+        let (old_covers, parent_step) = {
             let p = &self.activations[&parent_id];
-            (p.covers.clone(), p.stretch_count, p.step)
+            (p.covers.clone(), p.step)
         };
         let tip_cover = old_covers
             .iter()
@@ -1062,12 +1032,10 @@ impl Board {
         let covers = Self::splice_inlined_covers(&old_covers, call.id, &spliced_covers);
 
         // Renumber steps along the spliced parent Call and update its height and tip metadata.
-        let first_step = old_stretch.saturating_sub(old_covers.len() as u32);
-        let max_height = self.renumber_parent_cover_steps(parent_id, &covers, first_step);
+        let max_height = self.renumber_parent_cover_steps(parent_id, &covers);
         let tip_of_parent = if tip_cover == Some(call.id) { tip_child } else { tip_cover };
         let tip_state = tip_of_parent.and_then(|t| self.activations.get(&t)).and_then(|a| a.covered_by);
         if let Some(p) = self.activations.get_mut(&parent_id) {
-            p.stretch_count = first_step + covers.len() as u32;
             p.covers = covers;
             p.height = max_height + 1;
             p.phase_id = tip_state.map_or(p.phase_id, |state| state.phase_id);
@@ -1082,21 +1050,21 @@ impl Board {
         }
     }
 
-    /// Reparent each surviving grandchild onto `slot.activation_id` and return the spliced `(id, phase_id, lap)` entries.
+    /// Reparent each surviving grandchild onto `slot.activation_id` and return all spliced `(id, phase_id, lap)` entries.
     fn reparent_inlined_grandchildren(
         &mut self,
-        grandchildren: &[ActivationId],
+        child_covers: &[(ActivationId, PhaseId, i32)],
         slot: ActivationState,
         child_to_parent_phase: &FxHashMap<PhaseId, PhaseId>,
     ) -> Vec<(ActivationId, PhaseId, i32)> {
 
-        // Reassign each grandchild's `covered_by` state to the parent Call at its remapped phase and lap.
-        let mut spliced_covers: Vec<(ActivationId, PhaseId, i32)> = Vec::with_capacity(grandchildren.len());
-        for &gid in grandchildren {
+        // Map every covered entry of the child Call into the parent Call, updating live grandchildren in place.
+        let mut spliced_covers: Vec<(ActivationId, PhaseId, i32)> = Vec::with_capacity(child_covers.len());
+        for &(gid, old_phase, _) in child_covers {
+            let phase_id = child_to_parent_phase.get(&old_phase).copied().unwrap_or(old_phase);
+            spliced_covers.push((gid, phase_id, slot.lap));
             let Some(g) = self.activations.get_mut(&gid) else { continue; };
             let Some(old) = g.covered_by else { continue; };
-            let phase_id = child_to_parent_phase.get(&old.phase_id).copied().unwrap_or(old.phase_id);
-            spliced_covers.push((gid, phase_id, slot.lap));
             g.covered_by = Some(ActivationState {
                 activation_id: slot.activation_id,
                 neuron_id: slot.neuron_id,
@@ -1139,7 +1107,6 @@ impl Board {
         &mut self,
         parent_id: ActivationId,
         covers: &[(ActivationId, PhaseId, i32)],
-        first_step: u32,
     ) -> u32 {
 
         // Steps count every covered activation, so renumber live entries owned by `parent_id` in order.
@@ -1149,7 +1116,7 @@ impl Board {
             max_height = max_height.max(a.height);
             let Some(state) = a.covered_by.as_mut() else { continue; };
             if state.activation_id == parent_id {
-                state.step = first_step + k as u32;
+                state.step = k as u32;
             }
         }
         max_height
@@ -1370,29 +1337,47 @@ impl Board {
         states
     }
 
+    /// Return the latest frame covered by `activation_id` (`pos[0]` for base; max live covered leaf `pos[0]` for Calls).
+    pub fn latest_covered_frame(&self, activation_id: ActivationId) -> FrameNumber {
+        let Some(root) = self.activations.get(&activation_id) else { return 0; };
+        if root.kind != NeuronKind::Inter { return root.pos[0] as FrameNumber; }
+        self.max_covered_leaf_frame(activation_id, root.pos[0] as FrameNumber)
+    }
+
+    /// Walk live covered descendants of `root_id` and return the maximum base leaf `pos[0]` (or `fallback`).
+    fn max_covered_leaf_frame(&self, root_id: ActivationId, fallback: FrameNumber) -> FrameNumber {
+
+        // Traverse the live cover hierarchy iteratively to find the most recent covered base frame.
+        let mut latest = fallback;
+        let mut stack = vec![root_id];
+        while let Some(id) = stack.pop() {
+            let Some(activation) = self.activations.get(&id) else { continue; };
+            if activation.kind == NeuronKind::Inter {
+                stack.extend(activation.covers.iter().map(|&(child_id, _, _)| child_id));
+            }
+            else {
+                latest = latest.max(activation.pos[0] as FrameNumber);
+            }
+        }
+        latest
+    }
+
     // ══════════════════════════════════════════════════════════════════════════
     // 9. End-of-frame pruning
     // ══════════════════════════════════════════════════════════════════════════
 
-    /// Drop activations, edges, frame records, and fits that fell outside the sliding board window.
+    /// Drop activations, edges, and frame records that fell outside the sliding board window.
     pub fn prune_outside(&mut self) {
 
-        // Find every activation whose bounding box has completely left the sliding board window.
+        // Find every base activation outside the window and every Call with no surviving covered child.
         let t = self.size[0];
         let min_frame = (self.origin[0] - (t - 1)) as FrameNumber;
-        let dead_activations: FxHashSet<ActivationId> = self
-            .activations
-            .values()
-            .filter(|a| !self.is_inside(&a.activation_dimensions, &a.lo, &a.hi))
-            .map(|a| a.id)
-            .collect();
+        let dead_activations = self.collect_dead_activations();
 
         // Expire old frame records and temporal position indexes, then exit early if nothing died.
         self.expire_old_frames(min_frame, &dead_activations);
         self.frame_positions.retain(|&fno, _| fno >= min_frame);
-        if dead_activations.is_empty() {
-            return;
-        }
+        if dead_activations.is_empty() { return; }
 
         // Remove dead activations from spatial indexes, frame records, edges, and primary maps.
         self.prune_spatial_frame_positions(min_frame, &dead_activations);
@@ -1412,7 +1397,50 @@ impl Board {
         self.remove_dead_activations_and_trim(min_frame, &dead_activations);
     }
 
-    /// Drop every activation whose bounds left the board, and every edge that touched one.
+    /// Collect dead activations bottom-up: base activations outside the window, then Calls with no live covered child.
+    fn collect_dead_activations(&self) -> FxHashSet<ActivationId> {
+
+        // Start with base activations whose single position fell outside the sliding board window.
+        let mut dead_activations = self.collect_dead_base_activations();
+
+        // Mark Calls dead in ascending height order whenever none of their covered children survives.
+        self.mark_dead_calls_bottom_up(&mut dead_activations);
+        dead_activations
+    }
+
+    /// Collect every base activation whose single position has left the sliding board window.
+    fn collect_dead_base_activations(&self) -> FxHashSet<ActivationId> {
+        self.activations
+            .values()
+            .filter(|a| a.kind != NeuronKind::Inter && !self.is_inside(&a.activation_dimensions, &a.pos))
+            .map(|a| a.id)
+            .collect()
+    }
+
+    /// Mark Calls dead in ascending `height` order whenever none of their covered children remains alive.
+    fn mark_dead_calls_bottom_up(&self, dead_activations: &mut FxHashSet<ActivationId>) {
+
+        // Sort Calls by ascending height so every child Call is decided before any Call covering it.
+        let mut calls: Vec<(u32, ActivationId)> = self
+            .activations
+            .values()
+            .filter(|a| a.kind == NeuronKind::Inter)
+            .map(|a| (a.height, a.id))
+            .collect();
+        calls.sort_unstable();
+
+        // A Call survives iff at least one child in `covers` is still present on the board and alive.
+        for (_, call_id) in calls {
+            let has_live_child = self.activations[&call_id]
+                .covers
+                .iter()
+                .any(|&(child_id, _, _)| self.activations.contains_key(&child_id) && !dead_activations.contains(&child_id));
+            if !has_live_child {
+                dead_activations.insert(call_id);
+            }
+        }
+    }
+
     /// Drop expired frame records older than `min_frame`, carrying still-alive Calls onto the oldest kept frame.
     fn expire_old_frames(&mut self, min_frame: FrameNumber, dead_activations: &FxHashSet<ActivationId>) {
 
