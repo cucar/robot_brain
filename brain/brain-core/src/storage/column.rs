@@ -54,6 +54,26 @@ impl Column {
             .collect()
     }
 
+    /// Execute a read-only batch of `(slot, neuron_id, task)` items sequentially on neurons in this column.
+    pub fn run_read<T, R>(
+        &self,
+        tasks: Vec<(usize, NeuronId, T)>,
+        op: &(impl Fn(&Neuron, T) -> R + Sync),
+    ) -> Vec<(usize, R)> {
+
+        // Apply read-only `op` to each targeted neuron and preserve the caller's slot index.
+        tasks
+            .into_iter()
+            .map(|(at, id, task)| {
+                let neuron = self
+                    .neurons
+                    .get(&id)
+                    .unwrap_or_else(|| panic!("Column.run_read: neuron {} not found", id));
+                (at, op(neuron, task))
+            })
+            .collect()
+    }
+
     /// Sum maintained reward outcome counts across all living neurons in this column sequentially.
     pub fn count_outcomes(&self) -> usize {
         self.neurons

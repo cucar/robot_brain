@@ -284,6 +284,84 @@ impl Thalamus {
         slots.into_iter().map(|r| r.expect("every task returns")).collect()
     }
 
+    /// Route read-only `(neuron_id, task)` items to their owning `Region -> Column` in parallel,
+    /// preserving the caller's input order in the returned `Vec<R>`.
+    pub fn dispatch_read<T: Send, R: Send>(
+        &self,
+        tasks: Vec<(NeuronId, T)>,
+        op: impl Fn(&Neuron, T) -> R + Sync,
+    ) -> Vec<R> {
+
+        // Short-circuit empty batches and the single-region, single-column fast path.
+        let count = tasks.len();
+        if count == 0 { return Vec::new(); }
+        if self.regions.len() == 1 && self.regions[0].column_count() == 1 {
+            return self.dispatch_read_local(tasks, &op);
+        }
+
+        // Single-region multi-column path: fan out directly over the single region's columns.
+        if self.regions.len() == 1 {
+            let indexed: Vec<(usize, NeuronId, T)> =
+                tasks.into_iter().enumerate().map(|(at, (id, task))| (at, id, task)).collect();
+            return Self::collect_indexed_results(count, self.regions[0].run_read(indexed, &op));
+        }
+
+        // Multi-region path: partition by owning region and run regions and columns in parallel.
+        let per_region = self.partition_tasks_by_region(tasks);
+        let nested: Vec<Vec<(usize, R)>> = self
+            .regions
+            .par_iter()
+            .zip(per_region.into_par_iter())
+            .map(|(region, region_tasks)| {
+                if region_tasks.is_empty() { Vec::new() } else { region.run_read(region_tasks, &op) }
+            })
+            .collect();
+        Self::collect_indexed_results(count, nested.into_iter().flatten())
+    }
+
+    /// Execute a read-only batch directly on the single local region and column.
+    fn dispatch_read_local<T, R>(
+        &self,
+        tasks: Vec<(NeuronId, T)>,
+        op: &(impl Fn(&Neuron, T) -> R + Sync),
+    ) -> Vec<R> {
+
+        // Run each read-only task sequentially against its neuron in region 0.
+        tasks
+            .into_iter()
+            .map(|(id, task)| {
+                let neuron = self.regions[0]
+                    .get(id)
+                    .unwrap_or_else(|| panic!("Thalamus.dispatch_read: neuron {} not found", id));
+                op(neuron, task)
+            })
+            .collect()
+    }
+
+    /// Partition `(neuron_id, task)` items into per-region buckets preserving each item's input slot.
+    fn partition_tasks_by_region<T>(&self, tasks: Vec<(NeuronId, T)>) -> Vec<Vec<(usize, NeuronId, T)>> {
+
+        // Route each indexed task to its owning region bucket.
+        let mut per_region: Vec<Vec<(usize, NeuronId, T)>> =
+            (0..self.regions.len()).map(|_| Vec::new()).collect();
+        for (at, (id, task)) in tasks.into_iter().enumerate() {
+            let region_idx = self.route_neuron(id);
+            per_region[region_idx].push((at, id, task));
+        }
+        per_region
+    }
+
+    /// Scatter indexed `(slot, result)` items back into a `Vec<R>` ordered by `slot`.
+    fn collect_indexed_results<R>(count: usize, results: impl IntoIterator<Item = (usize, R)>) -> Vec<R> {
+
+        // Place each result in its original slot and unwrap in order.
+        let mut slots: Vec<Option<R>> = (0..count).map(|_| None).collect();
+        for (at, result) in results {
+            slots[at] = Some(result);
+        }
+        slots.into_iter().map(|slot| slot.expect("every task returns")).collect()
+    }
+
     pub fn dispatch_living<R: Send>(&mut self, op: impl Fn(&mut Neuron) -> R + Sync) -> Vec<R> {
         if self.regions.len() == 1 {
             return self.regions[0].run_living(&op);

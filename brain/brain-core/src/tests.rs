@@ -1705,3 +1705,61 @@ fn test_offset_shared_dimensions_and_coordinate_invariant_orientation() {
         assert_eq!((e.offset.get(0), e.offset.get(1), e.offset.get(2)), (Some(0), None, None));
     }
 }
+
+/// Run a multi-channel pattern on `(regions, columns)` and return its dictionary signature and predictions.
+fn run_layout_signature(regions: usize, columns: usize) -> (Vec<(NeuronId, Vec<(NeuronId, NeuronId, Offset)>)>, Vec<Vec<(u32, u32)>>) {
+
+    // Configure two temporal channels with both event and action dimensions under the requested layout.
+    let mut brain = Brain::new(64, Policy::events_to_actions(), regions, columns, true, activation_dimensions(8, &[]));
+    let ch_a = brain.declare_channel("a", Some(("ae", 4)), Some(("aa", 4)), &[]);
+    let ch_b = brain.declare_channel("b", Some(("be", 4)), Some(("ba", 4)), &[]);
+    let (ea, aa) = (brain.channels[ch_a as usize].event.unwrap(), brain.channels[ch_a as usize].action.unwrap());
+    let (eb, ab) = (brain.channels[ch_b as usize].event.unwrap(), brain.channels[ch_b as usize].action.unwrap());
+
+    // Stream 12 laps of two interlocking 6-bar patterns and collect every inferred output.
+    let seq_a = [0u32, 1, 2, 3, 1, 2];
+    let seq_b = [3u32, 2, 1, 0, 2, 1];
+    let mut predictions = Vec::new();
+    for step in 0..72 {
+        let a_val = seq_a[step % 6];
+        let b_val = seq_b[step % 6];
+        let out = brain.process_frame(
+            &[
+                Input { neuron_dimension: ea, bucket: a_val, pos: Position::zero() },
+                Input { neuron_dimension: aa, bucket: a_val, pos: Position::zero() },
+                Input { neuron_dimension: eb, bucket: b_val, pos: Position::zero() },
+                Input { neuron_dimension: ab, bucket: b_val, pos: Position::zero() },
+            ],
+            vec![Reward { reward: 1.0, channels: Vec::new(), frames: 1 }],
+        );
+        predictions.push(out.into_iter().map(|o| (o.neuron_dimension, o.bucket)).collect());
+    }
+
+    // Snapshot every learned function's top relation endpoints for exact comparison.
+    let dict = brain
+        .get_dictionary_entries()
+        .into_iter()
+        .map(|entry| {
+            let relations = entry
+                .function
+                .relations
+                .iter()
+                .map(|r| (r.top_a().neuron_id, r.top_b().neuron_id, r.offset.clone()))
+                .collect();
+            (entry.interneuron_id, relations)
+        })
+        .collect();
+    (dict, predictions)
+}
+
+#[test]
+/// Parallel 2-hop edge matching must produce identical dictionaries and outputs across region/column layouts.
+fn test_parallel_edge_matching_matches_across_region_column_layouts() {
+
+    // Compare `1x1` baseline against `1x3`, `2x2`, and `4x4` parallel layouts.
+    let baseline = run_layout_signature(1, 1);
+    assert!(!baseline.0.is_empty(), "expected learned functions");
+    for (regions, columns) in [(1, 3), (2, 2), (4, 4)] {
+        assert_eq!(run_layout_signature(regions, columns), baseline, "layout {regions}x{columns} differed");
+    }
+}

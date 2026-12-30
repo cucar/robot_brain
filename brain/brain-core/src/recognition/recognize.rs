@@ -2,7 +2,7 @@
 /// while running greedy fit election locally on `Board`.
 
 use super::frame_activity::FrameActivity;
-use crate::board::{AppliedCallExtension, AppliedFit};
+use crate::board::{AppliedCallExtension, AppliedFit, Edge};
 use crate::brain::Brain;
 use crate::storage::RecognitionOp;
 use crate::types::*;
@@ -94,10 +94,10 @@ impl Brain {
     ) -> Vec<ActivationId> {
 
         // Phase 1 (Board): extend existing Calls touching `wave_edge_ids` locally, removing consumed/lifted edges.
-        let extensions = self.board.extend_calls(wave_edge_ids, only_interneuron_id);
+        let extensions = self.board.extend_wave_calls(wave_edge_ids, only_interneuron_id);
 
         // Phase 2 (Thalamus): match remaining edges in `wave_edge_ids` for brand-new Calls.
-        let edge_matches = self.match_board_edges(wave_edge_ids, match_filter);
+        let edge_matches = self.match_wave_edges(wave_edge_ids, match_filter);
 
         // Phase 3 (Board): assemble and elect brand-new Calls from `edge_matches`.
         let new_calls = self.board.elect_new_calls(edge_matches, only_interneuron_id);
@@ -108,14 +108,18 @@ impl Brain {
 
     /// Stream `&Edge` references for `edge_ids` directly into one batch call on `Thalamus`,
     /// returning `RelationMatch`es that each carry a shared `Arc<Function>`.
-    fn match_board_edges(
+    fn match_wave_edges(
         &self,
         edge_ids: &[EdgeId],
         only_interneuron_id: Option<NeuronId>,
     ) -> Vec<(EdgeId, Vec<RelationMatch>)> {
+
+        // the call extensions could have removed all available edges (unlikely but possible)
         if edge_ids.is_empty() { return Vec::new(); }
-        let edges = edge_ids.iter().filter_map(|&edge_id| self.board.edge(edge_id));
-        self.thalamus.match_edges(edges, only_interneuron_id)
+
+        // get the edges and call thalamus to match them to relations
+        let edges: Vec<&Edge> = edge_ids.iter().filter_map(|&edge_id| self.board.edge(edge_id)).collect();
+        self.thalamus.match_edges(&edges, only_interneuron_id)
     }
 
     /// Phase 4 helper: collect activity and `Thalamus` observation ops for all extended and newly placed
@@ -193,7 +197,8 @@ impl Brain {
 
         // Clear stale matches for `interneuron_id`, then fetch its updated `Function` and edge matches in one batch.
         self.board.clear_relation_matches(interneuron_id);
-        let (function, updated) = self.thalamus.match_interneuron_edges(interneuron_id, self.board.edges.values());
+        let edges: Vec<&Edge> = self.board.edges.values().collect();
+        let (function, updated) = self.thalamus.match_interneuron_edges(interneuron_id, &edges);
         self.board.set_call_functions(interneuron_id, function);
         for (edge_id, matches) in updated {
             self.board.replace_interneuron_edge_matches(edge_id, interneuron_id, matches);
@@ -207,7 +212,7 @@ impl Brain {
         if edge_ids.is_empty() {
             return;
         }
-        let updated = self.match_board_edges(edge_ids, None);
+        let updated = self.match_wave_edges(edge_ids, None);
         for (edge_id, matches) in updated {
             self.board.set_edge_matches(edge_id, matches);
         }

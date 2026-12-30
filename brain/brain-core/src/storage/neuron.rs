@@ -7,9 +7,11 @@
 /// Leave/Cut-Split checks, Inline-Merge stack updates, and decommissioning scrubbing).
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::board::Edge;
 use crate::core::{EdgeSnapshot, Offset};
 use crate::dictionary::{Function, Relation};
 use crate::storage::edge_index_data::{EdgeIndexData, EdgeIndexKey};
@@ -145,6 +147,110 @@ impl Neuron {
 
     pub fn remove_used_by(&mut self, parent: NeuronId) {
         self.used_by.retain(|(p, _)| *p != parent);
+    }
+
+    // ── Local edge-to-relation matching (Recognition Phase 2) ───────────────
+
+    /// Hop 1: get potential matching interneuron IDs from `self.function_index` for each
+    /// `(edge_idx, neighbor_id, offset)` query.
+    pub fn get_edge_functions(&self, queries: &[(usize, NeuronId, &Offset)]) -> Vec<(usize, Vec<NeuronId>)> {
+
+        // Query only this neuron's local `function_index` for every edge starting at `self.id`.
+        let mut hits = Vec::new();
+        for &(edge_idx, neighbor_id, offset) in queries {
+            let Some(interneuron_ids) = self.function_index.get(&(neighbor_id, offset.clone())) else { continue; };
+            if !interneuron_ids.is_empty() {
+                hits.push((edge_idx, interneuron_ids.clone()));
+            }
+        }
+        hits
+    }
+
+    /// Hop 2: match every edge indexed by `edge_indices` against `self.function`'s relations (forward and reversed),
+    /// lazily sharing one `Arc<Function>` across all matches returned by this interneuron.
+    pub fn match_edge_relations(&self, edges: &[&Edge], edge_indices: &[usize]) -> Vec<(usize, RelationMatch)> {
+
+        // Skip retired interneurons or neurons holding no non-empty `Function`.
+        if !self.alive { return Vec::new(); }
+        let Some(function) = self.function.as_ref() else { return Vec::new(); };
+        if function.is_empty() { return Vec::new(); }
+
+        // Match each targeted edge against this interneuron's relations, wrapping `function` in `Arc` at most once.
+        let mut shared_function: Option<Arc<Function>> = None;
+        let mut matches = Vec::new();
+        for &edge_idx in edge_indices {
+            self.match_edge(edges[edge_idx], edge_idx, function, &mut shared_function, &mut matches);
+        }
+        matches
+    }
+
+    /// Filter active `edges` against `self.function`'s top neurons and match qualifying edges locally,
+    /// returning `(current_function, non_empty_edge_matches)` for `refresh_interneuron_edge_matches`.
+    pub fn refresh_edge_matches(&self, edges: &[&Edge]) -> (Option<Arc<Function>>, Vec<(EdgeId, Vec<RelationMatch>)>) {
+
+        // Return empty immediately if this interneuron is retired or holds no non-empty `Function`.
+        if !self.alive { return (None, Vec::new()); }
+        let Some(function) = self.function.as_ref() else { return (None, Vec::new()); };
+        if function.is_empty() { return (None, Vec::new()); }
+
+        // Pre-filter active edges by top neurons and match only edges that can hit `self.function`.
+        let shared = Arc::new(function.clone());
+        let mut shared_slot = Some(Arc::clone(&shared));
+        let mut updated = Vec::new();
+        for &edge in edges {
+            if !Self::edge_matches_function_tops(edge, &shared) { continue; }
+            let mut per_edge = Vec::new();
+            self.match_edge(edge, 0, function, &mut shared_slot, &mut per_edge);
+            if !per_edge.is_empty() {
+                updated.push((edge.id, per_edge.into_iter().map(|(_, m)| m).collect()));
+            }
+        }
+        (Some(shared), updated)
+    }
+
+    /// Match one edge against every relation of `function` in both forward (`a -> b`) and reversed (`b -> a`) orientations.
+    fn match_edge(
+        &self,
+        edge: &Edge,
+        edge_idx: usize,
+        function: &Function,
+        shared_function: &mut Option<Arc<Function>>,
+        out: &mut Vec<(usize, RelationMatch)>,
+    ) {
+
+        // Skip edges missing either stack, and precompute the negated offset once for reversed checks.
+        if edge.a_stack.is_empty() || edge.b_stack.is_empty() { return; }
+        let negated_offset = edge.offset.negated();
+
+        // Check every relation of `function` against `edge` in both orientations.
+        for (relation_idx, relation) in function.relations.iter().enumerate() {
+
+            // Forward orientation (`a_stack -> b_stack` at `+offset`): lazily share `function` and record the match.
+            if let Some(error) = relation.match_oriented(&edge.a_stack, &edge.b_stack, &edge.offset) {
+                let shared = Arc::clone(shared_function.get_or_insert_with(|| Arc::new(function.clone())));
+                out.push((edge_idx, Function::build_relation_match(shared, self.id, relation_idx, true, error)));
+            }
+
+            // Reversed orientation (`b_stack -> a_stack` at `-offset`): lazily share `function` and record the match.
+            if let Some(error) = relation.match_oriented(&edge.b_stack, &edge.a_stack, &negated_offset) {
+                let shared = Arc::clone(shared_function.get_or_insert_with(|| Arc::new(function.clone())));
+                out.push((edge_idx, Function::build_relation_match(shared, self.id, relation_idx, false, error)));
+            }
+        }
+    }
+
+    /// Whether `edge`'s top neuron pair matches any relation of `function` in either orientation.
+    #[inline]
+    fn edge_matches_function_tops(edge: &Edge, function: &Function) -> bool {
+
+        // Compare the edge's top neuron pair against every relation's top neurons in both orientations.
+        let top_a_id = edge.top_a().neuron_id;
+        let top_b_id = edge.top_b().neuron_id;
+        function.relations.iter().any(|relation| {
+            let relation_a = relation.top_a().neuron_id;
+            let relation_b = relation.top_b().neuron_id;
+            (top_a_id == relation_a && top_b_id == relation_b) || (top_a_id == relation_b && top_b_id == relation_a)
+        })
     }
 
     // ── History & index management ──────────────────────────────────────────

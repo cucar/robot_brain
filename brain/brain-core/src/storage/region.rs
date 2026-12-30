@@ -72,6 +72,32 @@ impl Region {
         nested.into_iter().flatten().collect()
     }
 
+    /// Execute a read-only batch of `(slot, neuron_id, task)` items across columns in parallel.
+    pub fn run_read<T: Send, R: Send>(
+        &self,
+        tasks: Vec<(usize, NeuronId, T)>,
+        op: &(impl Fn(&Neuron, T) -> R + Sync),
+    ) -> Vec<(usize, R)> {
+
+        // Short-circuit directly when this region owns a single column.
+        if self.columns.len() == 1 { return self.columns[0].run_read(tasks, op); }
+
+        // Partition tasks by owning column and run non-empty columns in parallel.
+        let mut per_column: Vec<Vec<(usize, NeuronId, T)>> =
+            (0..self.columns.len()).map(|_| Vec::new()).collect();
+        for task in tasks {
+            let column_idx = self.route_neuron(task.1);
+            per_column[column_idx].push(task);
+        }
+        let nested: Vec<Vec<(usize, R)>> = self
+            .columns
+            .par_iter()
+            .zip(per_column.into_par_iter())
+            .map(|(col, col_tasks)| if col_tasks.is_empty() { Vec::new() } else { col.run_read(col_tasks, op) })
+            .collect();
+        nested.into_iter().flatten().collect()
+    }
+
     /// Sum maintained reward outcome counts across all columns in this region sequentially.
     pub fn count_outcomes(&self) -> usize {
         self.columns.iter().map(Column::count_outcomes).sum()

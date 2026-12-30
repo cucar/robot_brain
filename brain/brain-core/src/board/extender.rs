@@ -20,14 +20,14 @@ impl Board {
     /// Phase 1 of recognition: extend Calls touching `wave_edge_ids` locally using each Call's `function`
     /// (zero `Thalamus` calls), sorting competing 1-neighbor proposals, applying winners in place, and
     /// removing consumed or lifted edges from `wave_edge_ids` so only untouched edges enter Phase 2.
-    pub fn extend_calls(
+    pub fn extend_wave_calls(
         &mut self,
-        wave_edge_ids: &mut Vec<EdgeId>,
+        edge_ids: &mut Vec<EdgeId>,
         only_interneuron_id: Option<NeuronId>,
     ) -> Vec<AppliedCallExtension> {
 
         // Gather every Call (`call_id` = Call's `ActivationId`) sitting at stack layer >= 1 on `wave_edge_ids`.
-        let call_ids = self.get_edges_call_ids(wave_edge_ids, only_interneuron_id);
+        let call_ids = self.get_edges_call_ids(edge_ids, only_interneuron_id);
 
         // Collect and sort all 1-neighbor `CallExtension` proposals once (highest priority last for `pop`).
         let mut extensions = self.get_call_extensions(&call_ids);
@@ -45,7 +45,7 @@ impl Board {
 
         // Remove edges consumed or lifted during Phase 1 so `wave_edge_ids` holds only untouched Phase-2 edges.
         if !applied.is_empty() {
-            self.remove_touched_wave_edges(wave_edge_ids, &applied);
+            self.remove_touched_wave_edges(edge_ids, &applied);
         }
         applied
     }
