@@ -238,14 +238,6 @@ impl Function {
         }
     }
 
-    /// Next `(relation_idx, next_bead_idx)` when stepping from `bead_idx` in `going_forward` direction.
-    pub fn next_step_indices(&self, bead_idx: usize, going_forward: bool) -> Option<(usize, usize)> {
-        let relation_idx = self.adjacent_relation_idx(bead_idx, going_forward)?;
-        let (a_idx, b_idx) = self.relation_beads(relation_idx);
-        let next_bead = if going_forward { b_idx } else { a_idx };
-        Some((relation_idx, next_bead))
-    }
-
     /// Match an edge leaving `(phase_id, current_lap)` across `(phase_stack, neighbor_stack, offset)`
     /// against the relations adjacent to `phase_id` in this `Function`.
     ///
@@ -302,22 +294,37 @@ impl Function {
 
     /// Adjacent `(relation, target_phase, target_lap)` when stepping from `(phase_number, current_lap)`
     /// in `going_forward` direction.
+    fn step_phase(&self, phase_number: usize, current_lap: i32, going_forward: bool) -> Option<(&Relation, PhaseId, i32)> {
+        let (relation_idx, _, target_phase, target_lap) =
+            self.step_phase_position(phase_number, current_lap, going_forward)?;
+        Some((&self.relations[relation_idx], target_phase, target_lap))
+    }
+
+    /// Step one relation from `(phase_number, current_lap)` in `going_forward` direction, returning
+    /// `(relation_idx, next_phase_number, target_phase, target_lap)`.
     ///
     /// Open threads and closed spatial shapes stay at `lap = 0`; advancing cycles increment or decrement `lap`
     /// when crossing the closing relation (`relations.len() - 1`).
-    fn step_phase(&self, phase_number: usize, current_lap: i32, going_forward: bool) -> Option<(&Relation, PhaseId, i32)> {
+    pub fn step_phase_position(
+        &self,
+        phase_number: usize,
+        current_lap: i32,
+        going_forward: bool,
+    ) -> Option<(usize, usize, PhaseId, i32)> {
 
-        // Look up the adjacent relation (`None` past open-thread ends) and its target `PhaseId`.
-        let relation_number = self.adjacent_relation_idx(phase_number, going_forward)?;
-        let relation = &self.relations[relation_number];
-        let (phase_a, phase_b) = self.relation_phases(relation_number);
-        let target_phase = if going_forward { phase_b } else { phase_a };
+        // Look up the adjacent relation (`None` past open-thread ends) and its target phase number and `PhaseId`.
+        let relation_idx = self.adjacent_relation_idx(phase_number, going_forward)?;
+        let (a_idx, b_idx) = self.relation_beads(relation_idx);
+        let next_phase_number = if going_forward { b_idx } else { a_idx };
+        let target_phase = self.phases[next_phase_number];
 
         // Non-advancing functions (open threads and closed spatial shapes) always stay at lap 0.
-        if !self.is_advancing_cycle() { return Some((relation, target_phase, 0)); }
+        if !self.is_advancing_cycle() {
+            return Some((relation_idx, next_phase_number, target_phase, 0));
+        }
 
         // Advancing cycles advance or retreat `lap` when crossing the closing seam (`relations.len() - 1`).
-        let is_seam = relation_number + 1 == self.relations.len();
+        let is_seam = relation_idx + 1 == self.relations.len();
         let target_lap = if !is_seam {
             current_lap
         }
@@ -327,7 +334,7 @@ impl Function {
         else {
             current_lap - 1
         };
-        Some((relation, target_phase, target_lap))
+        Some((relation_idx, next_phase_number, target_phase, target_lap))
     }
 
     /// Next relation index adjacent to `bead_idx` in `going_forward` direction, if one exists.
