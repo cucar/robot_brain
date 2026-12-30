@@ -12,8 +12,11 @@
 /// 5. `infer()`: live voting, ancestor inhibition, resolution, and stashing weak predictions for the next frame.
 /// 6. `finish_frame()`: snapshot frame stats, record elapsed time, and store the inference.
 
+use std::path::{Path, PathBuf};
+
 use rustc_hash::FxHashMap;
 
+use crate::backup::{BackupFolder, BrainCsv, ContextCsv};
 use crate::board::Board;
 use crate::brain::{DictionaryEntry, FrameStats, Output};
 use crate::core::{ActivationDimensions, Offset, Policy, Position};
@@ -497,5 +500,50 @@ impl Brain {
                 s
             })
             .collect()
+    }
+
+    /// Save the brain's durable state as headerless CSV tables under `<job_dir>/backups/<label>/`.
+    pub fn save(&mut self, job_dir: &Path, label: &str) -> Result<PathBuf, String> {
+
+        // Prepare the output directory, write all 12 durable CSV tables, and prune old `"latest"` folders.
+        let root = job_dir.join("backups");
+        let folder = BackupFolder::make(&root, label)?;
+        BrainCsv::save(self, &folder)?;
+        if label == "latest" {
+            BackupFolder::prune(&root);
+        }
+        Ok(folder)
+    }
+
+    /// Load durable brain state from headerless CSV tables under `<job_dir>/backups/<label>/` into a fresh brain.
+    pub fn load(&mut self, job_dir: &Path, label: &str) -> Result<(), String> {
+
+        // Guard against loading into an already-initialized brain, locate the folder, and load all CSV tables.
+        if self.frame_no != 0 || !self.thalamus.registry.is_empty() {
+            return Err("a backup loads only into a brain that has not run".into());
+        }
+        let folder = BackupFolder::find(&job_dir.join("backups"), label)?;
+        BrainCsv::load(self, &folder)
+    }
+
+    /// Save the active board context as headerless CSV tables under `<job_dir>/contexts/<label>/`.
+    pub fn save_context(&self, job_dir: &Path, label: &str) -> Result<PathBuf, String> {
+
+        // Prepare the output directory, write all 5 context CSV tables, and prune old `"latest"` folders.
+        let root = job_dir.join("contexts");
+        let folder = BackupFolder::make(&root, label)?;
+        ContextCsv::save(self, &folder)?;
+        if label == "latest" {
+            BackupFolder::prune(&root);
+        }
+        Ok(folder)
+    }
+
+    /// Load an active board context from headerless CSV tables under `<job_dir>/contexts/<label>/`.
+    pub fn load_context(&mut self, job_dir: &Path, label: &str) -> Result<(), String> {
+
+        // Locate the context folder and reconstruct the live board, indexes, and edge relation matches.
+        let folder = BackupFolder::find(&job_dir.join("contexts"), label)?;
+        ContextCsv::load(self, &folder)
     }
 }

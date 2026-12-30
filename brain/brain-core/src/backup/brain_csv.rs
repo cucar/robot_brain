@@ -12,11 +12,11 @@ use crate::storage::{Neuron, NeuronFacts, Observation, OutcomeTarget, RewardOutc
 use crate::types::*;
 
 /// Headerless relational CSV writer and reader for all durable `Brain` state (12 tables matching `apps/db/db.sql`).
-pub(super) struct BrainCsv;
+pub(crate) struct BrainCsv;
 
 impl BrainCsv {
     /// Write all 12 durable brain CSV tables into `folder`.
-    pub(super) fn save(brain: &Brain, folder: &Path) -> Result<(), String> {
+    pub(crate) fn save(brain: &Brain, folder: &Path) -> Result<(), String> {
 
         // Write scalar metadata, dimensions, channels, neurons, functions, observations, and ledger.
         Self::write_brain_meta(brain, folder)?;
@@ -365,7 +365,7 @@ impl BrainCsv {
     }
 
     /// Load all 12 durable brain CSV tables from `folder` into fresh `brain` and rebuild all lookup indexes.
-    pub(super) fn load(brain: &mut Brain, folder: &Path) -> Result<(), String> {
+    pub(crate) fn load(brain: &mut Brain, folder: &Path) -> Result<(), String> {
 
         // Restore scalar metadata, board dimensions, channels, neuron dimensions, and ledger.
         Self::read_brain_meta(brain, folder)?;

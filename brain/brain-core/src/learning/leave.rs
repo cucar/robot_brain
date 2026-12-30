@@ -3,30 +3,174 @@
 ///   or historical support `< 2.0`.
 /// - Cycle (`K >= 2`): any relation leaves (lowest worth first), opening cleanly without renumbering.
 /// - Sole relation (`K == 1`): leaves if support `< 3.0`, emptying `Function` and retiring the interneuron.
+///
+/// Parallel 2-hop flow across `Region -> Column`:
+/// - Hop 1 (`collect_leave_checks`): each living candidate interneuron computes local `inside + beside`
+///   worth in its own column and emits its candidate `LeaveRelationCheck`s.
+/// - Hop 2 (`find_failing_leave_checks`): all `top_a` and `top_b` neurons answer batched support checks
+///   together in one parallel dispatch.
+/// - Commit (`apply_leave_decisions`): only the rare interneurons with a failing relation mutate
+///   `function` and sync `function_index` / `used_by` in deterministic candidate order.
 
-use crate::dictionary::Function;
-use crate::storage::{Neuron, Thalamus, UpdatePassEffects};
+use rustc_hash::FxHashMap;
+
+use crate::dictionary::{Function, Relation};
+use crate::storage::{LeaveRelationCheck, Neuron, Thalamus, UpdatePassEffects};
 use crate::types::*;
 
 impl Thalamus {
-    /// Run Thread `Leave` across all `candidates` in one batch, returning mutated and retired neuron IDs.
+    /// Run Thread `Leave` across all `candidates` via 2-hop parallel column reads followed by
+    /// deterministic commits on only the interneurons that drop a relation or retire.
     pub(crate) fn run_leave_pass(&mut self, candidates: &[NeuronId]) -> UpdatePassEffects {
 
-        // Evaluate and apply `Leave` across every candidate interneuron in deterministic order.
+        // Hop 1: collect local worth evaluations and relation checks from living candidate interneurons.
+        let checks = self.collect_leave_checks(candidates);
+        if checks.is_empty() { return UpdatePassEffects::default(); }
+
+        // Hop 2: check relation support across both `top_a` and `top_b` in one parallel dispatch.
+        let failing_groups = self.find_failing_leave_checks(&checks);
+        if failing_groups.is_empty() { return UpdatePassEffects::default(); }
+
+        // Commit drops and retirements in candidate order for interneurons with at least one failing relation.
+        self.apply_leave_decisions(&checks, &failing_groups)
+    }
+
+    /// Hop 1: dispatch `neuron.collect_leave_checks()` across all living candidate interneurons.
+    fn collect_leave_checks(&self, candidates: &[NeuronId]) -> Vec<LeaveRelationCheck> {
+
+        // Build one read-only task per living candidate interneuron in deterministic input order.
+        let tasks: Vec<(NeuronId, ())> = candidates
+            .iter()
+            .copied()
+            .filter(|&interneuron_id| self.registry.is_alive(interneuron_id) && self.neuron(interneuron_id).is_some())
+            .map(|interneuron_id| (interneuron_id, ()))
+            .collect();
+        self.dispatch_read(tasks, |neuron, ()| neuron.collect_leave_checks())
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    /// Hop 2: identify every failing `LeaveRelationCheck` (`fails_worth` or support below threshold on
+    /// both `top_a` and `top_b`), grouped per interneuron in deterministic candidate order.
+    fn find_failing_leave_checks(&self, checks: &[LeaveRelationCheck]) -> Vec<(NeuronId, Vec<usize>)> {
+
+        // Build reversed relations for checks that passed worth and need support verification.
+        let reversed: Vec<(usize, Relation)> = checks
+            .iter()
+            .enumerate()
+            .filter(|(_, check)| !check.fails_worth)
+            .map(|(check_index, check)| (check_index, check.relation.reversed()))
+            .collect();
+
+        // Dispatch both `top_a` (forward) and `top_b` (reversed) support queries in one parallel hop.
+        let mut has_support = vec![false; checks.len()];
+        let tasks = self.group_leave_support_queries(checks, &reversed);
+        let passed_batches = self.dispatch_read(tasks, |neuron, queries| neuron.check_relations_support(&queries));
+        Self::mark_passed_check_indices(passed_batches, &mut has_support);
+
+        // Group checks that failed worth or lacked support on both sides, preserving candidate order.
+        Self::group_failing_checks_by_interneuron(checks, &has_support)
+    }
+
+    /// Group forward (`top_a`) and reversed (`top_b`) support queries by target neuron for one parallel hop.
+    fn group_leave_support_queries<'a>(
+        &self,
+        checks: &'a [LeaveRelationCheck],
+        reversed: &'a [(usize, Relation)],
+    ) -> Vec<(NeuronId, Vec<(usize, &'a Relation, Option<NeuronId>, f32)>)> {
+
+        // Bucket both sides per target neuron so each owning column evaluates its neuron once.
+        let mut tasks: Vec<(NeuronId, Vec<(usize, &'a Relation, Option<NeuronId>, f32)>)> = Vec::new();
+        let mut slots: FxHashMap<NeuronId, usize> = FxHashMap::default();
+        for (check_index, reversed_relation) in reversed {
+            let check = &checks[*check_index];
+            let owner_id = Some(check.interneuron_id);
+            self.enqueue_support_query(&mut tasks, &mut slots, *check_index, &check.relation, owner_id, check.min_support);
+            self.enqueue_support_query(&mut tasks, &mut slots, *check_index, reversed_relation, owner_id, check.min_support);
+        }
+        tasks
+    }
+
+    /// Append one oriented support query to `relation.top_a`'s task bucket when that neuron exists.
+    fn enqueue_support_query<'a>(
+        &self,
+        tasks: &mut Vec<(NeuronId, Vec<(usize, &'a Relation, Option<NeuronId>, f32)>)>,
+        slots: &mut FxHashMap<NeuronId, usize>,
+        check_index: usize,
+        relation: &'a Relation,
+        owner_id: Option<NeuronId>,
+        min_support: f32,
+    ) {
+
+        // Skip missing neurons (their support is implicitly zero) and bucket existing ones by `NeuronId`.
+        let target_id = relation.top_a().neuron_id;
+        if self.neuron(target_id).is_none() { return; }
+        let query = (check_index, relation, owner_id, min_support);
+        if let Some(&slot) = slots.get(&target_id) {
+            tasks[slot].1.push(query);
+            return;
+        }
+        slots.insert(target_id, tasks.len());
+        tasks.push((target_id, vec![query]));
+    }
+
+    /// Record every passing `check_index` returned from Hop 2 in `has_support`.
+    fn mark_passed_check_indices(passed_batches: Vec<Vec<usize>>, has_support: &mut [bool]) {
+
+        // Mark a check as supported if either `top_a` or `top_b` met `min_support`.
+        for check_index in passed_batches.into_iter().flatten() {
+            has_support[check_index] = true;
+        }
+    }
+
+    /// Group failing check indices by `interneuron_id` preserving candidate order.
+    fn group_failing_checks_by_interneuron(
+        checks: &[LeaveRelationCheck],
+        has_support: &[bool],
+    ) -> Vec<(NeuronId, Vec<usize>)> {
+
+        // Because `checks` is contiguous per interneuron in candidate order, group adjacent failing runs.
+        let mut groups: Vec<(NeuronId, Vec<usize>)> = Vec::new();
+        for (check_index, check) in checks.iter().enumerate() {
+            if !check.fails_worth && has_support[check_index] { continue; }
+            if let Some((_, indices)) = groups.last_mut().filter(|(last_id, _)| *last_id == check.interneuron_id) {
+                indices.push(check_index);
+                continue;
+            }
+            groups.push((check.interneuron_id, vec![check_index]));
+        }
+        groups
+    }
+
+    /// Commit `Leave` drops and retirements in candidate order for every interneuron with failing checks.
+    fn apply_leave_decisions(
+        &mut self,
+        checks: &[LeaveRelationCheck],
+        failing_groups: &[(NeuronId, Vec<usize>)],
+    ) -> UpdatePassEffects {
+
+        // Apply each failing interneuron's mutation and sync its reverse indexes.
         let mut effects = UpdatePassEffects::default();
-        for &interneuron_id in candidates {
-            self.try_leave_interneuron(interneuron_id, &mut effects);
+        for (interneuron_id, failing_indices) in failing_groups {
+            self.apply_leave_interneuron(*interneuron_id, checks, failing_indices, &mut effects);
         }
         effects
     }
 
-    /// Evaluate and apply `Leave` on a single interneuron, mutating `function` and syncing indexes only on change.
-    fn try_leave_interneuron(&mut self, interneuron_id: NeuronId, effects: &mut UpdatePassEffects) {
+    /// Plan the final surviving `Function` (if any) for one failing interneuron, install it, and sync indexes.
+    fn apply_leave_interneuron(
+        &mut self,
+        interneuron_id: NeuronId,
+        checks: &[LeaveRelationCheck],
+        failing_indices: &[usize],
+        effects: &mut UpdatePassEffects,
+    ) {
 
-        // Plan read-only first so unchanged interneurons avoid cloning `old_refs` or `function`.
-        let Some(new_def) = self.plan_leave_interneuron(interneuron_id) else { return; };
+        // Compute the post-leave function definition (`None` when the function empties).
+        let new_def = self.build_post_leave_definition(interneuron_id, checks, failing_indices);
 
-        // Snapshot old referenced neurons before replacing `function` so `function_index` and `used_by` stay in sync.
+        // Snapshot old referenced neurons before mutating `function` so `function_index` and `used_by` stay in sync.
         let old_refs = self.definition_references(interneuron_id);
         let became_empty = new_def.is_none();
         if let Some(neuron) = self.neuron_mut(interneuron_id) {
@@ -39,27 +183,43 @@ impl Thalamus {
         }
     }
 
-    /// Plan `Leave` for `interneuron_id` read-only (zero clones when unchanged):
-    /// - Returns `None` if `interneuron_id`'s function is unchanged.
-    /// - Returns `Some(Some(new_def))` if one or more relations left with a surviving function.
-    /// - Returns `Some(None)` if its function emptied and should be queued for decommissioning.
-    fn plan_leave_interneuron(&self, interneuron_id: NeuronId) -> Option<Option<Function>> {
+    /// Build the post-leave `Option<Function>` for an interneuron with at least one failing check.
+    fn build_post_leave_definition(
+        &self,
+        interneuron_id: NeuronId,
+        checks: &[LeaveRelationCheck],
+        failing_indices: &[usize],
+    ) -> Option<Function> {
 
-        // Require a living interneuron holding a non-empty function.
-        if !self.registry.is_alive(interneuron_id) { return None; }
+        // Sole relation (`k == 1`) retires immediately; multi-relation picks the worst drop and iterates.
         let neuron = self.neuron(interneuron_id)?;
         let definition = neuron.function.as_ref()?;
-        if definition.is_empty() { return None; }
+        if definition.relations.len() <= 1 { return None; }
+        let drop_index = self.pick_worst_failing_leave_check(interneuron_id, checks, failing_indices);
+        self.finish_leave_plan(interneuron_id, neuron, definition.clone(), drop_index)
+    }
 
-        // Sole relation (`k == 1`): leaves when historical support falls below `3.0`.
-        if definition.relations.len() == 1 {
-            let keeps_sole = self.has_relation_support(&definition.relations[0], Some(interneuron_id), 3.0);
-            return (!keeps_sole).then_some(None);
+    /// Choose the worst relation index among `failing_indices` for one multi-relation interneuron.
+    fn pick_worst_failing_leave_check(
+        &self,
+        interneuron_id: NeuronId,
+        checks: &[LeaveRelationCheck],
+        failing_indices: &[usize],
+    ) -> usize {
+
+        // Fast path: when only one relation failed, skip exact support tie-breaking completely.
+        if failing_indices.len() == 1 { return checks[failing_indices[0]].relation_no; }
+
+        // Multiple relations failed on the same interneuron: break ties by worth, exact support, and index.
+        let mut worst: Option<(usize, f32, f32)> = None;
+        for &check_index in failing_indices {
+            let check = &checks[check_index];
+            let support = self.relation_support(&check.relation, Some(interneuron_id));
+            if Self::is_worse_leave_candidate(worst, check.relation_no, check.worth, support) {
+                worst = Some((check.relation_no, check.worth, support));
+            }
         }
-
-        // Multi-relation (`k >= 2`): check borrowed `definition` first and clone only if a relation drops.
-        let drop_index = self.find_worst_leaving_relation(interneuron_id, neuron, definition)?;
-        Some(self.finish_leave_plan(interneuron_id, neuron, definition.clone(), drop_index))
+        worst.expect("failing_indices is non-empty").0
     }
 
     /// Repeatedly drop failing relations from a cloned `working_def` until it stabilizes or empties.
@@ -100,7 +260,7 @@ impl Thalamus {
         let step_count = if definition.is_cycle { k } else { 2 };
         let mut worst: Option<(usize, f32, f32)> = None;
         for step in 0..step_count {
-            let relation_no = Self::leave_relation_index(definition.is_cycle, step, k);
+            let relation_no = Neuron::leave_relation_index(definition.is_cycle, step, k);
             let Some((worth, support)) = self.evaluate_leave_relation(interneuron_id, neuron, definition, relation_no) else {
                 continue;
             };
@@ -111,11 +271,26 @@ impl Thalamus {
         worst.map(|(drop_index, _, _)| drop_index)
     }
 
-    /// Map loop iteration `step` to the checked relation index (all `k` on cycles, front/back on threads).
-    #[inline]
-    fn leave_relation_index(is_cycle: bool, step: usize, k: usize) -> usize {
-        if is_cycle { return step; }
-        if step == 0 { 0 } else { k - 1 }
+    /// Evaluate whether `definition.relations[relation_no]` qualifies to leave (`worth <= 0` or `support < 2`),
+    /// returning `Some((worth, support))` when it should be considered for removal.
+    fn evaluate_leave_relation(
+        &self,
+        interneuron_id: NeuronId,
+        neuron: &Neuron,
+        definition: &Function,
+        relation_no: usize,
+    ) -> Option<(f32, f32)> {
+
+        // Compute local `inside + beside` worth on `neuron` and keep if worth and support both pass.
+        let relation = &definition.relations[relation_no];
+        let (worth, fails_worth) = neuron.evaluate_leave_worth(definition, relation_no);
+        if !fails_worth && self.has_relation_support(relation, Some(interneuron_id), 2.0) {
+            return None;
+        }
+
+        // Exact support breaks ties among multiple relations that qualify to leave.
+        let support = self.relation_support(relation, Some(interneuron_id));
+        Some((worth, support))
     }
 
     /// True when `(relation_no, worth, support)` ranks worse than `worst` (lower worth, lower support, earlier index).
@@ -131,55 +306,6 @@ impl Thalamus {
             || ((worth - best_worth).abs() <= FLOAT_EPS
                 && (support < best_support - FLOAT_EPS
                     || ((support - best_support).abs() <= FLOAT_EPS && relation_no < best_index)))
-    }
-
-    /// Evaluate whether `definition.relations[relation_no]` qualifies to leave (`worth <= 0` or `support < 2`),
-    /// returning `Some((worth, support))` when it should be considered for removal.
-    fn evaluate_leave_relation(
-        &self,
-        interneuron_id: NeuronId,
-        neuron: &Neuron,
-        definition: &Function,
-        relation_no: usize,
-    ) -> Option<(f32, f32)> {
-
-        // Gather the relation, its end phases, and its adjacent relation IDs without heap allocations.
-        let k = definition.relations.len();
-        let relation = &definition.relations[relation_no];
-        let (phase_a, phase_b) = definition.relation_phases(relation_no);
-        let (neighbor_buffer, neighbor_len) = Self::adjacent_relation_ids(definition, relation_no, k);
-
-        // Compute `inside + beside` worth over recorded Calls (interneurons with zero Calls never fail worth).
-        let (with, without) = if neuron.history.is_empty() {
-            (0.0, 0.0)
-        }
-        else {
-            neuron.count_inside_beside(relation, phase_a, phase_b, &neighbor_buffer[..neighbor_len])
-        };
-        let worth = with - without - 1.0;
-        let fails_worth = !neuron.history.is_empty() && (with + without > 0.0) && worth <= FLOAT_EPS;
-
-        // Keep the relation if it passed worth and still holds at least `2.0` historical support.
-        if !fails_worth && self.has_relation_support(relation, Some(interneuron_id), 2.0) {
-            return None;
-        }
-
-        // Exact support breaks ties among multiple relations that qualify to leave.
-        let support = self.relation_support(relation, Some(interneuron_id));
-        Some((worth, support))
-    }
-
-    /// Collect the 1 or 2 relation IDs adjacent to `relation_no` in `definition` without heap allocation.
-    fn adjacent_relation_ids(definition: &Function, relation_no: usize, k: usize) -> ([RelationId; 2], usize) {
-
-        // Cycles have two adjacent relations; open-thread ends each have one interior neighbor.
-        if definition.is_cycle {
-            let prev_id = definition.relations[(relation_no + k - 1) % k].relation_id;
-            let next_id = definition.relations[(relation_no + 1) % k].relation_id;
-            return ([prev_id, next_id], 2);
-        }
-        let neighbor_index = if relation_no == 0 { 1 } else { k - 2 };
-        ([definition.relations[neighbor_index].relation_id, 0], 1)
     }
 
     /// Remove `drop_index` from `definition` using cycle-opening or front/back popping.

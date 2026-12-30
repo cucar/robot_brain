@@ -8,28 +8,10 @@ use std::collections::VecDeque;
 use rustc_hash::FxHashSet;
 
 use super::types::{JoinCandidate, JoinCollectionContext, JoinEligibility};
-use crate::brain::Brain;
 use crate::core::{EdgeSnapshot, NeuronStack, Offset};
 use crate::dictionary::{Function, Relation};
 use crate::storage::{Neuron, Observation, Thalamus};
 use crate::types::*;
-
-impl Brain {
-    /// Drive Thread `Join` through `Thalamus::run_join_step`, refreshing and immediately recognizing
-    /// any interneuron whose function grew on this frame.
-    pub(super) fn run_join_pass(&mut self, recognized_interneuron_ids: &FxHashSet<NeuronId>) {
-
-        // Sort recognized interneurons deterministically and advance through coarse `Thalamus` join steps.
-        let mut join_candidates: Vec<NeuronId> = recognized_interneuron_ids.iter().copied().collect();
-        join_candidates.sort_unstable();
-        let mut cursor = 0usize;
-        while let Some((next_cursor, interneuron_id)) = self.thalamus.run_join_step(&join_candidates, cursor) {
-            self.refresh_interneuron_edge_matches(interneuron_id);
-            self.recognize_interneuron(interneuron_id);
-            cursor = next_cursor;
-        }
-    }
-}
 
 impl Thalamus {
     /// Scan `candidates[start_cursor..]` for the next winning Thread `Join`, installing it in `Thalamus`

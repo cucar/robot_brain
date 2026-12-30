@@ -38,7 +38,9 @@ All newly added or modified Rust code under `brain/` must satisfy these rules
 (mechanically checked by `node scripts/check-rust-style.mjs` and the
 `.agents/hooks.json` `Stop` hook):
 
-- **One struct per file** (except plain data-only `types.rs` files).
+- **One class (with methods) per file**: a class may be split across multiple
+  files, and a file may declare additional plain data structs without methods,
+  but each file may define methods (`impl`) on at most one type.
 - **Stepdown Rule** (reading order): declare methods top-down in execution
   order, with each method's private helpers placed directly below the caller
   that invokes them (caller before callee).

@@ -17,7 +17,9 @@ use crate::dictionary::{Function, Relation};
 use crate::storage::edge_index_data::{EdgeIndexData, EdgeIndexKey};
 use crate::storage::outcome_index_data::{OutcomeIndexData, OutcomeIndexKey};
 use crate::storage::relation_index_data::RelationIndexData;
-use crate::storage::{Observation, OutcomeTally, OutcomeTarget, OutcomeWrite, RecognitionOp, RewardOutcome};
+use crate::storage::{
+    LeaveRelationCheck, Observation, OutcomeTally, OutcomeTarget, OutcomeWrite, RecognitionOp, RewardOutcome,
+};
 use crate::types::*;
 
 /// Durable neuron state owned inside a `Column`.
@@ -823,6 +825,103 @@ impl Neuron {
     /// soon as the accumulated support crosses `min_support - FLOAT_EPS`.
     pub fn has_relation_support(&self, relation: &Relation, owner_id: Option<NeuronId>, min_support: f32) -> bool {
         self.sum_relation_support(relation, owner_id, Some(min_support)) >= min_support - FLOAT_EPS
+    }
+
+    /// Evaluate a batch of `(query_id, relation, owner_id, min_support)` support queries on this
+    /// neuron, returning each `query_id` whose support reached `min_support`.
+    pub fn check_relations_support(
+        &self,
+        queries: &[(usize, &Relation, Option<NeuronId>, f32)],
+    ) -> Vec<usize> {
+
+        // Return each query ID whose historical support reached its `min_support` threshold.
+        let mut passed = Vec::new();
+        for &(query_id, relation, owner_id, min_support) in queries {
+            if self.has_relation_support(relation, owner_id, min_support) {
+                passed.push(query_id);
+            }
+        }
+        passed
+    }
+
+    /// Collect all `LeaveRelationCheck`s for this interneuron's owned `Function` locally inside its
+    /// column, computing `inside + beside` worth for multi-relation functions in parallel.
+    pub fn collect_leave_checks(&self) -> Vec<LeaveRelationCheck> {
+
+        // Skip base neurons or interneurons whose function is already empty.
+        let Some(definition) = self.function.as_ref() else { return Vec::new(); };
+        if definition.is_empty() { return Vec::new(); }
+
+        // Sole relation (`k == 1`) needs only a `>= 3.0` historical support check.
+        let k = definition.relations.len();
+        if k == 1 {
+            return vec![LeaveRelationCheck {
+                interneuron_id: self.id,
+                relation_no: 0,
+                relation: definition.relations[0].clone(),
+                worth: 0.0,
+                fails_worth: false,
+                min_support: 3.0,
+            }];
+        }
+
+        // Multi-relation (`k >= 2`): evaluate local `inside + beside` worth for every eligible relation.
+        let step_count = if definition.is_cycle { k } else { 2 };
+        let mut checks = Vec::with_capacity(step_count);
+        for step in 0..step_count {
+            let relation_no = Self::leave_relation_index(definition.is_cycle, step, k);
+            let (worth, fails_worth) = self.evaluate_leave_worth(definition, relation_no);
+            checks.push(LeaveRelationCheck {
+                interneuron_id: self.id,
+                relation_no,
+                relation: definition.relations[relation_no].clone(),
+                worth,
+                fails_worth,
+                min_support: 2.0,
+            });
+        }
+        checks
+    }
+
+    /// Map loop iteration `step` to the checked relation index (all `k` on cycles, front/back on threads).
+    #[inline]
+    pub fn leave_relation_index(is_cycle: bool, step: usize, k: usize) -> usize {
+        if is_cycle { return step; }
+        if step == 0 { 0 } else { k - 1 }
+    }
+
+    /// Compute local `(worth, fails_worth)` for `definition.relations[relation_no]` over this neuron's history.
+    pub fn evaluate_leave_worth(&self, definition: &Function, relation_no: usize) -> (f32, bool) {
+
+        // Gather the relation, its phases, and adjacent relation IDs without heap allocations.
+        let k = definition.relations.len();
+        let relation = &definition.relations[relation_no];
+        let (phase_a, phase_b) = definition.relation_phases(relation_no);
+        let (neighbor_buffer, neighbor_len) = Self::adjacent_relation_ids(definition, relation_no, k);
+
+        // Compute `inside + beside` worth over recorded Calls (interneurons with zero Calls never fail worth).
+        let (with, without) = if self.history.is_empty() {
+            (0.0, 0.0)
+        }
+        else {
+            self.count_inside_beside(relation, phase_a, phase_b, &neighbor_buffer[..neighbor_len])
+        };
+        let worth = with - without - 1.0;
+        let fails_worth = !self.history.is_empty() && (with + without > 0.0) && worth <= FLOAT_EPS;
+        (worth, fails_worth)
+    }
+
+    /// Collect the 1 or 2 relation IDs adjacent to `relation_no` in `definition` without heap allocation.
+    fn adjacent_relation_ids(definition: &Function, relation_no: usize, k: usize) -> ([RelationId; 2], usize) {
+
+        // Cycles have two adjacent relations; open-thread ends each have one interior neighbor.
+        if definition.is_cycle {
+            let prev_id = definition.relations[(relation_no + k - 1) % k].relation_id;
+            let next_id = definition.relations[(relation_no + 1) % k].relation_id;
+            return ([prev_id, next_id], 2);
+        }
+        let neighbor_index = if relation_no == 0 { 1 } else { k - 2 };
+        ([definition.relations[neighbor_index].relation_id, 0], 1)
     }
 
     /// O(1) upper bound on uncovered (`covered_by == None`) support for an edge keyed by

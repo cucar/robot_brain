@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Diff-scoped (or --all) Rust code style checker for brain/.
 // Enforces:
-//   1. One struct per file (excluding types.rs)
+//   1. One class (with methods) per file (plain data structs without `impl` are allowed)
 //   2. At least one `///` doc comment line above every `fn`
 //   3. Logical code blocks (paragraphs) in functions > 5 lines:
 //      - Every top-level paragraph in the function body must start with a `//` comment
@@ -366,18 +366,28 @@ function checkFile(relPath, changedInfo, checkAll) {
         return false;
     };
 
-    // Rule 1: One struct per file (skipping types.rs and tests.rs).
-    if (!isTestFile && baseName !== 'types.rs') {
-        const structLines = [];
+    // Rule 1: One class (with methods) per file (skipping tests.rs).
+    // Plain data structs without `impl` blocks are allowed; a file may implement methods on at most one type.
+    if (!isTestFile) {
+        const implTypes = new Map(); // typeName -> first line number
         for (let i = 0; i < cleanLines.length; i++) {
-            if (/^\s*(?:pub(?:\([^)]*\))?\s+)?struct\s+[A-Za-z_][A-Za-z0-9_]*/.test(cleanLines[i])) {
-                structLines.push(i + 1);
+            const implMatch = /^\s*impl(?:<[^>]*>)?\s+(?:.*?\bfor\s+)?(?:&(?:'[A-Za-z_][A-Za-z0-9_]*\s+)?(?:mut\s+)?)?([A-Za-z_][A-Za-z0-9_]*)\b/.exec(
+                cleanLines[i]
+            );
+            if (!implMatch) {
+                continue;
+            }
+            const typeName = implMatch[1];
+            if (!implTypes.has(typeName)) {
+                implTypes.set(typeName, i + 1);
             }
         }
-        const addedStruct = structLines.some((ln) => lineWasChanged(ln));
-        if (structLines.length > 1 && (checkAll || (changedInfo && changedInfo.isNewFile) || addedStruct)) {
+        const implLines = [...implTypes.values()];
+        const touchedImpl = implLines.some((ln) => lineWasChanged(ln));
+        if (implTypes.size > 1 && (checkAll || (changedInfo && changedInfo.isNewFile) || touchedImpl)) {
+            const names = [...implTypes.keys()].join(', ');
             violations.push(
-                `${relPath}:${structLines[1]} [one-struct-per-file] File defines ${structLines.length} structs (lines ${structLines.join(', ')}); split into one struct per file.`
+                `${relPath}:${implLines[1]} [one-class-per-file] File defines methods on ${implTypes.size} classes (${names}); keep at most one class with methods per file.`
             );
         }
     }

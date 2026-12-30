@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::region::Region;
 use crate::core::Offset;
@@ -606,5 +606,66 @@ impl Thalamus {
             let region_index = self.route_neuron(neuron.id);
             self.regions[region_index].insert_neuron(neuron);
         }
+    }
+
+    // ── Learning candidate & uniqueness queries ─────────────────────────────
+
+    /// Collect the sorted candidate set for `Leave`, `Cut-Split`, and `Inline-Merge`:
+    /// `recognized_interneuron_ids` union `used_by` of `frame_activated_neuron_ids`.
+    pub(crate) fn collect_update_candidates(
+        &self,
+        frame_activated_neuron_ids: &FxHashSet<NeuronId>,
+        recognized_interneuron_ids: &FxHashSet<NeuronId>,
+    ) -> Vec<NeuronId> {
+
+        // Union recognized interneurons with parents referencing neurons active this frame.
+        let mut check_set: FxHashSet<NeuronId> = recognized_interneuron_ids.clone();
+        for &neuron_id in frame_activated_neuron_ids {
+            Self::insert_used_by_parents(self.neuron(neuron_id), &mut check_set);
+        }
+
+        // Return candidates in deterministic ascending `NeuronId` order.
+        let mut candidates: Vec<NeuronId> = check_set.into_iter().collect();
+        candidates.sort_unstable();
+        candidates
+    }
+
+    /// Insert every parent ID from `neuron.used_by` into `check_set`.
+    fn insert_used_by_parents(neuron: Option<&Neuron>, check_set: &mut FxHashSet<NeuronId>) {
+
+        // Add each back-referenced parent ID when the neuron exists.
+        let Some(neuron) = neuron else { return; };
+        for &(parent, _) in &neuron.used_by {
+            check_set.insert(parent);
+        }
+    }
+
+    /// Uniqueness check using `function_index` (true iff any living function holds a matching relation).
+    pub(crate) fn any_function_holds_exact(&self, candidate: &Relation) -> bool {
+
+        // Gather all indexed interneurons watching `(top_a, top_b, +offset)` or `(top_b, top_a, -offset)`.
+        let neuron_a_id = candidate.top_a().neuron_id;
+        let neuron_b_id = candidate.top_b().neuron_id;
+        let mut interneurons = Vec::new();
+        if let Some(list) = self
+            .neuron(neuron_a_id)
+            .and_then(|neuron| neuron.function_index.get(&(neuron_b_id, candidate.offset.clone())))
+        {
+            interneurons.extend(list.iter().copied());
+        }
+        if let Some(list) = self
+            .neuron(neuron_b_id)
+            .and_then(|neuron| neuron.function_index.get(&(neuron_a_id, candidate.offset.negated())))
+        {
+            interneurons.extend(list.iter().copied());
+        }
+
+        // Deduplicate indexed interneurons and test whether any living one holds a matching relation.
+        interneurons.sort_unstable();
+        interneurons.dedup();
+        interneurons.into_iter().any(|id| {
+            self.registry.is_alive(id)
+                && self.neuron(id).map_or(false, |neuron| neuron.holds_matching_relation(candidate))
+        })
     }
 }

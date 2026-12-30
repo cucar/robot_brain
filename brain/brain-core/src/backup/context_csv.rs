@@ -8,11 +8,11 @@ use crate::core::{ActivationDimensions, Position};
 use crate::types::*;
 
 /// Headerless CSV writer and reader for ephemeral `Board` context snapshots (5 files under `contexts/<label>/`).
-pub(super) struct ContextCsv;
+pub(crate) struct ContextCsv;
 
 impl ContextCsv {
     /// Save the active `Board` context and `pending_weak` queue as headerless CSV files in `folder`.
-    pub(super) fn save(brain: &Brain, folder: &Path) -> Result<(), String> {
+    pub(crate) fn save(brain: &Brain, folder: &Path) -> Result<(), String> {
 
         // Emit context metadata, frames, activations, edges, and pending weak predictions.
         Self::write_context_meta(&brain.board, folder)?;
@@ -127,7 +127,7 @@ impl ContextCsv {
     }
 
     /// Load a board context from CSV files in `folder` into `brain` and rebuild board indexes and edge matches.
-    pub(super) fn load(brain: &mut Brain, folder: &Path) -> Result<(), String> {
+    pub(crate) fn load(brain: &mut Brain, folder: &Path) -> Result<(), String> {
 
         // Parse board metadata, frames, activations, edges, and pending weak predictions from disk.
         let (next_activation_id, next_edge_id, origin) = Self::read_context_meta(folder)?;

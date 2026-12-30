@@ -3,27 +3,9 @@
 use rustc_hash::FxHashMap;
 
 use crate::core::{EdgeSnapshot, Offset};
+use crate::dictionary::Relation;
+use crate::storage::OutcomeTarget;
 use crate::types::*;
-
-/// What a recorded outcome names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum OutcomeTarget {
-    /// An apex activation: its neuron and its phase.
-    Neuron(NeuronId, PhaseId),
-    /// An action dimension in which nothing ran, recorded only under `ActionPolicy::Nothing`.
-    Silent(NeuronDimensionId),
-}
-
-impl OutcomeTarget {
-    /// The neuron the outcome names, where it names one.
-    #[inline]
-    pub fn read_neuron(&self) -> Option<NeuronId> {
-        match self {
-            OutcomeTarget::Neuron(neuron, _) => Some(*neuron),
-            OutcomeTarget::Silent(_) => None,
-        }
-    }
-}
 
 /// One apex outcome recorded on an `Observation` within the board window.
 #[derive(Clone, Debug, PartialEq)]
@@ -75,32 +57,6 @@ pub enum OutcomeWrite {
     },
 }
 
-/// What a neuron's `H` observations hold for one target at one `(holder_phase, offset)`.
-#[derive(Clone, Debug)]
-pub struct OutcomeTally {
-    pub holder_phase: PhaseId,
-    pub target: OutcomeTarget,
-    pub offset: Offset,
-    /// Number of recorded occurrences.
-    pub count: u32,
-    /// Sum of the occurrences' rewards.
-    pub total: f64,
-    /// Sum of the occurrences' reward magnitudes.
-    pub abs_total: f64,
-}
-
-impl OutcomeTally {
-    /// Mean reward across the recorded occurrences.
-    #[inline]
-    pub fn mean(&self) -> f64 {
-        if self.count == 0 {
-            0.0
-        } else {
-            self.total / self.count as f64
-        }
-    }
-}
-
 /// Fixed neuron metadata (`alive` flips to `false` on decommissioning).
 #[derive(Clone, Debug)]
 pub struct NeuronFacts {
@@ -143,6 +99,17 @@ pub enum RecognitionOp {
         observation_id: ObservationId,
         edge: EdgeSnapshot,
     },
+}
+
+/// One relation evaluated locally on its owning interneuron during Pass 1 (`Leave`) Hop 1.
+#[derive(Clone, Debug)]
+pub struct LeaveRelationCheck {
+    pub interneuron_id: NeuronId,
+    pub relation_no: usize,
+    pub relation: Relation,
+    pub worth: f32,
+    pub fails_worth: bool,
+    pub min_support: f32,
 }
 
 /// Summary of function mutations, new allocations, and retirements from a `Thalamus` learning pass.

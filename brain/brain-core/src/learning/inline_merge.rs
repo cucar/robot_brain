@@ -6,49 +6,9 @@ use std::collections::VecDeque;
 
 use rustc_hash::FxHashMap;
 
-use crate::brain::Brain;
 use crate::dictionary::{Function, Relation};
 use crate::storage::{InlineMergeEvent, Neuron, Thalamus};
 use crate::types::*;
-
-impl Brain {
-    /// Drive `Inline-Merge` through `Thalamus::run_inline_merge_step`, applying board splices and
-    /// immediate recognition only when a child actually merges into its sole parent.
-    pub(super) fn run_inline_merge_pass(&mut self, candidates: &[NeuronId]) {
-
-        // Advance through `candidates` in coarse steps; returns immediately after 1 call when no merges fire.
-        let mut cursor = 0usize;
-        while let Some((next_cursor, event)) = self.thalamus.run_inline_merge_step(candidates, cursor) {
-            self.apply_inline_merge_event(event);
-            cursor = next_cursor;
-        }
-    }
-
-    /// Apply one `InlineMergeEvent` to `Board`, refresh affected edge matches, queue the retired child,
-    /// and immediately recognize the merged parent.
-    fn apply_inline_merge_event(&mut self, event: InlineMergeEvent) {
-
-        // Splice live child Calls into their parent Call on `Board` and refresh any rewritten higher parents.
-        let stale_edges = self.board.inline_child_calls(
-            event.child_id,
-            event.parent_id,
-            event.parent_child_phase,
-            &event.child_to_parent_phase,
-            event.tip_phase,
-        );
-        for higher_parent_id in event.mutated_higher_parents {
-            self.refresh_interneuron_edge_matches(higher_parent_id);
-        }
-
-        // Clear retired child matches, refresh parent + rewritten edges, queue decommissioning, and recognize parent.
-        self.board.clear_relation_matches(event.child_id);
-        self.refresh_interneuron_edge_matches(event.parent_id);
-        self.refresh_edge_matches(&stale_edges);
-        self.last_stats.retired += 1;
-        self.queue_decommission(event.child_id);
-        self.recognize_interneuron(event.parent_id);
-    }
-}
 
 impl Thalamus {
     /// Scan `candidates[start_cursor..]` for the next eligible `Inline-Merge`, applying all `Thalamus`

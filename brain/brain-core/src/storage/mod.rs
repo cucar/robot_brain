@@ -5,6 +5,8 @@ mod edge_index_data;
 mod matcher;
 mod neuron;
 mod outcome_index_data;
+mod outcome_tally;
+mod outcome_target;
 mod region;
 mod registry;
 mod relation_index_data;
@@ -14,10 +16,12 @@ mod types;
 pub use edge_index_data::{EdgeIndexData, EdgeIndexKey};
 pub use neuron::Neuron;
 pub use outcome_index_data::{OutcomeIndexData, OutcomeIndexKey};
+pub use outcome_tally::OutcomeTally;
+pub use outcome_target::OutcomeTarget;
 pub use registry::Registry;
 pub use relation_index_data::RelationIndexData;
 pub use thalamus::Thalamus;
 pub use types::{
-    DecommissionOutcome, InlineMergeEvent, NeuronFacts, Observation, OutcomeTally, OutcomeTarget, OutcomeWrite,
-    RecognitionOp, RewardOutcome, UpdatePassEffects,
+    DecommissionOutcome, InlineMergeEvent, LeaveRelationCheck, NeuronFacts, Observation, OutcomeWrite, RecognitionOp,
+    RewardOutcome, UpdatePassEffects,
 };

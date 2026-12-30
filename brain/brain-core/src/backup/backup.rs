@@ -1,19 +1,15 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::brain_csv::BrainCsv;
-use super::context_csv::ContextCsv;
-use crate::brain::Brain;
-
 /// Maximum number of timestamped `"latest"` backup or context folders retained under a job directory.
 const MAX_BACKUPS: usize = 10;
 
 /// Directory management for labeled and timestamped `"latest"` backup / context folders.
-struct BackupFolder;
+pub(crate) struct BackupFolder;
 
 impl BackupFolder {
     /// Create a fresh output folder under `root` for `label` (timestamped when `label == "latest"`).
-    fn make(root: &Path, label: &str) -> Result<PathBuf, String> {
+    pub(crate) fn make(root: &Path, label: &str) -> Result<PathBuf, String> {
 
         // Resolve the destination folder and clear any prior named snapshot before recreating it.
         fs::create_dir_all(root).map_err(|err| format!("Failed to create {}: {}", root.display(), err))?;
@@ -31,7 +27,7 @@ impl BackupFolder {
     }
 
     /// Locate an existing folder under `root` for `label` (the newest timestamped folder when `label == "latest"`).
-    fn find(root: &Path, label: &str) -> Result<PathBuf, String> {
+    pub(crate) fn find(root: &Path, label: &str) -> Result<PathBuf, String> {
 
         // Resolve a named label directly when `label != "latest"`.
         if label != "latest" {
@@ -57,7 +53,7 @@ impl BackupFolder {
     }
 
     /// Remove the oldest timestamped folders under `root` beyond `MAX_BACKUPS`.
-    fn prune(root: &Path) {
+    pub(crate) fn prune(root: &Path) {
 
         // Sort timestamped folder names ascending and remove the oldest excess entries.
         let mut stamped = Self::list_timestamps(root);
@@ -130,52 +126,5 @@ impl BackupFolder {
             (time_of_day % 3600) / 60,
             time_of_day % 60
         )
-    }
-}
-
-impl Brain {
-    /// Save the brain's durable state as headerless CSV tables under `<job_dir>/backups/<label>/`.
-    pub fn save(&mut self, job_dir: &Path, label: &str) -> Result<PathBuf, String> {
-
-        // Prepare the output directory, write all 12 durable CSV tables, and prune old `"latest"` folders.
-        let root = job_dir.join("backups");
-        let folder = BackupFolder::make(&root, label)?;
-        BrainCsv::save(self, &folder)?;
-        if label == "latest" {
-            BackupFolder::prune(&root);
-        }
-        Ok(folder)
-    }
-
-    /// Load durable brain state from headerless CSV tables under `<job_dir>/backups/<label>/` into a fresh brain.
-    pub fn load(&mut self, job_dir: &Path, label: &str) -> Result<(), String> {
-
-        // Guard against loading into an already-initialized brain, locate the folder, and load all CSV tables.
-        if self.frame_no != 0 || !self.thalamus.registry.is_empty() {
-            return Err("a backup loads only into a brain that has not run".into());
-        }
-        let folder = BackupFolder::find(&job_dir.join("backups"), label)?;
-        BrainCsv::load(self, &folder)
-    }
-
-    /// Save the active board context as headerless CSV tables under `<job_dir>/contexts/<label>/`.
-    pub fn save_context(&self, job_dir: &Path, label: &str) -> Result<PathBuf, String> {
-
-        // Prepare the output directory, write all 5 context CSV tables, and prune old `"latest"` folders.
-        let root = job_dir.join("contexts");
-        let folder = BackupFolder::make(&root, label)?;
-        ContextCsv::save(self, &folder)?;
-        if label == "latest" {
-            BackupFolder::prune(&root);
-        }
-        Ok(folder)
-    }
-
-    /// Load an active board context from headerless CSV tables under `<job_dir>/contexts/<label>/`.
-    pub fn load_context(&mut self, job_dir: &Path, label: &str) -> Result<(), String> {
-
-        // Locate the context folder and reconstruct the live board, indexes, and edge relation matches.
-        let folder = BackupFolder::find(&job_dir.join("contexts"), label)?;
-        ContextCsv::load(self, &folder)
     }
 }
