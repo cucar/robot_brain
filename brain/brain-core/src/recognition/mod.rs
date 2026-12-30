@@ -17,5 +17,4 @@ mod observation_batch;
 mod recognize;
 mod types;
 
-pub(crate) use frame_activity::FrameActivity;
 pub(crate) use observation_batch::ObservationBatch;

@@ -2,9 +2,9 @@
 ///
 /// Zero shadow maps, zero artificial level buckets, zero Space-before-Time splits.
 /// Per-frame pipeline:
-/// 1. `recognize_frame()`: open the frame (`start_frame()`), recognize known functions to a fixed point, and flush observations.
+/// 1. `recognize_frame()`: open the frame (`start_frame()`) and recognize known functions to a fixed point, staging observations.
 /// 2. Learning only:
-///    - `learn_frame()`: learning — update existing functions (`Leave` / `Cut-Split` / `Inline-Merge` / `Join`) and create new ones.
+///    - `learn_frame()`: flush observations alongside the candidate scan, update existing functions (`Leave` / `Cut-Split` / `Inline-Merge` / `Join`), and create new ones.
 ///    - `process_rewards()`: record apex outcomes and reward shares onto live observations.
 /// 3. `board.prune_outside()`: drop activations and edges that fell outside the board window in time or space.
 /// 4. Learning only:
@@ -205,12 +205,12 @@ impl Brain {
         self.frame_no += 1;
         self.last_stats = FrameStats { frame: self.frame_no, ..Default::default() };
 
-        // Recognition: open the frame, admit inputs, recognize Calls to a fixed point, and flush observations once.
-        let activity = self.recognize_frame(inputs, rewards);
+        // Recognition: open the frame, admit inputs, and recognize Calls to a fixed point.
+        let observations = self.recognize_frame(inputs, rewards);
 
-        // Learning: update active functions, create new functions, and attribute rewards.
+        // Learning: flush staged observations alongside the update scan, update/create functions, and attribute rewards.
         if self.learning {
-            self.learn_frame(&activity);
+            self.learn_frame(observations);
             self.process_rewards();
         }
 

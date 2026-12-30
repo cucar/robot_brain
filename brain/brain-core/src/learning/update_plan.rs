@@ -1,71 +1,150 @@
-/// Consolidated 2-hop parallel scanner for `update_functions` (`Leave`, `Cut-Split`, `Inline-Merge`, `Join`):
-/// - Hop 1 (`collect_candidate_scans`): visits each living candidate interneuron once in its owning column
-///   to compute local `Leave` worth, `Cut-Split` interior misses, `Inline-Merge` sole-parent check, and
-///   (for recognized interneurons) `Join` positive-gain candidates.
-/// - Hop 2 (`measure_update_supports`): dispatches all `Leave` and `Cut-Split` support queries across
-///   `top_a` and `top_b` in one parallel batch, deduplicating shared end relations on `K >= 3` threads.
+/// Consolidated 2-hop parallel observer & scanner for `update_functions`:
+/// - Hop 1 (`apply_ops_and_collect_scans`): visits every neuron in `ops ∪ candidates` once inside its
+///   owning column to apply staged `RecognitionOp`s and immediately compute local `Leave` worth,
+///   `Cut-Split` interior misses, `Inline-Merge` sole-parent check, and (for recognized interneurons)
+///   `Join` positive-gain candidates while the neuron is hot in cache.
+/// - Hop 2 (`evaluate_update_plan_supports`): dispatches all `Leave` and `Cut-Split` support queries
+///   across `top_a` and `top_b` in one parallel batch, deduplicating shared end relations on `K >= 3` threads.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::types::{CandidateUpdateScan, PendingUpdateSupport, UpdateScanPlan};
 use crate::dictionary::Relation;
-use crate::storage::{CutSplitNeuronCheck, LeaveRelationCheck, Thalamus, UpdateSupportQuery};
+use crate::storage::{CutSplitNeuronCheck, LeaveRelationCheck, Neuron, RecognitionOp, Thalamus, UpdateSupportQuery};
 use crate::types::*;
 
 impl Thalamus {
-    /// Run the consolidated 2-hop parallel scan for `update_functions` across `candidates` and
-    /// `recognized_interneuron_ids`, returning precomputed results for all four update passes.
-    pub(crate) fn scan_update_plan(
-        &self,
+    /// Flush `ops` and run the consolidated 2-hop parallel scan for `update_functions` across
+    /// `candidates` and `recognized_interneuron_ids`, returning `(created_observations, UpdateScanPlan)`.
+    pub(crate) fn observe_and_scan_update_plan(
+        &mut self,
+        ops: Vec<(NeuronId, RecognitionOp)>,
         candidates: &[NeuronId],
         recognized_interneuron_ids: &FxHashSet<NeuronId>,
-    ) -> UpdateScanPlan {
+    ) -> (Vec<(ActivationId, ObservationId)>, UpdateScanPlan) {
 
-        // Hop 1: inspect every living candidate interneuron once in parallel inside its owning column.
-        let scans = self.collect_candidate_scans(candidates, recognized_interneuron_ids);
+        // Hop 1: apply staged `RecognitionOp`s and run all local candidate checks in one parallel dispatch.
+        let (created_observations, scans) =
+            self.apply_ops_and_collect_scans(ops, candidates, recognized_interneuron_ids);
 
         // Assemble per-pass buffers and deduplicated Hop 2 support queries from Hop 1 results.
         let (mut plan, pending_queries) = Self::build_update_plan_and_queries(scans);
-        if pending_queries.is_empty() { return plan; }
+        if pending_queries.is_empty() { return (created_observations, plan); }
 
         // Hop 2: answer all `Leave` and `Cut-Split` support queries across `top_a` and `top_b` in one batch.
         self.evaluate_update_plan_supports(&pending_queries, &mut plan);
-        plan
+        (created_observations, plan)
     }
 
-    /// Hop 1: dispatch one combined read-only scan per living candidate interneuron.
-    fn collect_candidate_scans(
+    /// Hop 1: group `ops` and `candidates` by owning neuron and run one combined `&mut Neuron` task
+    /// per touched neuron, preserving per-neuron op order and ascending candidate scan order.
+    fn apply_ops_and_collect_scans(
+        &mut self,
+        ops: Vec<(NeuronId, RecognitionOp)>,
+        candidates: &[NeuronId],
+        recognized_interneuron_ids: &FxHashSet<NeuronId>,
+    ) -> (Vec<(ActivationId, ObservationId)>, Vec<CandidateUpdateScan>) {
+
+        // Seed tasks with living candidates in ascending offset order, then attach all recognition ops.
+        let tasks = self.group_observe_and_scan_tasks(ops, candidates, recognized_interneuron_ids);
+        let outputs = self.dispatch(tasks, |neuron, (neuron_ops, candidate_info)| {
+            Self::run_observe_and_scan_for_neuron(neuron, neuron_ops, candidate_info)
+        });
+
+        // Unpack created `(ActivationId, ObservationId)` pairs and candidate scans (already in candidate order).
+        let mut created = Vec::new();
+        let mut scans = Vec::with_capacity(candidates.len());
+        for (neuron_created, scan) in outputs {
+            created.extend(neuron_created);
+            if let Some(scan) = scan {
+                scans.push(scan);
+            }
+        }
+        (created, scans)
+    }
+
+    /// Group `candidates` (first, preserving ascending offset order) and `ops` (preserving per-neuron
+    /// op order) into one task per touched living neuron.
+    fn group_observe_and_scan_tasks(
+        &self,
+        ops: Vec<(NeuronId, RecognitionOp)>,
+        candidates: &[NeuronId],
+        recognized_interneuron_ids: &FxHashSet<NeuronId>,
+    ) -> Vec<(NeuronId, (Vec<RecognitionOp>, Option<(usize, bool)>))> {
+
+        // Seed one slot per living candidate interneuron so returned scans stay in ascending candidate order.
+        let mut tasks: Vec<(NeuronId, (Vec<RecognitionOp>, Option<(usize, bool)>))> =
+            Vec::with_capacity(candidates.len());
+        let mut slots: FxHashMap<NeuronId, usize> = FxHashMap::default();
+        self.seed_candidate_scan_slots(candidates, recognized_interneuron_ids, &mut tasks, &mut slots);
+
+        // Append every `RecognitionOp` into its owning neuron's task bucket in exact arrival order.
+        for (neuron_id, op) in ops {
+            if let Some(&slot) = slots.get(&neuron_id) {
+                tasks[slot].1.0.push(op);
+                continue;
+            }
+            if self.neuron(neuron_id).is_none() { continue; }
+            slots.insert(neuron_id, tasks.len());
+            tasks.push((neuron_id, (vec![op], None)));
+        }
+        tasks
+    }
+
+    /// Populate `tasks` and `slots` with every living candidate interneuron in ascending slice offset order.
+    fn seed_candidate_scan_slots(
         &self,
         candidates: &[NeuronId],
         recognized_interneuron_ids: &FxHashSet<NeuronId>,
-    ) -> Vec<CandidateUpdateScan> {
+        tasks: &mut Vec<(NeuronId, (Vec<RecognitionOp>, Option<(usize, bool)>))>,
+        slots: &mut FxHashMap<NeuronId, usize>,
+    ) {
 
-        // Tag each living candidate with its slice offset and whether it was recognized this frame.
-        let tasks: Vec<(NeuronId, (usize, bool))> = candidates
-            .iter()
-            .enumerate()
-            .filter(|&(_, &interneuron_id)| self.registry.is_alive(interneuron_id) && self.neuron(interneuron_id).is_some())
-            .map(|(offset, &interneuron_id)| (interneuron_id, (offset, recognized_interneuron_ids.contains(&interneuron_id))))
-            .collect();
-        self.dispatch_read(tasks, |neuron, (candidate_offset, is_recognized)| {
-            let leave_checks = neuron.collect_leave_checks();
-            let cut_split_check = neuron.collect_cut_split_check(candidate_offset);
-            let inline_merge_parent = neuron.sole_inline_merge_parent();
-            let join_candidates = if is_recognized {
-                Self::score_join_candidates_for_neuron(neuron)
-            }
-            else {
-                Vec::new()
-            };
-            CandidateUpdateScan {
-                candidate_offset,
-                interneuron_id: neuron.id,
-                leave_checks,
-                cut_split_check,
-                inline_merge_parent,
-                join_candidates,
-            }
-        })
+        // Skip retired or missing candidates while recording each living candidate's offset and recognized flag.
+        for (offset, &interneuron_id) in candidates.iter().enumerate() {
+            if !self.registry.is_alive(interneuron_id) || self.neuron(interneuron_id).is_none() { continue; }
+            let is_recognized = recognized_interneuron_ids.contains(&interneuron_id);
+            slots.insert(interneuron_id, tasks.len());
+            tasks.push((interneuron_id, (Vec::new(), Some((offset, is_recognized)))));
+        }
+    }
+
+    /// Apply `neuron_ops` on `neuron` and, when `candidate_info` is `Some`, immediately run all four
+    /// local `update_functions` scans on the freshly updated neuron inside its owning column.
+    fn run_observe_and_scan_for_neuron(
+        neuron: &mut Neuron,
+        neuron_ops: Vec<RecognitionOp>,
+        candidate_info: Option<(usize, bool)>,
+    ) -> (Vec<(ActivationId, ObservationId)>, Option<CandidateUpdateScan>) {
+
+        // Flush this neuron's recognition ops first so local history and indexes reflect the current frame.
+        let created = if neuron_ops.is_empty() {
+            Vec::new()
+        }
+        else {
+            neuron.apply_recognition_ops(neuron_ops)
+        };
+        let Some((candidate_offset, is_recognized)) = candidate_info else { return (created, None); };
+
+        // Run all four local candidate scans immediately while `neuron` is hot in cache.
+        let leave_checks = neuron.collect_leave_checks();
+        let cut_split_check = neuron.collect_cut_split_check(candidate_offset);
+        let inline_merge_parent = neuron.sole_inline_merge_parent();
+        let join_candidates = if is_recognized {
+            Self::score_join_candidates_for_neuron(neuron)
+        }
+        else {
+            Vec::new()
+        };
+        let scan = CandidateUpdateScan {
+            candidate_offset,
+            interneuron_id: neuron.id,
+            leave_checks,
+            cut_split_check,
+            inline_merge_parent,
+            join_candidates,
+        };
+        (created, Some(scan))
     }
 
     /// Unpack Hop 1 `scans` into `UpdateScanPlan` buffers and deduplicated Hop 2 support queries.

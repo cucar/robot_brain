@@ -7,35 +7,42 @@ use super::types::{Group, JoinCandidate};
 use crate::board::Edge;
 use crate::brain::Brain;
 use crate::dictionary::Relation;
-use crate::recognition::{FrameActivity, ObservationBatch};
+use crate::recognition::ObservationBatch;
 use crate::storage::{InlineMergeEvent, UpdatePassEffects};
 use crate::types::*;
 
 impl Brain {
-    /// Learn from what recognition left on the board: update touched functions and create new ones.
-    pub(crate) fn learn_frame(&mut self, activity: &FrameActivity) {
+    /// Learn from what recognition left on the board: flush staged observations alongside the
+    /// candidate scan, update touched functions, and create new ones.
+    pub(crate) fn learn_frame(&mut self, observations: ObservationBatch) {
 
-        // Update touched functions (Leave, Cut-Split, Inline-Merge, Join).
-        self.update_functions(&activity.all_neuron_ids, &activity.recognized_interneuron_ids);
+        // Flush staged recognition observations and update touched functions (Leave, Cut-Split, Inline-Merge, Join).
+        self.update_functions(observations);
 
         // Create new functions in waves from remaining strong standing edges.
         self.last_stats.levels += self.create_functions();
     }
 
-    /// Update existing functions via one consolidated 2-hop parallel scan followed by four ordered
-    /// commit passes (`Leave`, `Cut-Split`, `Inline-Merge`, `Join`), falling back to fresh scans on
-    /// downstream passes only on the rare frames where an earlier pass actually mutates state.
-    fn update_functions(
-        &mut self,
-        frame_activated_neuron_ids: &FxHashSet<NeuronId>,
-        recognized_interneuron_ids: &FxHashSet<NeuronId>,
-    ) {
+    /// Flush `observations` and update existing functions via one consolidated 2-hop parallel scan
+    /// followed by four ordered commit passes (`Leave`, `Cut-Split`, `Inline-Merge`, `Join`), falling
+    /// back to fresh scans on downstream passes only when an earlier pass actually mutates state.
+    fn update_functions(&mut self, observations: ObservationBatch) {
 
-        // Collect candidate interneurons (`recognized ∪ used_by(frame_activated)`) and run the 2-hop scan.
+        // Skip update completely when recognition staged no observations for this frame.
+        if observations.is_empty() { return; }
+
+        // Collect touched neurons and `used_by` candidates before consuming `observations` into `RecognitionOp`s.
+        let activity = observations.collect_activity(&self.thalamus.registry);
         let candidates = self
             .thalamus
-            .collect_update_candidates(frame_activated_neuron_ids, recognized_interneuron_ids);
-        let plan = self.thalamus.scan_update_plan(&candidates, recognized_interneuron_ids);
+            .collect_update_candidates(&activity.all_neuron_ids, &activity.recognized_interneuron_ids);
+        let ops = observations.into_recognition_ops();
+
+        // Hop 1 (merged Observe + candidate scan) + Hop 2 (combined support), then attach new `ObservationId`s to `Board`.
+        let (created_observations, plan) =
+            self.thalamus
+                .observe_and_scan_update_plan(ops, &candidates, &activity.recognized_interneuron_ids);
+        self.attach_created_observations(created_observations);
 
         // Pass 1 (`Leave`): commit weak relation drops and retire emptied functions from the scan plan.
         let leave_effects = self.thalamus.commit_leave_pass(&plan);
@@ -63,11 +70,32 @@ impl Brain {
 
         // Pass 4 (`Join`): reuse the scan plan when Passes 1–3 made no mutations; rescan otherwise.
         if leave_mutated || split_mutated || merge_mutated {
-            self.run_join_pass(recognized_interneuron_ids);
+            self.run_join_pass(&activity.recognized_interneuron_ids);
         }
         else {
-            self.run_join_from_plan(plan.join_candidates, recognized_interneuron_ids);
+            self.run_join_from_plan(plan.join_candidates, &activity.recognized_interneuron_ids);
         }
+    }
+
+    /// Attach newly assigned `ObservationId`s returned from `Thalamus` onto their live `Board` activations.
+    fn attach_created_observations(&mut self, created_observations: Vec<(ActivationId, ObservationId)>) {
+
+        // Store each newly opened observation ID on its matching board activation.
+        for (activation_id, observation_id) in created_observations {
+            if let Some(activation) = self.board.activation_mut(activation_id) {
+                activation.observation_id = Some(observation_id);
+            }
+        }
+    }
+
+    /// Flush a standalone `ObservationBatch` produced by mid-learning re-recognition (`Inline-Merge`,
+    /// `Join`, or `Create`) directly through `Thalamus` and attach new `ObservationId`s onto `Board`.
+    fn flush_learning_observations(&mut self, observations: ObservationBatch) {
+
+        // Skip flushing when mid-learning recognition staged no observation writes.
+        if observations.is_empty() { return; }
+        let created = self.thalamus.apply_recognition_batch(observations.into_recognition_ops());
+        self.attach_created_observations(created);
     }
 
     /// Apply neuron count, board match refresh, and decommission ledger updates from a `Thalamus` pass.
@@ -200,10 +228,11 @@ impl Brain {
     /// edge and letting rewards and inference see the updated Call right away.
     fn recognize_interneuron(&mut self, interneuron_id: NeuronId) {
 
-        // Collect all active edges touching `interneuron_id` and apply any newly unlocked fits.
+        // Collect all active edges touching `interneuron_id`, apply any newly unlocked fits, and flush observations.
         let edge_ids: Vec<EdgeId> = self.board.get_neuron_edges(interneuron_id).iter().map(|edge| edge.id).collect();
         if edge_ids.is_empty() { return; }
-        self.recognize_edges(&edge_ids, Some(interneuron_id), ObservationBatch::default());
+        let (_, observations) = self.recognize_edges(&edge_ids, Some(interneuron_id), ObservationBatch::default());
+        self.flush_learning_observations(observations);
     }
 
     /// Create new single-relation interneurons in waves from remaining strong uncovered edges.
@@ -317,9 +346,12 @@ impl Brain {
     /// Immediately fit and cover a newly created interneuron across its matching active board edges.
     fn recognize_new_interneuron(&mut self, interneuron_id: NeuronId, relation: &Relation) -> Vec<ActivationId> {
 
-        // Match and apply the new interneuron over all matching active edges on the board.
+        // Match and apply the new interneuron over all matching active edges on the board, then flush observations.
         let matching_edge_ids = self.matching_board_edge_ids(relation);
-        self.recognize_edges(&matching_edge_ids, Some(interneuron_id), ObservationBatch::default()).0
+        let (elected, observations) =
+            self.recognize_edges(&matching_edge_ids, Some(interneuron_id), ObservationBatch::default());
+        self.flush_learning_observations(observations);
+        elected
     }
 
     /// Collect active board edge IDs whose top neurons and offset match `relation` in either orientation.

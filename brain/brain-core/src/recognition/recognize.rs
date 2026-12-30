@@ -1,37 +1,36 @@
 /// Recognition coordinator: batches edge matching through `Thalamus`, runs greedy Call election
-/// locally on `Board`, and flushes all coalesced observations to `Thalamus` once recognition converges.
+/// locally on `Board`, and stages coalesced observations for `learn_frame` to flush.
 
-use super::frame_activity::FrameActivity;
 use super::observation_batch::ObservationBatch;
 use crate::board::{AppliedCallExtension, AppliedFit, Edge};
 use crate::brain::Brain;
 use crate::types::*;
 
 impl Brain {
-    /// Recognition: open the frame on `Board`, admit inputs and weak predictions, recognize known
-    /// functions to a fixed point without mutating them, and flush all observations once through `Thalamus`.
-    pub(crate) fn recognize_frame(&mut self, inputs: &[Input], rewards: Vec<Reward>) -> FrameActivity {
+    /// Recognition: open the frame on `Board`, admit inputs and weak predictions, and recognize known
+    /// functions to a fixed point without mutating them, returning staged observations for `learn_frame`.
+    pub(crate) fn recognize_frame(&mut self, inputs: &[Input], rewards: Vec<Reward>) -> ObservationBatch {
 
         // Advance the board's time origin, admit inputs and weak predictions, and seed base observations.
         let (base_activations, observations) = self.start_frame(inputs, rewards);
 
-        // Nothing to recognize or flush when the frame admitted no base activations.
+        // Nothing to recognize when the frame admitted no base activations.
         if base_activations.is_empty() {
             self.last_stats.levels = 0;
-            return FrameActivity::default();
+            return ObservationBatch::default();
         }
 
         // Gather all active edges touching the frame's new base activations and run wave recognition.
         let initial_edge_ids = self.board.get_activations_edge_ids(&base_activations);
-        let (elected, activity) = self.recognize_edges(&initial_edge_ids, None, observations);
+        let (elected, observations) = self.recognize_edges(&initial_edge_ids, None, observations);
 
         // Record the deepest recognized Call height (`base = 0`, so `levels = max_height + 1`) for frame stats.
         self.last_stats.levels = self.board.max_height(&elected) + 1;
-        activity
+        observations
     }
 
-    /// Match `initial_edge_ids` against `Thalamus`, run synchronous recognition waves on `Board`
-    /// until no further fits are elected, and flush `observations` in one batch.
+    /// Match `initial_edge_ids` against `Thalamus` and run synchronous recognition waves on `Board`
+    /// until no further fits are elected, returning `(elected_activations, observations)` for the caller to flush.
     ///
     /// When `only_interneuron_id` is `Some(id)` (used after learning `Create` / `Update`), only
     /// that single interneuron's fits are assembled; subsequent waves still match lifted edges across
@@ -41,7 +40,7 @@ impl Brain {
         initial_edge_ids: &[EdgeId],
         only_interneuron_id: Option<NeuronId>,
         mut observations: ObservationBatch,
-    ) -> (Vec<ActivationId>, FrameActivity) {
+    ) -> (Vec<ActivationId>, ObservationBatch) {
 
         // Track every apex elected across waves and run synchronous waves until no further fits emerge.
         let mut activation_ids = Vec::new();
@@ -65,10 +64,7 @@ impl Brain {
             // Subsequent waves match lifted edges against all living functions so stored matches stay complete.
             match_filter = None;
         }
-
-        // Flush all coalesced observations once through `Thalamus` and return the touched neurons.
-        let activity = self.observe_recognition(observations);
-        (activation_ids, activity)
+        (activation_ids, observations)
     }
 
     /// Run one synchronous recognition wave in four phases:
@@ -293,26 +289,6 @@ impl Brain {
                 activation.kind == NeuronKind::Inter && activation.covered_by.is_none(),
             );
         }
-    }
-
-    /// Flush the coalesced `ObservationBatch` to `Thalamus` in one call, attach returned `ObservationId`s
-    /// onto `Board`, and return the `FrameActivity` of neurons touched by this batch.
-    fn observe_recognition(&mut self, observations: ObservationBatch) -> FrameActivity {
-
-        // Skip flushing completely during inference-only runs or when recognition produced no writes.
-        if !self.learning || observations.is_empty() {
-            return FrameActivity::default();
-        }
-
-        // Collect the touched neuron set before consuming the batch, then apply all observation writes once.
-        let activity = observations.collect_activity(&self.thalamus.registry);
-        let ops = observations.into_recognition_ops();
-        for (activation_id, observation_id) in self.thalamus.apply_recognition_batch(ops) {
-            if let Some(activation) = self.board.activation_mut(activation_id) {
-                activation.observation_id = Some(observation_id);
-            }
-        }
-        activity
     }
 
     /// Refresh `Activation.function` and stored per-function matches on `Board` for `interneuron_id`
