@@ -16,28 +16,10 @@ use crate::types::*;
 impl Brain {
     // ────────────────────────── Learning: Create Waves ───────────────────────
 
-    /// Create new single-relation interneurons in waves from remaining strong uncovered edges.
-    ///
-    /// Each wave creates peer functions one at a time on edges from earlier waves (blocking new
-    /// Calls created in the same wave from being wrapped until the next wave), then repeats for
-    /// higher-level functions whose newly lifted edges now reach uncovered support `>= 3`.
-    pub(super) fn create_functions(&mut self) -> usize {
-
-        // Run creation waves until a wave adds no new functions or `MAX_WAVES` is reached.
-        let mut waves_run = 0usize;
-        for _wave in 0..MAX_WAVES {
-            if !self.run_create_wave() {
-                break;
-            }
-            waves_run += 1;
-        }
-        waves_run
-    }
-
     /// Run a single creation wave: collect qualifying standing edge groups once via `Thalamus`, then
     /// repeatedly ask `Thalamus` for the strongest survivor, create the 1-relation interneuron, cover
     /// it on `Board`, and prune newly covered edges. Returns `true` if at least one function was added.
-    fn run_create_wave(&mut self) -> bool {
+    pub(super) fn run_create_wave(&mut self) -> bool {
 
         // Bail out immediately if the neuron budget is already full.
         if self.alive >= self.max_neurons {

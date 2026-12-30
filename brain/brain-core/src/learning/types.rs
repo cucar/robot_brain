@@ -32,7 +32,7 @@ pub(crate) struct JoinEligibility {
     pub(crate) back_uncovered: FxHashSet<ObservationId>,
 }
 
-/// Thread endpoint context and O(1) deduplication state used while collecting `Join` candidates.
+/// Thread end context and O(1) deduplication state used while collecting `Join` candidates.
 pub(crate) struct JoinCollectionContext<'a> {
     pub(crate) interneuron_id: NeuronId,
     pub(crate) definition: &'a Function,
@@ -45,9 +45,8 @@ pub(crate) struct JoinCollectionContext<'a> {
     pub(crate) thread_offset_sum: Offset,
     pub(crate) allow_front: bool,
     pub(crate) allow_back: bool,
-    pub(crate) allow_absorbed: bool,
     pub(crate) ancestor_neuron_ids: FxHashSet<NeuronId>,
-    pub(crate) seen_keys: FxHashSet<(bool, bool, Relation)>,
+    pub(crate) seen_keys: FxHashSet<(bool, bool, bool, Relation)>,
     pub(crate) candidates: Vec<JoinCandidate>,
 }
 
