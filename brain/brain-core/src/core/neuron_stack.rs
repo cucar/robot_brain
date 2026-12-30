@@ -1,57 +1,124 @@
+use std::cmp::Ordering;
+use std::hash::{Hash, Hasher};
 use std::ops::Deref;
 
 use rustc_hash::FxHashMap;
 
 use crate::types::*;
 
+/// Number of stack frames stored inline inside `NeuronStack` with zero heap allocation.
+const INLINE_FRAMES: usize = 4;
+
+/// Placeholder frame used for unused trailing inline positions.
+const EMPTY_FRAME: NeuronState = NeuronState { neuron_id: 0, phase_id: 0, lap: 0 };
+
 /// Maximum board lower-stack length handled by the zero-allocation stack alignment buffers.
 const STACK_ALIGNMENT_INLINE_LIMIT: usize = 32;
 
 /// Bottom (base) -> top stack of abstract `NeuronState`s stored on a `Relation` or `EdgeSnapshot`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct NeuronStack(Vec<NeuronState>);
+///
+/// Up to 4 stack layers (`[base, L1, L2, L3]`) live inline without heap allocation, spilling to a
+/// boxed `Vec<NeuronState>` only for deeper hierarchies.
+pub struct NeuronStack {
+    inline: [NeuronState; INLINE_FRAMES],
+    len: u8,
+    heap: Option<Box<Vec<NeuronState>>>,
+}
 
 impl NeuronStack {
     /// Wrap a bottom-to-top vector of `NeuronState` frames into a `NeuronStack`.
     #[inline]
     pub fn new(frames: Vec<NeuronState>) -> Self {
-        Self(frames)
+        if frames.len() <= INLINE_FRAMES {
+            return Self::from_slice(&frames);
+        }
+        Self { inline: [EMPTY_FRAME; INLINE_FRAMES], len: 0, heap: Some(Box::new(frames)) }
     }
 
-    /// Build a single-frame `NeuronStack` containing only `frame`.
+    /// Build a `NeuronStack` from a slice of `NeuronState` frames without heap allocation when `len <= 4`.
+    #[inline]
+    pub fn from_slice(frames: &[NeuronState]) -> Self {
+
+        // Spill to heap only when stack depth exceeds the inline capacity.
+        if frames.len() > INLINE_FRAMES {
+            return Self { inline: [EMPTY_FRAME; INLINE_FRAMES], len: 0, heap: Some(Box::new(frames.to_vec())) };
+        }
+
+        // Copy up to `INLINE_FRAMES` directly onto the stack.
+        let mut inline = [EMPTY_FRAME; INLINE_FRAMES];
+        inline[..frames.len()].copy_from_slice(frames);
+        Self { inline, len: frames.len() as u8, heap: None }
+    }
+
+    /// Build a `NeuronStack` from an exact-size iterator without heap allocation when `len <= 4`.
+    #[inline]
+    pub fn from_exact_iter<I: ExactSizeIterator<Item = NeuronState>>(iter: I) -> Self {
+
+        // Spill to heap only when stack depth exceeds the inline capacity.
+        if iter.len() > INLINE_FRAMES {
+            return Self { inline: [EMPTY_FRAME; INLINE_FRAMES], len: 0, heap: Some(Box::new(iter.collect())) };
+        }
+
+        // Fill inline frames directly from the iterator.
+        let mut inline = [EMPTY_FRAME; INLINE_FRAMES];
+        let mut len = 0usize;
+        for frame in iter {
+            inline[len] = frame;
+            len += 1;
+        }
+        Self { inline, len: len as u8, heap: None }
+    }
+
+    /// Build a single-frame `NeuronStack` containing only `frame` with zero heap allocation.
     #[inline]
     pub fn single(frame: NeuronState) -> Self {
-        Self(vec![frame])
+        let mut inline = [EMPTY_FRAME; INLINE_FRAMES];
+        inline[0] = frame;
+        Self { inline, len: 1, heap: None }
     }
 
     /// Borrow the underlying bottom-to-top slice of `NeuronState` frames.
     #[inline]
     pub fn as_slice(&self) -> &[NeuronState] {
-        &self.0
+        match &self.heap {
+            Some(frames) => frames.as_slice(),
+            None => &self.inline[..self.len as usize],
+        }
+    }
+
+    /// Borrow the underlying bottom-to-top mutable slice of `NeuronState` frames.
+    #[inline]
+    fn as_mut_slice(&mut self) -> &mut [NeuronState] {
+        match &mut self.heap {
+            Some(frames) => frames.as_mut_slice(),
+            None => &mut self.inline[..self.len as usize],
+        }
     }
 
     /// Topmost `NeuronState` frame of this stack, if non-empty.
     #[inline]
     pub fn top(&self) -> Option<&NeuronState> {
-        self.0.last()
+        self.as_slice().last()
     }
 
     /// True iff this stack consists of one bare base frame (`phase_id == 0`, `lap == 0`).
     #[inline]
     pub fn is_bare_base(&self) -> bool {
-        self.0.len() == 1 && self.0[0].phase_id == 0 && self.0[0].lap == 0
+        let frames = self.as_slice();
+        frames.len() == 1 && frames[0].phase_id == 0 && frames[0].lap == 0
     }
 
     /// Borrow all lower frames below the topmost frame (empty when length <= 1).
     #[inline]
     pub fn lower_slice(&self) -> &[NeuronState] {
-        &self.0[..self.0.len().saturating_sub(1)]
+        let frames = self.as_slice();
+        &frames[..frames.len().saturating_sub(1)]
     }
 
     /// Whether `self` and `board_stack` have identical length and matching `NeuronState`s at every index.
     #[inline]
     pub fn matches_slice<F: StackFrame>(&self, board_stack: &[F]) -> bool {
-        Self::slices_equal(&self.0, board_stack)
+        Self::slices_equal(self.as_slice(), board_stack)
     }
 
     /// Align `self`'s lower frames (below top) against `board_stack`'s lower frames in order by `neuron_id`,
@@ -176,11 +243,10 @@ impl NeuronStack {
     pub fn collect_depths_of(&self, neuron_id: NeuronId, depths: &mut Vec<u32>) {
 
         // Scan frames from bottom to top and record each unique distance from the top frame.
-        let stack_len = self.0.len();
-        for (idx, frame) in self.0.iter().enumerate() {
-            if frame.neuron_id != neuron_id {
-                continue;
-            }
+        let frames = self.as_slice();
+        let stack_len = frames.len();
+        for (idx, frame) in frames.iter().enumerate() {
+            if frame.neuron_id != neuron_id { continue; }
             let depth = (stack_len - 1 - idx) as u32;
             if !depths.contains(&depth) {
                 depths.push(depth);
@@ -188,52 +254,85 @@ impl NeuronStack {
         }
     }
 
-    /// Truncate this stack to at most `len` bottom frames.
+    /// Truncate this stack to at most `new_len` bottom frames.
     #[inline]
-    pub fn truncate(&mut self, len: usize) {
-        self.0.truncate(len);
+    pub fn truncate(&mut self, new_len: usize) {
+
+        // Delegate to the heap vector when spilled, otherwise clamp inline length and clear trailing slots.
+        if let Some(frames) = &mut self.heap {
+            frames.truncate(new_len);
+            return;
+        }
+        let target = new_len.min(self.len as usize);
+        self.inline[target..self.len as usize].fill(EMPTY_FRAME);
+        self.len = target as u8;
     }
 
     /// Pop and return the topmost frame from this stack, if non-empty.
     #[inline]
     pub fn pop(&mut self) -> Option<NeuronState> {
-        self.0.pop()
+
+        // Delegate to the heap vector when spilled, otherwise pop the last inline frame.
+        if let Some(frames) = &mut self.heap {
+            return frames.pop();
+        }
+        if self.len == 0 { return None; }
+        self.len -= 1;
+        let idx = self.len as usize;
+        let popped = self.inline[idx];
+        self.inline[idx] = EMPTY_FRAME;
+        Some(popped)
     }
 
     /// Pop the topmost covering Call frame when the stack has length >= 2, returning `true` if popped.
     #[inline]
     pub fn pop_if_lifted(&mut self) -> bool {
-        if self.0.len() < 2 {
-            return false;
-        }
-        self.0.pop();
+        if self.as_slice().len() < 2 { return false; }
+        self.pop();
         true
     }
 
     /// Keep only frames satisfying `predicate`, preserving bottom-to-top order.
     #[inline]
-    pub fn retain<F: FnMut(&NeuronState) -> bool>(&mut self, predicate: F) {
-        self.0.retain(predicate);
+    pub fn retain<F: FnMut(&NeuronState) -> bool>(&mut self, mut predicate: F) {
+
+        // Delegate directly to `Vec::retain` when spilled onto the heap.
+        if let Some(frames) = &mut self.heap {
+            frames.retain(predicate);
+            return;
+        }
+
+        // Compact surviving inline frames in place and zero out vacated trailing positions.
+        let mut write = 0usize;
+        let count = self.len as usize;
+        for read in 0..count {
+            let frame = self.inline[read];
+            if predicate(&frame) {
+                self.inline[write] = frame;
+                write += 1;
+            }
+        }
+        self.inline[write..count].fill(EMPTY_FRAME);
+        self.len = write as u8;
     }
 
     /// Mutable iterator over the frames of this stack.
     #[inline]
     pub fn iter_mut(&mut self) -> std::slice::IterMut<'_, NeuronState> {
-        self.0.iter_mut()
+        self.as_mut_slice().iter_mut()
     }
 
     /// Drop any non-top (lower) frame matching `dead`, keeping the topmost frame intact.
     pub fn strip_lower_neuron(&mut self, dead: NeuronId) {
 
         // Leave single-frame stacks unchanged since only lower frames can be stripped.
-        if self.0.len() <= 1 {
-            return;
-        }
+        let stack_len = self.as_slice().len();
+        if stack_len <= 1 { return; }
 
         // Retain the top frame unconditionally and every lower frame belonging to another neuron.
-        let top_idx = self.0.len() - 1;
+        let top_idx = stack_len - 1;
         let mut idx = 0;
-        self.0.retain(|frame| {
+        self.retain(|frame| {
             let keep = idx == top_idx || frame.neuron_id != dead;
             idx += 1;
             keep
@@ -254,22 +353,23 @@ impl NeuronStack {
         // Walk frames bottom-to-top, rewriting or collapsing each mapped `child` frame onto `parent`.
         let mut changed = false;
         let mut idx = 0;
-        while idx < self.0.len() {
+        while idx < self.as_slice().len() {
             let Some(mapped_phase) = self.mapped_inline_phase(idx, child, child_to_parent_phase) else {
                 idx += 1;
                 continue;
             };
             let stacked_under_parent = self
-                .0
+                .as_slice()
                 .get(idx + 1)
                 .map_or(false, |upper| upper.neuron_id == parent && upper.phase_id == parent_child_phase);
             if stacked_under_parent {
-                self.0[idx + 1].phase_id = mapped_phase;
-                self.0.remove(idx);
+                self.as_mut_slice()[idx + 1].phase_id = mapped_phase;
+                self.remove_at(idx);
             }
             else {
-                self.0[idx].neuron_id = parent;
-                self.0[idx].phase_id = mapped_phase;
+                let frame = &mut self.as_mut_slice()[idx];
+                frame.neuron_id = parent;
+                frame.phase_id = mapped_phase;
                 idx += 1;
             }
             changed = true;
@@ -285,9 +385,83 @@ impl NeuronStack {
         child: NeuronId,
         child_to_parent_phase: &FxHashMap<PhaseId, PhaseId>,
     ) -> Option<PhaseId> {
-        (self.0[idx].neuron_id == child)
-            .then(|| child_to_parent_phase.get(&self.0[idx].phase_id).copied())
+        let frame = self.as_slice()[idx];
+        (frame.neuron_id == child)
+            .then(|| child_to_parent_phase.get(&frame.phase_id).copied())
             .flatten()
+    }
+
+    /// Remove the frame at `idx`, shifting higher frames down by one position.
+    fn remove_at(&mut self, idx: usize) {
+
+        // Delegate to `Vec::remove` when spilled onto the heap.
+        if let Some(frames) = &mut self.heap {
+            frames.remove(idx);
+            return;
+        }
+
+        // Shift inline frames left over `idx` and clear the vacated top position.
+        let count = self.len as usize;
+        self.inline.copy_within((idx + 1)..count, idx);
+        self.len -= 1;
+        self.inline[self.len as usize] = EMPTY_FRAME;
+    }
+}
+
+impl Clone for NeuronStack {
+    /// Clone inline frames without heap allocation whenever `len <= 4`.
+    #[inline]
+    fn clone(&self) -> Self {
+        Self { inline: self.inline, len: self.len, heap: self.heap.clone() }
+    }
+}
+
+impl Default for NeuronStack {
+    /// Empty `NeuronStack` with zero heap allocation.
+    #[inline]
+    fn default() -> Self {
+        Self { inline: [EMPTY_FRAME; INLINE_FRAMES], len: 0, heap: None }
+    }
+}
+
+impl PartialEq for NeuronStack {
+    /// Compare frame slices regardless of inline vs heap representation.
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for NeuronStack {}
+
+impl PartialOrd for NeuronStack {
+    /// Order by frame slice regardless of inline vs heap representation.
+    #[inline]
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for NeuronStack {
+    /// Lexicographic ordering by frame slice regardless of inline vs heap representation.
+    #[inline]
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.as_slice().cmp(other.as_slice())
+    }
+}
+
+impl Hash for NeuronStack {
+    /// Hash frame slice identically regardless of inline vs heap representation.
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.as_slice().hash(state);
+    }
+}
+
+impl std::fmt::Debug for NeuronStack {
+    /// Format as a list of `NeuronState` frames.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.as_slice().fmt(f)
     }
 }
 
@@ -297,7 +471,7 @@ impl Deref for NeuronStack {
     /// Dereference `NeuronStack` as a read-only slice of `NeuronState` frames.
     #[inline]
     fn deref(&self) -> &[NeuronState] {
-        &self.0
+        self.as_slice()
     }
 }
 
@@ -305,7 +479,7 @@ impl From<Vec<NeuronState>> for NeuronStack {
     /// Convert a `Vec<NeuronState>` into a `NeuronStack`.
     #[inline]
     fn from(frames: Vec<NeuronState>) -> Self {
-        Self(frames)
+        Self::new(frames)
     }
 }
 
@@ -316,6 +490,6 @@ impl<'a> IntoIterator for &'a NeuronStack {
     /// Iterate over shared references to the frames of this `NeuronStack`.
     #[inline]
     fn into_iter(self) -> Self::IntoIter {
-        self.0.iter()
+        self.as_slice().iter()
     }
 }

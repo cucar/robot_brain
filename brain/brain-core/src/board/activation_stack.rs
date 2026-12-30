@@ -76,13 +76,12 @@ impl ActivationStack {
 
     /// Project the full stack into an abstract `NeuronStack`.
     pub fn to_neuron_stack(&self) -> NeuronStack {
-        NeuronStack::new(self.0.iter().map(ActivationState::to_neuron_state).collect())
+        NeuronStack::from_exact_iter(self.0.iter().map(ActivationState::to_neuron_state))
     }
 
     /// Project frames `0..=inclusive_index` into an abstract `NeuronStack`.
     pub fn to_neuron_stack_up_to(&self, inclusive_index: usize) -> NeuronStack {
-        let frames = self.0[..=inclusive_index].iter().map(ActivationState::to_neuron_state).collect();
-        NeuronStack::new(frames)
+        NeuronStack::from_exact_iter(self.0[..=inclusive_index].iter().map(ActivationState::to_neuron_state))
     }
 }
 

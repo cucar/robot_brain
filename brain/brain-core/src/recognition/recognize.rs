@@ -260,13 +260,13 @@ impl Brain {
     /// Mark every covered child in `observations` as covered by `covering_interneuron_id`.
     fn record_covered_children(
         &self,
-        covered_children: &[(ActivationId, NeuronId, NeuronKind, Option<ObservationId>)],
+        covered_children: &[(ActivationId, NeuronId, Option<ObservationId>)],
         covering_interneuron_id: NeuronId,
         observations: &mut ObservationBatch,
     ) {
 
         // Update same-frame staged observations in place and queue `MarkCovered` for prior-frame ones.
-        for &(child_activation_id, child_neuron_id, _, child_obs_id) in covered_children {
+        for &(child_activation_id, child_neuron_id, child_obs_id) in covered_children {
             observations.mark_covered(child_activation_id, child_neuron_id, child_obs_id, covering_interneuron_id);
         }
     }

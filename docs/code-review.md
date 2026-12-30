@@ -8,65 +8,25 @@ Structured directly around `Brain::process_frame` ([brain.rs](../brain/brain-cor
 
 | Stage | Entry Point | Status |
 | --- | --- | --- |
-| **0. `start_frame`** | `Brain::start_frame` | **Done** |
-| **1. `recognize_frame`** | `Brain::recognize_frame` | **Mostly done** (refactored; light checks left) |
-| **1b. Backup & Remove `serde`** | `backup/` & all core structs | **Done** (headerless CSV + MySQL v2, zero `serde`) |
-| **1c. Refactor `Board`** | `board/board.rs` | Pending (split oversized `Board` into focused files + check `extend_calls` indexing) |
+| **1. Refactor `Board`** | `board/board.rs` | Pending (split oversized `Board` into focused files + check `extend_wave_calls` indexing) |
 | **2. `update_functions`** | `Brain::update_functions` | Pending (4 small sub-steps: Leave, Cut-Split, Inline-Merge, Join) |
 | **3. `create_functions`** | `Brain::create_functions` | Pending |
 | **4. `process_rewards`** | `Brain::process_rewards` | Pending |
 | **5. `prune_outside` & `decommission_neurons`** | `Board::prune_outside` → `Brain::decommission_neurons` | Pending |
 | **6. `infer`** | `Brain::infer` | Pending |
 | **7. `finish_frame`** | `Brain::finish_frame` | Pending |
-| **8. Post-Pipeline** | N-API, Tests, Docs, Refactors | After Stages 2–7 |
+| **8. Post-Pipeline** | N-API, Tests, Docs, Refactors | After Stages 1–7 |
 
 ---
 
-## Stage 0 — `start_frame` *(Done)*
+## Stage 1 — Refactor `Board` *(Pending)*
 
-Already reviewed:
-- [x] `Brain::start_frame`, `admit_inputs`, `admit_pending_weak`, `observe_base_activations` ([brain.rs](../brain/brain-core/src/brain/brain.rs#L212-L353)).
-- [x] `Board::new`, `shift`, `start_frame`, `activate_input`, `activate_base`, `is_inside`, `find_neighbors`, `insert_base_edge`, `orient_pair` ([board.rs](../brain/brain-core/src/board/board.rs#L65-L410)), `PositionIndex` ([position_index.rs](../brain/brain-core/src/board/position_index.rs)), `Frame` split, `ActivationDimensions` ([activation_dimensions.rs](../brain/brain-core/src/core/activation_dimensions.rs)).
-- [x] **Sliding board window (`D9`):** Board window `(T, X, Y, …)` with per-frame time origin advance and explicit spatial `shift()`, dropping `reach_t`.
-
----
-
-## Stage 1 — `recognize_frame` *(Mostly Done — Light Remaining Checks)*
-
-Refactored significantly (fit assembly & `FitIndex` moved onto `Board`, stateless batch matching & wave observation syncs on `Thalamus`, per-wave recognition in `recognize.rs`). Only targeted verification remains:
-
-- **Files:** [recognize.rs](../brain/brain-core/src/recognition/recognize.rs), [matcher.rs](../brain/brain-core/src/storage/matcher.rs), [extender.rs](../brain/brain-core/src/board/extender.rs), [fitter.rs](../brain/brain-core/src/board/fitter.rs), [fit_walk.rs](../brain/brain-core/src/board/fit_walk.rs), [match_lookup.rs](../brain/brain-core/src/board/match_lookup.rs), [fit_index.rs](../brain/brain-core/src/board/fit_index.rs), [board.rs](../brain/brain-core/src/board/board.rs).
-- **Implemented updates to spot-check:**
-  - [x] **Phase 1 Call extension (`extend_wave_calls`, `find_call_extensions`, `Function::match_phase_relation`):** unified bidirectional extension across open threads, closed shapes, and advancing cycles with signed seam-based `lap`, persistent `Activation.covers` across pruning (and lossless CSV backup/restore), hard board-invariant assertions, and single `Option<CallExtension>` per edge.
-  - [x] **Phase 2 Edge matching (`match_wave_edges`, `Thalamus::match_edges`):** refactored into symmetric 2-hop parallel neuron-local matching (`get_edge_functions` → `match_edge_relations`) routed through `Thalamus::dispatch_read → Region::run_read → Column::run_read`, eliminating all cross-column `self.neuron(...)` reads from [matcher.rs](../brain/brain-core/src/storage/matcher.rs). Verified 21/21 benchmarks bit-for-bit identical and `1×1` vs `1×3`/`2×2`/`4×4` deterministic.
-  - [x] **Phase 3 New-Call election (`elect_new_calls`, [fitter.rs](../brain/brain-core/src/board/fitter.rs), [fit_walk.rs](../brain/brain-core/src/board/fit_walk.rs), [match_lookup.rs](../brain/brain-core/src/board/match_lookup.rs), [fit_index.rs](../brain/brain-core/src/board/fit_index.rs)):** moved all of Phase 3 out of `board.rs` into `fitter.rs` in top-down Stepdown order; removed `Edge.relation_matches` and `Thalamus::collect_edge_relations` so Phase 2 returns `Vec<FunctionMatches>` straight into `Board.function_matches` (with slim `Copy` `RelationMatch` dropping `forward` and `Arc<Function>` per match); unified all 3 function types into one `FitWalk` using `Function::step_phase_position` + `MatchLookup` (`Flat` `<= 16`, indexed `> 16`), fast-pathed 1-relation open threads, made `FitRankKey` tie-breaking fully deterministic via `Reverse(sorted_activation_ids)` (folding `fit_rank.rs` and dropping `FitIndex.key_by_id`), and flattened `elect_new_calls` to mirror `extend_wave_calls`.
-  - [ ] **Phase 4 recognition spot-check:** `sync_wave_observations` (and `extend_call` + `update_covering_ancestors` if needed).
-  - [x] **Moved Call frame filing (fixed Bug 4):** `apply_extension_to_call` calls `file_under_frame(call_id, new_frame)` directly in [extender.rs](../brain/brain-core/src/board/extender.rs) whenever the Call's tip moves to a different frame.
-  - [ ] **Unified Space = Time (`R26`):** No `offset_t == 0` priority; verify `same_channel_tiebreak` in `FitRank` ([fit_rank.rs](../brain/brain-core/src/board/fit_rank.rs)) and `Board::extension_sort_key`.
-  - [x] **Mixed-dimension Call bounds & redundant `Activation` fields:** Removed bounding boxes (`Activation.lo`/`hi`, `Position::lower_to`/`raise_to`) and redundant fields (`opened_at`, `covered_at`, `stretch_count`); replaced with exact bottom-up liveness in `Board::prune_outside` and on-demand `Board::latest_covered_frame` for inference recency. Remaining review candidates (`step`, `past_tips`, `channel`, `activation_dimensions`, `strong`, `height`, `covered_frame`) are annotated with `TODO(review)` on [activation.rs](../brain/brain-core/src/board/activation.rs).
-  - [ ] **Edge tie-breaking note:** `add_or_replace_edge` ([call_extension.rs](../brain/brain-core/src/board/call_extension.rs#L30-L47)) and `fitter.rs` still break equal-error edge ties by `EdgeId` (`edge_id < best_id`), making multi-stock runs sensitive to edge creation order — decide whether to replace with a deterministic `D2`/position tie-break.
-  - [ ] **Lower-stack `lap` & multi-touch-point edges on multi-frame Calls (observed on `kgc-gld` / `four-stocks`):** with bidirectional advancing cycles + seam-based `lap`, two occurrences of the same multi-frame Calls can meet at different touch-point edges (`t=0` vs `t=+1`) or carry different lower-stack `lap` numbers on child advancing cycles, causing `Create`/`Join` to spawn duplicate stalled 2-relation parent functions (`f14..f17` on `kgc-gld`, `24 → 37` funcs on `four-stocks`) that fail strict majority (`1/2 = 50%`) and delay stabilization. Revisit during Stages 2 & 3 (`Relation` stack matching, `Join`, and `Create`).
-- **Completed refactors & performance (Tier 2 — done):**
-  - [x] **Per-edge stack allocations & full-board refresh scan:** eliminated per-edge `Vec<NeuronState>` conversions via zero-allocation `StackFrame` trait (`types.rs`, `board/activation_state.rs`, `dictionary/relation.rs`), removed `Vec<NeuronId>` / double lookup in `Thalamus::match_edge_stacks` (`storage/matcher.rs`), and pre-filtered standing edges in `Thalamus::match_interneuron_edges`. Verified 21/21 benchmarks `different: 0`.
-  - [x] **Coarse `Thalamus` batch boundary across the entire frame pipeline (`recognize`, `update`, `create`, `death`):** zero `thalamus.neuron()` / `neuron_mut()` / `def_of()` calls on `Brain`'s hot path (`Thalamus::match_edges`, `match_interneuron_edges`, `apply_recognition_batch`, `collect_update_candidates`, `run_leave_pass`, `run_cut_split_pass`, `run_inline_merge_step`, `run_join_step`, `filter_create_edge_bounds`, `pick_create_winner`, `create_single_relation_function`, `decommission_neurons`). Verified 21/21 benchmarks `different: 0` + full 5,373-frame `ten-stocks` exact match (`$2,278,178.80`).
-
----
-
-## Stage 1b — Backup & Context: Restore CSV/MySQL & Remove All `serde` *(Done)*
-
-- **Files:** [backup.rs](../brain/brain-core/src/backup/backup.rs), [brain_csv.rs](../brain/brain-core/src/backup/brain_csv.rs), [context_csv.rs](../brain/brain-core/src/backup/context_csv.rs), [codec.rs](../brain/brain-core/src/backup/codec.rs), [Cargo.toml](../brain/brain-core/Cargo.toml), [apps/db/db.sql](../apps/db/db.sql), [apps/db/import.js](../apps/db/import.js), [apps/db/export.js](../apps/db/export.js), and all `brain-core` structs.
-- [x] **Restore headerless CSV backups** matching a v2 MySQL schema (12 durable CSV tables directly loadable via `LOAD DATA LOCAL INFILE`, plus 5 context CSV tables), and updated `apps/db/` (`db.sql`, `import.js`, `export.js`).
-- [x] **Remove all `serde` / `serde_json` everywhere:** deleted `serde` and `serde_json` from `brain/brain-core/Cargo.toml`, stripped every `#[derive(Serialize, Deserialize)]` and `#[serde(...)]` attribute from every struct/enum in `brain-core`, and deleted `neuron_dump.rs` / `backup/types.rs` (`BrainDump` / `ContextDump` / `NeuronDump`).
-- [x] **Verify load integrity:** `size >= 1` validation on load, `rebuild_frame_positions`, `refresh_all_edge_matches`, `register_interneuron_indexes` rebuild, 27/27 unit tests, MNIST backup/restore + MySQL round-trip, and `KGC,GOLD,SPY` MySQL round-trip.
-
----
-
-## Stage 1c — Refactor `Board` *(Pending)*
-
-- **File:** [board.rs](../brain/brain-core/src/board/board.rs) (~2,050 lines — too large as a single file).
-- [ ] **Split `Board` into focused `impl Board` modules** under `brain/brain-core/src/board/` (following the pattern already established by [fitter.rs](../brain/brain-core/src/board/fitter.rs)): e.g., frame lifecycle & base admission, Phase 1 Call extension, Phase 3 new-Call election & placement, Inline-Merge Call-tree rewriting, queries/inspection, pruning, and backup restore.
-- [ ] **Evaluate indexing for `extend_calls`:** check whether replacing the flat `Vec` scan (`pop_best_scored_extension` / `rescore_overlapping_extensions`) with an indexed structure (or unifying with `FitIndex`) and narrowing `find_best_extension_start` edge scans improves clarity and performance on dense multi-channel boards (e.g., 20–50 stocks).
-- [ ] **Eliminate `only_interneuron_id` plumbing (with Stages 2 & 3):** remove the `Option<NeuronId>` filter threaded through `recognize_edges` / `Thalamus::match_edges` / `Board::extend_calls` / `Board::apply_best_fit` / `fitter.rs` by either converting post-learning recognition (`Create` / `Join` / `Inline-Merge`) to a batch pass or calling targeted `Board` methods directly with that `interneuron_id`.
+- **File:** [board.rs](../brain/brain-core/src/board/board.rs) (~1,350 lines).
+- [ ] **Split `Board` into focused `impl Board` modules** under `brain/brain-core/src/board/` (following the pattern already established by [extender.rs](../brain/brain-core/src/board/extender.rs) and [fitter.rs](../brain/brain-core/src/board/fitter.rs)): e.g., frame lifecycle & base admission, Inline-Merge Call-tree rewriting, queries/inspection, pruning, and backup restore.
+- [ ] **Eliminate `only_interneuron_id` & `build_single_interneuron_tasks` (with Stages 2 & 3):** remove the `Option<NeuronId>` filter threaded through `recognize_edges` / `Thalamus::match_edges` / `Board::extend_wave_calls` / `Board::elect_new_calls` once post-learning recognition (`Create` / `Join` / `Inline-Merge`) is reviewed.
+- [ ] **Deferred recognition tie-breaking notes:**
+  - Verify `same_channel` tie-breaking (`R26` Space = Time) in [fit_walk.rs](../brain/brain-core/src/board/fit_walk.rs) and `Board::extension_sort_key` ([extender.rs](../brain/brain-core/src/board/extender.rs)).
+  - `add_or_replace_edge` ([call_extension.rs](../brain/brain-core/src/board/call_extension.rs#L30-L47)) and [fitter.rs](../brain/brain-core/src/board/fitter.rs) still break equal-error edge ties by `EdgeId` (`edge_id < best_id`), making multi-stock runs sensitive to edge creation order — decide whether to replace with a deterministic `D2`/position tie-break.
 
 ---
 
@@ -116,6 +76,7 @@ Entry point: `Brain::update_functions` ([update.rs](../brain/brain-core/src/lear
   - `create_single_relation_interneuron` checks full stack equality `relation.end_a == relation.end_b && !relation.offset.is_zero()` plus `holds_stripped_self_relation`.
   - **Review focus:** This fixed broken 1-bead cycles on `KGC`, but caused MNIST to converge later because two Calls of the same function at different laps start as a thread instead of a cycle. Decide whether `end_a == end_b` is right or needs refinement.
 - [ ] **Immediate recognition & same-frame Join+Create:** Verify `recognize_new_interneuron` (`matching_board_edge_ids` → `recognize_edges`), `remove_covered_edges`, and whether a temporary function spawned on the same frame a `Join` runs is acceptable.
+- [ ] **Lower-stack `lap` & multi-touch-point edges on multi-frame Calls (observed on `kgc-gld` / `four-stocks`):** revisit `Relation` stack matching, `Join`, and `Create` where multi-frame Calls meet at different touch-point edges (`t=0` vs `t=+1`) or carry different lower-stack `lap` numbers.
 
 ---
 

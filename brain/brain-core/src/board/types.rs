@@ -12,8 +12,8 @@ pub struct AppliedCallExtension {
     pub call_id: ActivationId,
     /// Apex Call standing on top of `call_id` (`call_id` itself when uncovered).
     pub apex: ActivationId,
-    /// Covered child `(activation_id, neuron_id, kind, observation_id)` captured before covering.
-    pub covered_children: Vec<(ActivationId, NeuronId, NeuronKind, Option<ObservationId>)>,
+    /// Covered child `(activation_id, neuron_id, observation_id)` captured before covering.
+    pub covered_children: Vec<(ActivationId, NeuronId, Option<ObservationId>)>,
     /// Matched boundary edges `(edge_id, relation_id, error)` removed from the board.
     pub matched_edges: Vec<(EdgeId, RelationId, f32)>,
     /// Absorbed internal edge snapshots for the extended Call.
@@ -33,8 +33,8 @@ pub struct AppliedFit {
     pub interneuron_id: NeuronId,
     /// Activation ID of the newly created Call (which is its own apex).
     pub call_id: ActivationId,
-    /// Covered child `(activation_id, neuron_id, kind, observation_id)` captured before covering.
-    pub covered_children: Vec<(ActivationId, NeuronId, NeuronKind, Option<ObservationId>)>,
+    /// Covered child `(activation_id, neuron_id, observation_id)` captured before covering.
+    pub covered_children: Vec<(ActivationId, NeuronId, Option<ObservationId>)>,
     /// Matched edges `(edge_id, relation_id, error)` removed from the board.
     pub matched_edges: Vec<(EdgeId, RelationId, f32)>,
     /// Absorbed internal edge snapshots for the new Call.

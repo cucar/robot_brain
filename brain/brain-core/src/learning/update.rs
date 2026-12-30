@@ -1574,8 +1574,8 @@ impl Thalamus {
             let relation = Relation {
                 relation_id: 0,
                 offset: snapshot.offset.clone(),
-                end_a: NeuronStack::new(stripped_a.to_vec()),
-                end_b: NeuronStack::new(stripped_b.to_vec()),
+                end_a: NeuronStack::from_slice(stripped_a),
+                end_b: NeuronStack::from_slice(stripped_b),
             };
             Self::record_join_candidate(
                 context,
@@ -1598,8 +1598,8 @@ impl Thalamus {
         let relation = Relation {
             relation_id: 0,
             offset: negated_offset,
-            end_a: NeuronStack::new(stripped_b.to_vec()),
-            end_b: NeuronStack::new(stripped_a.to_vec()),
+            end_a: NeuronStack::from_slice(stripped_b),
+            end_b: NeuronStack::from_slice(stripped_a),
         };
         Self::record_join_candidate(
             context,
@@ -1623,7 +1623,7 @@ impl Thalamus {
         let relation = Relation {
             relation_id: 0,
             offset: snapshot.offset.clone(),
-            end_a: NeuronStack::new(stripped_a.to_vec()),
+            end_a: NeuronStack::from_slice(stripped_a),
             end_b: snapshot.end_b.clone(),
         };
         let closes_cycle = !relation.offset.is_zero()
@@ -1653,7 +1653,7 @@ impl Thalamus {
             relation_id: 0,
             offset: snapshot.offset.negated(),
             end_a: snapshot.end_b.clone(),
-            end_b: NeuronStack::new(stripped_a.to_vec()),
+            end_b: NeuronStack::from_slice(stripped_a),
         };
         let closes_cycle = !relation.offset.is_zero()
             && *relation.end_b.last().unwrap() == context.front_top_frame
@@ -1742,8 +1742,8 @@ impl Thalamus {
             Relation {
                 relation_id: 0,
                 offset: snapshot.offset.clone(),
-                end_a: NeuronStack::new(stripped_a.to_vec()),
-                end_b: NeuronStack::new(stripped_b.to_vec()),
+                end_a: NeuronStack::from_slice(stripped_a),
+                end_b: NeuronStack::from_slice(stripped_b),
             }
         }
         else if top_b.phase_id == context.back_phase && top_a.phase_id == context.front_phase {

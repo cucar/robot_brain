@@ -454,18 +454,18 @@ impl Board {
         Some((a_state, b_state))
     }
 
-    /// Capture `(activation_id, neuron_id, kind, observation_id)` for each child before covering.
+    /// Capture `(activation_id, neuron_id, observation_id)` for each child before covering.
     pub(super) fn snapshot_covered_children(
         &self,
         covered_activations: &[(ActivationId, PhaseId, i32)],
-    ) -> Vec<(ActivationId, NeuronId, NeuronKind, Option<ObservationId>)> {
+    ) -> Vec<(ActivationId, NeuronId, Option<ObservationId>)> {
 
         // Read pre-cover metadata from `self.activations` for observation syncing in `Brain`.
         covered_activations
             .iter()
             .filter_map(|&(activation_id, _, _)| {
                 let activation = self.activations.get(&activation_id)?;
-                Some((activation_id, activation.neuron_id, activation.kind, activation.observation_id))
+                Some((activation_id, activation.neuron_id, activation.observation_id))
             })
             .collect()
     }
