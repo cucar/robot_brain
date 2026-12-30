@@ -193,7 +193,12 @@ impl Brain {
 
         // Match and apply the new interneuron over all matching active edges on the board.
         let matching_edge_ids = self.matching_board_edge_ids(relation);
-        self.recognize_edges(&matching_edge_ids, Some(interneuron_id), None)
+        self.recognize_edges(
+            &matching_edge_ids,
+            Some(interneuron_id),
+            crate::recognition::ObservationBatch::default(),
+        )
+        .0
     }
 
     /// Collect active board edge IDs whose top neurons and offset match `relation` in either orientation.

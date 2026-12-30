@@ -8,9 +8,14 @@
 ///   and feeding matches into `Board::elect_new_calls`.
 ///
 /// Files:
-/// - `recognize`: coordinator loop (`recognize_frame`, `recognize_edges`, `match_edges`, `observe_applied_fit`)
+/// - `recognize`: coordinator loop (`recognize_frame`, `recognize_edges`, `match_wave_edges`)
+/// - `observation_batch`: coalesced observation batch flushed once recognition reaches its fixed point
+/// - `types`: plain data structs held by `ObservationBatch`
 /// - `frame_activity`: neurons touched during frame admission and recognition, passed to learning
 mod frame_activity;
+mod observation_batch;
 mod recognize;
+mod types;
 
 pub(crate) use frame_activity::FrameActivity;
+pub(crate) use observation_batch::ObservationBatch;

@@ -111,16 +111,20 @@ pub struct NeuronFacts {
     pub alive: bool,
 }
 
-/// One per-neuron observation update produced by a recognition wave on `Board`.
+/// One per-neuron observation update produced by frame admission and recognition on `Board`.
 #[derive(Clone, Debug)]
 pub enum RecognitionOp {
-    /// Open a new Call's observation on its owning interneuron (missing inner relations filled locally).
-    NewCall {
+    /// Open a new base or Call observation on its owning neuron directly under its final `covered_by`.
+    /// When `is_call` is true, missing inner relations are filled locally before applying `extended_hits`.
+    OpenObservation {
         activation_id: ActivationId,
         phase_id: PhaseId,
+        covered_by: Option<NeuronId>,
         edges: Vec<EdgeSnapshot>,
         absorbed: Vec<EdgeSnapshot>,
         matched_hits: Vec<(RelationId, f32)>,
+        extended_hits: Vec<(RelationId, f32)>,
+        is_call: bool,
     },
     /// Append inner hits, absorbed edges, and consumed-edge drops onto an existing Call observation.
     ExtendCall {
@@ -134,11 +138,9 @@ pub enum RecognitionOp {
         observation_id: ObservationId,
         covering_interneuron_id: NeuronId,
     },
-    /// Attach or update a lifted outside edge snapshot on an existing peer observation.
+    /// Attach or update a lifted or newly arrived outside edge snapshot on an existing peer observation.
     UpdatePeerEdge {
         observation_id: ObservationId,
-        activation_id: ActivationId,
-        phase_id: PhaseId,
         edge: EdgeSnapshot,
     },
 }

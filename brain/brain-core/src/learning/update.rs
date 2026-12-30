@@ -132,7 +132,11 @@ impl Brain {
         if edge_ids.is_empty() {
             return;
         }
-        self.recognize_edges(&edge_ids, Some(interneuron_id), None);
+        self.recognize_edges(
+            &edge_ids,
+            Some(interneuron_id),
+            crate::recognition::ObservationBatch::default(),
+        );
     }
 }
 

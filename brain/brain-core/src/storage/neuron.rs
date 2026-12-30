@@ -288,47 +288,46 @@ impl Neuron {
         self.history.get(idx).filter(|o| o.id == id)
     }
 
-    /// Observe an activation and its edges in this neuron's `H`-bounded history.
-    ///
-    /// - When `observation_id` is `None`: creates a new `Observation` (evicting the oldest if
-    ///   `len >= H`) and returns its assigned `ObservationId`.
-    /// - When `observation_id` is `Some(id)`: merges `edges` into that existing live `Observation`
-    ///   (appending new edges or replacing lifted edges in place) and returns `id`.
-    pub fn observe(
+    /// Open a new observation in this neuron's `H`-bounded history directly under its final `covered_by`,
+    /// evicting the oldest observation when `len >= H`, and return its assigned `ObservationId`.
+    pub fn open_observation(
         &mut self,
-        observation_id: Option<ObservationId>,
         activation_id: ActivationId,
         phase: PhaseId,
+        covered_by: Option<NeuronId>,
         edges: Vec<EdgeSnapshot>,
         absorbed: Vec<EdgeSnapshot>,
         inner: Vec<(RelationId, f32)>,
     ) -> ObservationId {
-        if let Some(id) = observation_id {
-            for snap in edges {
-                self.merge_edge(id, snap);
-            }
-            return id;
-        }
+
+        // Evict the oldest observation when the bounded history ring is full.
         if self.history.len() >= self.h {
-            if let Some(evicted) = self.history.pop_front() {
-                self.unindex_observation(&evicted);
-            }
+            self.evict_oldest_observation();
         }
+
+        // Allocate the next monotonic ID, index the observation under its final `covered_by`, and push it.
         let id = self.next_observation_id;
         self.next_observation_id += 1;
-        let obs = Observation {
+        let observation = Observation {
             id,
             activation_id,
             phase,
-            covered_by: None,
+            covered_by,
             edges,
             absorbed,
             inner,
             rewards: Vec::new(),
         };
-        self.index_observation(&obs);
-        self.history.push_back(obs);
+        self.index_observation(&observation);
+        self.history.push_back(observation);
         id
+    }
+
+    /// Pop and unindex the oldest observation from `self.history`.
+    fn evict_oldest_observation(&mut self) {
+        if let Some(evicted) = self.history.pop_front() {
+            self.unindex_observation(&evicted);
+        }
     }
 
     /// Insert all outside edges of `observation` into `edge_index`.
@@ -553,19 +552,20 @@ impl Neuron {
         }
     }
 
-    /// Merge newly matched inner relation scores into `observation.inner`, upgrading any earlier
+    /// Merge newly matched inner relation scores into `inner`, upgrading any earlier
     /// `0.0` miss placeholder for the same `relation_id` in place.
-    fn merge_observation_inner(observation: &mut Observation, new_inner: &[(RelationId, f32)]) {
+    fn merge_inner_scores(inner: &mut Vec<(RelationId, f32)>, new_inner: &[(RelationId, f32)]) {
+
         // Upgrade existing 0.0 miss placeholders (partial unfolding thread) or append new hits.
         for &(relation_id, score) in new_inner {
-            if let Some(slot) = observation
-                .inner
+            if let Some(entry) = inner
                 .iter_mut()
-                .find(|(slot_relation_id, s)| *slot_relation_id == relation_id && *s == 0.0)
+                .find(|(entry_relation_id, existing_score)| *entry_relation_id == relation_id && *existing_score == 0.0)
             {
-                slot.1 = score;
-            } else {
-                observation.inner.push((relation_id, score));
+                entry.1 = score;
+            }
+            else {
+                inner.push((relation_id, score));
             }
         }
     }
@@ -607,7 +607,7 @@ impl Neuron {
             return;
         };
         let removed_edges = Self::drop_consumed_edges(observation, consumed_edge_ids);
-        Self::merge_observation_inner(observation, new_inner);
+        Self::merge_inner_scores(&mut observation.inner, new_inner);
         observation.absorbed.extend_from_slice(new_absorbed);
 
         // Propagate consumed outside edges and updated inner hits to the lookup indexes.
@@ -630,13 +630,31 @@ impl Neuron {
     }
 
     /// Apply one `RecognitionOp` belonging to this neuron, returning `Some((ActivationId, ObservationId))`
-    /// when a new Call observation was opened.
+    /// when a new observation was opened.
     pub fn apply_recognition_op(&mut self, op: RecognitionOp) -> Option<(ActivationId, ObservationId)> {
 
         // Dispatch the operation variant directly onto this neuron's durable state.
         match op {
-            RecognitionOp::NewCall { activation_id, phase_id, edges, absorbed, matched_hits } => {
-                let observation_id = self.observe_new_call(activation_id, phase_id, edges, absorbed, matched_hits);
+            RecognitionOp::OpenObservation {
+                activation_id,
+                phase_id,
+                covered_by,
+                edges,
+                absorbed,
+                matched_hits,
+                extended_hits,
+                is_call,
+            } => {
+                let observation_id = self.open_recognition_observation(
+                    activation_id,
+                    phase_id,
+                    covered_by,
+                    edges,
+                    absorbed,
+                    matched_hits,
+                    extended_hits,
+                    is_call,
+                );
                 Some((activation_id, observation_id))
             }
             RecognitionOp::ExtendCall { observation_id, inner, absorbed, consumed_edge_ids } => {
@@ -647,26 +665,38 @@ impl Neuron {
                 self.set_covered_by(observation_id, covering_interneuron_id);
                 None
             }
-            RecognitionOp::UpdatePeerEdge { observation_id, activation_id, phase_id, edge } => {
-                self.observe(Some(observation_id), activation_id, phase_id, vec![edge], Vec::new(), Vec::new());
+            RecognitionOp::UpdatePeerEdge { observation_id, edge } => {
+                self.merge_edge(observation_id, edge);
                 None
             }
         }
     }
 
-    /// Open a brand-new Call observation, appending `(missed_relation_id, 0.0)` entries locally from `self.function`.
-    fn observe_new_call(
+    /// Open a newly admitted base or Call observation, filling missed Call relations before merging
+    /// any same-frame extension hits.
+    fn open_recognition_observation(
         &mut self,
         activation_id: ActivationId,
         phase_id: PhaseId,
+        covered_by: Option<NeuronId>,
         edges: Vec<EdgeSnapshot>,
         absorbed: Vec<EdgeSnapshot>,
         matched_hits: Vec<(RelationId, f32)>,
+        extended_hits: Vec<(RelationId, f32)>,
+        is_call: bool,
     ) -> ObservationId {
 
-        // Complete the inner score list with `0.0` misses from `self.function`, then admit the observation.
-        let inner = self.complete_new_call_inner(matched_hits);
-        self.observe(None, activation_id, phase_id, edges, absorbed, inner)
+        // Base activations carry no inner relation scores or absorbed edges.
+        if !is_call {
+            return self.open_observation(activation_id, phase_id, covered_by, edges, Vec::new(), Vec::new());
+        }
+
+        // Complete initial Call hits with `0.0` misses, then apply any same-frame extension hits.
+        let mut inner = self.complete_new_call_inner(matched_hits);
+        if !extended_hits.is_empty() {
+            Self::merge_inner_scores(&mut inner, &extended_hits);
+        }
+        self.open_observation(activation_id, phase_id, covered_by, edges, absorbed, inner)
     }
 
     /// Append `(relation_id, 0.0)` for every relation of `self.function` not hit by `matched_hits`.

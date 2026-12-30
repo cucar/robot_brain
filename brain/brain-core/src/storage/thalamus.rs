@@ -11,7 +11,7 @@ use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use super::region::Region;
-use crate::core::{EdgeSnapshot, Offset};
+use crate::core::Offset;
 use crate::dictionary::{Function, Relation};
 use crate::storage::{
     Neuron, NeuronFacts, OutcomeTally, OutcomeWrite, RecognitionOp, Registry,
@@ -498,20 +498,8 @@ impl Thalamus {
 
     // ── Batch operations ────────────────────────────────────────────────────
 
-    /// Hand a batch of observations `(neuron_id, (observation_id, activation_id, phase, edges))` to
-    /// their owning neurons in parallel, returning `(activation_id, ObservationId)` for each one.
-    pub fn observe(
-        &mut self,
-        observations: Vec<(NeuronId, (Option<ObservationId>, ActivationId, PhaseId, Vec<EdgeSnapshot>))>,
-    ) -> Vec<(ActivationId, ObservationId)> {
-        self.dispatch(observations, |n, (observation_id, activation_id, phase, edges)| {
-            let id = n.observe(observation_id, activation_id, phase, edges, Vec::new(), Vec::new());
-            (activation_id, id)
-        })
-    }
-
-    /// Apply a recognition wave's `(neuron_id, RecognitionOp)` updates in one parallelizable batch,
-    /// preserving exact per-neuron operation order and returning `(ActivationId, ObservationId)` for new Calls.
+    /// Apply a frame's coalesced `(neuron_id, RecognitionOp)` updates in one parallelizable batch,
+    /// preserving exact per-neuron operation order and returning `(ActivationId, ObservationId)` for new observations.
     pub fn apply_recognition_batch(
         &mut self,
         ops: Vec<(NeuronId, RecognitionOp)>,
