@@ -1,10 +1,9 @@
 /// Learning coordinator on `Brain`: `learn_frame`, `update_functions`, `create_functions`, and
-/// `Brain`-side helpers driving the `Thalamus` learning passes (`leave`, `cut_split`, `inline_merge`,
-/// `join`, and `create`).
+/// `Brain`-side helpers driving the consolidated `Thalamus` learning passes.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::types::Group;
+use super::types::{Group, JoinCandidate};
 use crate::board::Edge;
 use crate::brain::Brain;
 use crate::dictionary::Relation;
@@ -23,36 +22,52 @@ impl Brain {
         self.last_stats.levels += self.create_functions();
     }
 
-    /// Update existing functions in four ordered passes through `Thalamus`:
-    /// 1. `Leave`: drop weak end/cycle relations or retire sole relations with low support.
-    /// 2. `Cut-Split`: split open threads at failing interior relations.
-    /// 3. `Inline-Merge`: splice 100%-covered child threads into their sole top-level parent.
-    /// 4. `Join`: extend recognized open threads by one relation or close them into cycles.
+    /// Update existing functions via one consolidated 2-hop parallel scan followed by four ordered
+    /// commit passes (`Leave`, `Cut-Split`, `Inline-Merge`, `Join`), falling back to fresh scans on
+    /// downstream passes only on the rare frames where an earlier pass actually mutates state.
     fn update_functions(
         &mut self,
         frame_activated_neuron_ids: &FxHashSet<NeuronId>,
         recognized_interneuron_ids: &FxHashSet<NeuronId>,
     ) {
 
-        // Collect candidate interneurons (`recognized ∪ used_by(frame_activated)`).
+        // Collect candidate interneurons (`recognized ∪ used_by(frame_activated)`) and run the 2-hop scan.
         let candidates = self
             .thalamus
             .collect_update_candidates(frame_activated_neuron_ids, recognized_interneuron_ids);
+        let plan = self.thalamus.scan_update_plan(&candidates, recognized_interneuron_ids);
 
-        // Pass 1 (`Leave`): prune weak relations and retire emptied functions.
-        let leave_effects = self.thalamus.run_leave_pass(&candidates);
+        // Pass 1 (`Leave`): commit weak relation drops and retire emptied functions from the scan plan.
+        let leave_effects = self.thalamus.commit_leave_pass(&plan);
+        let leave_mutated = !leave_effects.mutated.is_empty();
         self.apply_update_pass_effects(leave_effects);
 
-        // Pass 2 (`Cut-Split`): split open threads at failing interior relations within neuron budget.
+        // Pass 2 (`Cut-Split`): reuse the scan plan when `Leave` made no mutations; rescan freshly otherwise.
         let remaining_budget = self.max_neurons.saturating_sub(self.alive);
-        let split_effects = self.thalamus.run_cut_split_pass(&candidates, self.h, remaining_budget);
+        let split_effects = if leave_mutated {
+            self.thalamus.run_cut_split_pass(&candidates, self.h, remaining_budget)
+        }
+        else {
+            self.thalamus.commit_cut_split_from_plan(&plan, &candidates, self.h, remaining_budget)
+        };
+        let split_mutated = !split_effects.mutated.is_empty();
         self.apply_update_pass_effects(split_effects);
 
-        // Pass 3 (`Inline-Merge`): collapse 100%-covered child threads into their sole parent and splice `Board`.
-        self.run_inline_merge_pass(&candidates);
+        // Pass 3 (`Inline-Merge`): reuse the scan plan when Passes 1–2 made no mutations; rescan otherwise.
+        let merge_mutated = if leave_mutated || split_mutated {
+            self.run_inline_merge_pass(&candidates, 0)
+        }
+        else {
+            self.run_inline_merge_from_plan(&plan.inline_merge_candidates, &candidates)
+        };
 
-        // Pass 4 (`Join`): extend recognized open threads and immediately recognize any grown function.
-        self.run_join_pass(recognized_interneuron_ids);
+        // Pass 4 (`Join`): reuse the scan plan when Passes 1–3 made no mutations; rescan otherwise.
+        if leave_mutated || split_mutated || merge_mutated {
+            self.run_join_pass(recognized_interneuron_ids);
+        }
+        else {
+            self.run_join_from_plan(plan.join_candidates, recognized_interneuron_ids);
+        }
     }
 
     /// Apply neuron count, board match refresh, and decommission ledger updates from a `Thalamus` pass.
@@ -81,16 +96,33 @@ impl Brain {
         }
     }
 
-    /// Drive `Inline-Merge` through `Thalamus::run_inline_merge_step`, applying board splices and
-    /// immediate recognition only when a child actually merges into its sole parent.
-    fn run_inline_merge_pass(&mut self, candidates: &[NeuronId]) {
+    /// Drive `Inline-Merge` starting from Hop 1's precomputed candidates, returning `true` if any merge fired.
+    fn run_inline_merge_from_plan(
+        &mut self,
+        precomputed: &[(usize, NeuronId, NeuronId)],
+        candidates: &[NeuronId],
+    ) -> bool {
 
-        // Advance through `candidates` in coarse steps; returns immediately after 1 call when no merges fire.
-        let mut cursor = 0usize;
+        // Fast path: skip immediately when Hop 1 found no 100%-covered child threads.
+        let Some((next_cursor, event)) = self.thalamus.run_inline_merge_step_from_plan(precomputed) else {
+            return false;
+        };
+        self.apply_inline_merge_event(event);
+        self.run_inline_merge_pass(candidates, next_cursor);
+        true
+    }
+
+    /// Drive `Inline-Merge` freshly from `start_cursor`, returning `true` if at least one merge fired.
+    fn run_inline_merge_pass(&mut self, candidates: &[NeuronId], mut cursor: usize) -> bool {
+
+        // Advance through `candidates` in coarse steps; returns immediately when no merges fire.
+        let mut mutated = false;
         while let Some((next_cursor, event)) = self.thalamus.run_inline_merge_step(candidates, cursor) {
             self.apply_inline_merge_event(event);
             cursor = next_cursor;
+            mutated = true;
         }
+        mutated
     }
 
     /// Apply one `InlineMergeEvent` to `Board`, refresh affected edge matches, queue the retired child,
@@ -118,15 +150,41 @@ impl Brain {
         self.recognize_interneuron(event.parent_id);
     }
 
-    /// Drive Thread `Join` through `Thalamus::run_join_step`, refreshing and immediately recognizing
-    /// any interneuron whose function grew on this frame.
-    fn run_join_pass(&mut self, recognized_interneuron_ids: &FxHashSet<NeuronId>) {
+    /// Drive Thread `Join` starting from Hop 1's precomputed positive-gain survivors (zero extra hops
+    /// when no Join fires; resumes fresh parallel scanning on remaining recognized interneurons after a Join).
+    fn run_join_from_plan(
+        &mut self,
+        precomputed: Vec<(NeuronId, Vec<(JoinCandidate, f32)>)>,
+        recognized_interneuron_ids: &FxHashSet<NeuronId>,
+    ) {
 
-        // Sort recognized interneurons deterministically and advance through coarse `Thalamus` join steps.
+        // Fast path: skip sorting and scanning when Hop 1 found no positive-gain Join candidates.
+        if precomputed.is_empty() { return; }
         let mut join_candidates: Vec<NeuronId> = recognized_interneuron_ids.iter().copied().collect();
         join_candidates.sort_unstable();
-        let mut cursor = 0usize;
-        while let Some((next_cursor, interneuron_id)) = self.thalamus.run_join_step(&join_candidates, cursor) {
+        let Some((next_cursor, interneuron_id)) = self.thalamus.run_join_step_from_plan(precomputed, &join_candidates)
+        else {
+            return;
+        };
+        self.refresh_interneuron_edge_matches(interneuron_id);
+        self.recognize_interneuron(interneuron_id);
+        self.run_join_from_cursor(&join_candidates, next_cursor);
+    }
+
+    /// Drive Thread `Join` freshly across all `recognized_interneuron_ids` (used when Passes 1–3 mutated).
+    fn run_join_pass(&mut self, recognized_interneuron_ids: &FxHashSet<NeuronId>) {
+
+        // Sort recognized interneurons deterministically and scan from cursor 0.
+        let mut join_candidates: Vec<NeuronId> = recognized_interneuron_ids.iter().copied().collect();
+        join_candidates.sort_unstable();
+        self.run_join_from_cursor(&join_candidates, 0);
+    }
+
+    /// Advance fresh Thread `Join` steps from `cursor`, refreshing and recognizing every grown function.
+    fn run_join_from_cursor(&mut self, join_candidates: &[NeuronId], mut cursor: usize) {
+
+        // Step through `Thalamus::run_join_step` until no further recognized interneuron joins.
+        while let Some((next_cursor, interneuron_id)) = self.thalamus.run_join_step(join_candidates, cursor) {
             self.refresh_interneuron_edge_matches(interneuron_id);
             self.recognize_interneuron(interneuron_id);
             cursor = next_cursor;
@@ -164,22 +222,22 @@ impl Brain {
         waves_run
     }
 
-    /// Run a single creation wave: collect qualifying standing edge groups once via `Thalamus`, then
-    /// repeatedly ask `Thalamus` for the strongest survivor, create the 1-relation interneuron, cover
-    /// it on `Board`, and prune newly covered edges. Returns `true` if at least one function was added.
+    /// Run a single creation wave: group uncovered standing board edges directly on `Board`, then
+    /// repeatedly ask `Thalamus` for the strongest survivor in one parallel support hop, create the
+    /// 1-relation interneuron, cover it on `Board`, and prune newly covered edges.
     fn run_create_wave(&mut self) -> bool {
 
         // Bail out immediately if the neuron budget is already full.
         if self.alive >= self.max_neurons { return false; }
 
-        // Collect qualifying standing edge groups in one batch bound check and track Calls created in this wave.
+        // Group uncovered standing board edges directly without a separate upper-bound round-trip.
         let mut groups = self.collect_wave_candidate_groups();
         let mut created_in_wave: FxHashSet<ActivationId> = FxHashSet::default();
 
         // Repeatedly pick and instantiate the strongest surviving peer until none remain.
         while !groups.is_empty() && self.alive < self.max_neurons {
 
-            // Ask `Thalamus` for the single strongest surviving group and prune permanently disqualified peers.
+            // Ask `Thalamus` for the single strongest surviving group in one parallel hop.
             let Some(relation_template) = self.thalamus.pick_create_winner(&mut groups) else { break; };
 
             // Create the new 1-relation interneuron inside `Thalamus` and immediately cover its board edges.
@@ -196,19 +254,13 @@ impl Brain {
         !created_in_wave.is_empty()
     }
 
-    /// Collect all uncovered standing board edges and batch-filter their `edge_index` upper bounds
-    /// (`>= 3`) through `Thalamus`, grouping qualifying edges by exact structural `Relation`.
+    /// Collect all uncovered standing board edges and group them directly by exact structural `Relation`.
     fn collect_wave_candidate_groups(&self) -> Vec<Group> {
 
-        // Gather all uncovered standing board edges and batch-check their O(1) upper bounds without cloning offsets.
-        let candidates = self.collect_uncovered_standing_edges();
-        if candidates.is_empty() { return Vec::new(); }
-        let qualifies = self.thalamus.filter_create_edge_bounds(&candidates);
-
-        // Group only edges that passed the `>= 3` upper bound into structural `Relation` groups.
+        // Group all uncovered standing edges on `Board`; `pick_create_winner` filters bounds and scores in 1 hop.
         let mut groups: FxHashMap<Relation, (Vec<EdgeId>, bool)> = FxHashMap::default();
-        for (index, edge) in candidates.into_iter().enumerate() {
-            if !qualifies[index] { continue; }
+        for edge in self.board.edges.values() {
+            if !self.is_standing_edge_uncovered(edge) { continue; }
             let relation = Self::build_relation_from_edge(edge);
             let same_channel = self.has_same_channel(edge.top_a().neuron_id, edge.top_b().neuron_id);
             groups
@@ -224,24 +276,17 @@ impl Brain {
             .collect()
     }
 
-    /// Collect every standing board edge whose top activations are both alive and uncovered.
-    fn collect_uncovered_standing_edges(&self) -> Vec<&Edge> {
+    /// Whether both top activations of `edge` exist on `Board` and are currently uncovered.
+    fn is_standing_edge_uncovered(&self, edge: &Edge) -> bool {
 
-        // Scan active board edges once and keep only uncovered pairs.
-        let mut edges = Vec::new();
-        for edge in self.board.edges.values() {
-            let top_a = edge.top_a();
-            let top_b = edge.top_b();
-            let (Some(activation_a), Some(activation_b)) = (
-                self.board.activation(top_a.activation_id),
-                self.board.activation(top_b.activation_id),
-            ) else {
-                continue;
-            };
-            if activation_a.covered_by.is_some() || activation_b.covered_by.is_some() { continue; }
-            edges.push(edge);
-        }
-        edges
+        // Require both top activations to be alive on `Board` with `covered_by == None`.
+        let (Some(activation_a), Some(activation_b)) = (
+            self.board.activation(edge.top_a().activation_id),
+            self.board.activation(edge.top_b().activation_id),
+        ) else {
+            return false;
+        };
+        activation_a.covered_by.is_none() && activation_b.covered_by.is_none()
     }
 
     /// Whether both top neurons of an edge belong to the same declared channel.

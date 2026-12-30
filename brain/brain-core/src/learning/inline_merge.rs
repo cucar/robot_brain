@@ -1,6 +1,11 @@
 /// Learning Update Pass 3 — Symmetric `Inline-Merge`:
 /// Collapses a redundant open-thread child whose entire `H` history is 100% covered by its sole
 /// top-level (`depth == 0`) parent into that parent, splicing definitions, histories, and live `Board` Calls.
+///
+/// Parallel 1-hop flow across `Region -> Column`:
+/// - Hop 1 (`collect_inline_merge_candidates`): living candidate interneurons check locally inside
+///   their owning columns whether 100% of their history is covered by a sole `depth == 0` parent.
+/// - Commit: verifies parent splice direction and executes the first valid merge in candidate order.
 
 use std::collections::VecDeque;
 
@@ -11,30 +16,70 @@ use crate::storage::{InlineMergeEvent, Neuron, Thalamus};
 use crate::types::*;
 
 impl Thalamus {
-    /// Scan `candidates[start_cursor..]` for the next eligible `Inline-Merge`, applying all `Thalamus`
-    /// function/history/index rewrites and returning `(next_cursor, InlineMergeEvent)` for `Board` sync.
+    /// Execute the first eligible `Inline-Merge` directly from Hop 1's precomputed
+    /// `(candidate_offset, child_id, parent_id)` list (zero extra hops when no earlier pass mutated).
+    pub(crate) fn run_inline_merge_step_from_plan(
+        &mut self,
+        precomputed: &[(usize, NeuronId, NeuronId)],
+    ) -> Option<(usize, InlineMergeEvent)> {
+
+        // Return immediately on the first precomputed child whose parent splice is valid.
+        for &(offset, child_id, parent_id) in precomputed {
+            if let Some(event) = self.try_inline_merge_child(child_id, parent_id) {
+                return Some((offset + 1, event));
+            }
+        }
+        None
+    }
+
+    /// Scan `candidates[start_cursor..]` in parallel for the next eligible `Inline-Merge`, applying
+    /// `Thalamus` function/history/index rewrites and returning `(next_cursor, InlineMergeEvent)` for `Board` sync.
     pub(crate) fn run_inline_merge_step(
         &mut self,
         candidates: &[NeuronId],
         start_cursor: usize,
     ) -> Option<(usize, InlineMergeEvent)> {
 
-        // Return immediately on the first candidate that inline-merges so `Brain` updates `Board` and recognizes parent.
-        for (offset, &child_id) in candidates.get(start_cursor..)?.iter().enumerate() {
-            if let Some(event) = self.try_inline_merge_child(child_id) {
+        // Hop 1: filter `candidates[start_cursor..]` in parallel for children 100% covered by a sole parent.
+        let slice = candidates.get(start_cursor..)?;
+        let eligible = self.collect_inline_merge_candidates(slice);
+
+        // Return immediately on the first eligible child whose parent splice is valid.
+        for (offset, child_id, parent_id) in eligible {
+            if let Some(event) = self.try_inline_merge_child(child_id, parent_id) {
                 return Some((start_cursor + offset + 1, event));
             }
         }
         None
     }
 
+    /// Hop 1: dispatch `neuron.sole_inline_merge_parent()` across living `candidates` in parallel.
+    fn collect_inline_merge_candidates(&self, candidates: &[NeuronId]) -> Vec<(usize, NeuronId, NeuronId)> {
+
+        // Build one read-only task per living candidate preserving its slice offset.
+        let tasks: Vec<(NeuronId, usize)> = candidates
+            .iter()
+            .enumerate()
+            .filter(|&(_, &child_id)| self.registry.is_alive(child_id) && self.neuron(child_id).is_some())
+            .map(|(offset, &child_id)| (child_id, offset))
+            .collect();
+        self.dispatch_read(tasks, |neuron, offset| {
+            neuron
+                .sole_inline_merge_parent()
+                .map(|parent_id| (offset, neuron.id, parent_id))
+        })
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
     /// Collapse redundant open-thread child `child_id` into its sole top-level parent `parent_id`
     /// inside `Thalamus`, returning `Some(InlineMergeEvent)` for `Board` splicing when merged.
-    fn try_inline_merge_child(&mut self, child_id: NeuronId) -> Option<InlineMergeEvent> {
+    fn try_inline_merge_child(&mut self, child_id: NeuronId, parent_id: NeuronId) -> Option<InlineMergeEvent> {
 
-        // Validate sole-parent inline-merge preconditions and resolve the splice phase and direction.
-        let (child_def, parent_id, parent_def, phase_number, reverse_child) =
-            self.resolve_inline_merge_plan(child_id)?;
+        // Validate parent preconditions and resolve the splice phase and direction.
+        let (child_def, parent_def, phase_number, reverse_child) =
+            self.resolve_inline_merge_plan(child_id, parent_id)?;
 
         // Allocate fresh parent phases/relations and splice `child_def` into `parent_def`.
         let old_parent_refs = self.definition_references(parent_id);
@@ -65,15 +110,19 @@ impl Thalamus {
         })
     }
 
-    /// Verify all inline-merge preconditions for `child_id` and return
-    /// `(child_def, parent_id, parent_def, phase_number, reverse_child)` if eligible.
-    fn resolve_inline_merge_plan(&self, child_id: NeuronId) -> Option<(Function, NeuronId, Function, usize, bool)> {
+    /// Verify parent splice preconditions for `child_id -> parent_id` and return
+    /// `(child_def, parent_def, phase_number, reverse_child)` if eligible.
+    fn resolve_inline_merge_plan(
+        &self,
+        child_id: NeuronId,
+        parent_id: NeuronId,
+    ) -> Option<(Function, Function, usize, bool)> {
 
-        // Require a living sole top-level parent with a non-empty function.
-        let (child_def, parent_id) = self.sole_inline_merge_parent(child_id)?;
+        // Require a living parent and non-empty child/parent definitions.
         if !self.registry.is_alive(parent_id) { return None; }
+        let child_def = self.def_of(child_id)?.clone();
         let parent_def = self.def_of(parent_id)?.clone();
-        if parent_def.is_empty() { return None; }
+        if child_def.is_empty() || parent_def.is_empty() { return None; }
 
         // Require `parent_def` to mention `child_id` at exactly one phase and only at its open ends.
         let child_phases: Vec<usize> = (0..parent_def.bead_count())
@@ -82,30 +131,7 @@ impl Thalamus {
         if child_phases.len() != 1 { return None; }
         let phase_number = child_phases[0];
         let reverse_child = Self::inline_splice_direction(&parent_def, &child_def, phase_number)?;
-        Some((child_def, parent_id, parent_def, phase_number, reverse_child))
-    }
-
-    /// Return `(child_def, parent_id)` when `child_id` is a living open thread whose history is
-    /// 100% covered by its sole top-level (`depth == 0`) parent.
-    fn sole_inline_merge_parent(&self, child_id: NeuronId) -> Option<(Function, NeuronId)> {
-
-        // Require a living open-thread interneuron with non-empty history.
-        if !self.registry.is_alive(child_id) { return None; }
-        let child_neuron = self.neuron(child_id)?;
-        let child_def = child_neuron.function.as_ref()?;
-        if child_def.is_cycle || child_def.is_empty() || child_neuron.history.is_empty() { return None; }
-
-        // Confirm every historical Call is covered by `first_parent` and no other `depth == 0` parent exists.
-        let first_parent = child_neuron.history.front()?.covered_by?;
-        if !child_neuron.history.iter().all(|row| row.covered_by == Some(first_parent)) { return None; }
-        let top_parents: Vec<NeuronId> = child_neuron
-            .used_by
-            .iter()
-            .filter(|&&(_, depth)| depth == 0)
-            .map(|&(parent_id, _)| parent_id)
-            .collect();
-        if top_parents.len() != 1 || top_parents[0] != first_parent { return None; }
-        Some((child_def.clone(), first_parent))
+        Some((child_def, parent_def, phase_number, reverse_child))
     }
 
     /// Decide whether `child_def` splices forward (`false`) or reversed (`true`) into `parent_def` at `phase_number`,

@@ -2,6 +2,14 @@
 /// Extends recognized open-thread functions by one outside relation at either open end (via
 /// `Neuron.edge_index` O(1)-pruned partitions) or closes them into cycles via self-neighbor or
 /// absorbed closing edges passing cycle-closing guards.
+///
+/// Parallel 1-hop flow across `Region -> Column`:
+/// - Hop 1 (`score_join_candidates_batch`): each living recognized open-thread interneuron evaluates
+///   eligibility, collects outside/absorbed candidates, and scores all candidates locally inside its
+///   own column, returning only positive-gain candidates.
+/// - Filter & Commit: checks `used_by` ancestors and `function_index` uniqueness only for the rare
+///   interneurons with positive-gain survivors, installs the first winning Join in candidate order,
+///   and returns so `Brain` can refresh and recognize it on `Board`.
 
 use std::collections::VecDeque;
 
@@ -14,46 +22,82 @@ use crate::storage::{Neuron, Observation, Thalamus};
 use crate::types::*;
 
 impl Thalamus {
-    /// Scan `candidates[start_cursor..]` for the next winning Thread `Join`, installing it in `Thalamus`
-    /// and returning `(next_cursor, interneuron_id)` so `Brain` can refresh and recognize it on `Board`.
+    /// Install the first winning Thread `Join` directly from Hop 1's precomputed positive-gain
+    /// candidates (zero extra hops when no earlier pass mutated), returning `(next_cursor, interneuron_id)`
+    /// into `join_candidates` so `Brain` can refresh, recognize, and resume fresh scanning on the tail.
+    pub(crate) fn run_join_step_from_plan(
+        &mut self,
+        precomputed: Vec<(NeuronId, Vec<(JoinCandidate, f32)>)>,
+        join_candidates: &[NeuronId],
+    ) -> Option<(usize, NeuronId)> {
+
+        // Return immediately on the first precomputed interneuron whose survivors produce a valid winner.
+        for (interneuron_id, scored_candidates) in precomputed {
+            let Some(winner) = self.pick_valid_join_winner(interneuron_id, scored_candidates) else {
+                continue;
+            };
+            let old_def = self.def_of(interneuron_id)?.clone();
+            self.apply_join_winner(interneuron_id, &old_def, winner);
+            let next_cursor = join_candidates.binary_search(&interneuron_id).map_or(join_candidates.len(), |pos| pos + 1);
+            return Some((next_cursor, interneuron_id));
+        }
+        None
+    }
+
+    /// Scan `candidates[start_cursor..]` in parallel for the next winning Thread `Join`, installing
+    /// it in `Thalamus` and returning `(next_cursor, interneuron_id)` so `Brain` can refresh and
+    /// recognize it on `Board`.
     pub(crate) fn run_join_step(
         &mut self,
         candidates: &[NeuronId],
         start_cursor: usize,
     ) -> Option<(usize, NeuronId)> {
 
-        // Return immediately on the first interneuron that joins so `Brain` refreshes and recognizes it on `Board`.
-        for (offset, &interneuron_id) in candidates.get(start_cursor..)?.iter().enumerate() {
-            if self.try_join_interneuron(interneuron_id) {
-                return Some((start_cursor + offset + 1, interneuron_id));
-            }
+        // Hop 1: collect and score positive-gain Join candidates locally inside each owning column.
+        let slice = candidates.get(start_cursor..)?;
+        let scored_neurons = self.score_join_candidates_batch(slice);
+
+        // Return immediately on the first interneuron whose surviving candidates produce a valid winner.
+        for (offset, interneuron_id, scored_candidates) in scored_neurons {
+            let Some(winner) = self.pick_valid_join_winner(interneuron_id, scored_candidates) else {
+                continue;
+            };
+            let old_def = self.def_of(interneuron_id)?.clone();
+            self.apply_join_winner(interneuron_id, &old_def, winner);
+            return Some((start_cursor + offset + 1, interneuron_id));
         }
         None
     }
 
-    /// Attempt to extend `interneuron_id` by one relation on either open end (or close a cycle):
-    /// returns `true` when a winning `JoinCandidate` was installed onto `interneuron_id.function`.
-    fn try_join_interneuron(&mut self, interneuron_id: NeuronId) -> bool {
+    /// Hop 1: dispatch local Join eligibility, candidate collection, and scoring across living `candidates`.
+    fn score_join_candidates_batch(
+        &self,
+        candidates: &[NeuronId],
+    ) -> Vec<(usize, NeuronId, Vec<(JoinCandidate, f32)>)> {
 
-        // Skip dead interneurons before searching for a Join candidate.
-        if !self.registry.is_alive(interneuron_id) { return false; }
-
-        // Collect and score all Join candidates via `edge_index`.
-        let Some((winner, old_def)) = self.find_winning_join_candidate(interneuron_id) else { return false; };
-
-        // Install the winning relation onto `function` and synchronize reverse indexes.
-        self.apply_join_winner(interneuron_id, &old_def, winner);
-        true
+        // Build one read-only task per living candidate preserving its slice offset.
+        let tasks: Vec<(NeuronId, usize)> = candidates
+            .iter()
+            .enumerate()
+            .filter(|&(_, &interneuron_id)| self.registry.is_alive(interneuron_id) && self.neuron(interneuron_id).is_some())
+            .map(|(offset, &interneuron_id)| (interneuron_id, offset))
+            .collect();
+        self.dispatch_read(tasks, |neuron, offset| {
+            let scored = Self::score_join_candidates_for_neuron(neuron);
+            (!scored.is_empty()).then_some((offset, neuron.id, scored))
+        })
+        .into_iter()
+        .flatten()
+        .collect()
     }
 
-    /// Find the highest-gain `JoinCandidate` for `interneuron_id` (along with a clone of its
-    /// current `Function` only when a candidate wins), borrowing `neuron` immutably with zero clones.
-    fn find_winning_join_candidate(&self, interneuron_id: NeuronId) -> Option<(JoinCandidate, Function)> {
+    /// Collect and locally score all positive-gain `JoinCandidate`s for one open-thread `neuron`
+    /// inside its own column (zero cross-neuron reads).
+    pub(super) fn score_join_candidates_for_neuron(neuron: &Neuron) -> Vec<(JoinCandidate, f32)> {
 
-        // Require a living open-thread interneuron with at least one recorded Call observation.
-        let neuron = self.neuron(interneuron_id)?;
-        let definition = neuron.function.as_ref()?;
-        if definition.is_cycle || definition.is_empty() || neuron.history.is_empty() { return None; }
+        // Require an open-thread interneuron with at least one recorded Call observation.
+        let Some(definition) = neuron.function.as_ref() else { return Vec::new(); };
+        if definition.is_cycle || definition.is_empty() || neuron.history.is_empty() { return Vec::new(); }
 
         // Compute eligibility first so interneurons that cannot achieve positive gain skip candidate collection.
         let eligibility = Self::collect_join_eligibility(neuron, definition);
@@ -61,11 +105,10 @@ impl Thalamus {
         let allow_back = Self::can_join_gain_be_positive(eligibility.back_uncovered.len(), eligibility.back_total);
         let allow_absorbed = definition.bead_count() >= 3
             && Self::can_join_gain_be_positive(eligibility.both_uncovered_count, eligibility.both_total);
-        if !allow_front && !allow_back && !allow_absorbed { return None; }
+        if !allow_front && !allow_back && !allow_absorbed { return Vec::new(); }
 
-        // Collect all unique structural Join candidates for the ends that can still achieve positive gain.
-        let candidates = self.collect_join_candidates(
-            interneuron_id,
+        // Collect all unique structural Join candidates and keep only those with strictly positive local gain.
+        let candidates = Self::collect_join_candidates(
             neuron,
             definition,
             &eligibility,
@@ -73,11 +116,26 @@ impl Thalamus {
             allow_back,
             allow_absorbed,
         );
-        if candidates.is_empty() { return None; }
+        Self::filter_positive_join_candidates(neuron, definition, &eligibility, candidates)
+    }
 
-        // Score every candidate and clone `definition` only when a candidate actually wins.
-        let winner = self.pick_best_join_candidate(interneuron_id, neuron, definition, &eligibility, candidates)?;
-        Some((winner, definition.clone()))
+    /// Score collected `JoinCandidate`s locally on `neuron`, keeping only positive-gain survivors in order.
+    fn filter_positive_join_candidates(
+        neuron: &Neuron,
+        definition: &Function,
+        eligibility: &JoinEligibility,
+        candidates: Vec<JoinCandidate>,
+    ) -> Vec<(JoinCandidate, f32)> {
+
+        // Score every structural candidate locally via `edge_index` or `observation.absorbed`.
+        let mut positive = Vec::new();
+        for candidate in candidates {
+            let Some(gain) = Self::score_join_candidate_local(neuron, definition, eligibility, &candidate) else {
+                continue;
+            };
+            positive.push((candidate, gain));
+        }
+        positive
     }
 
     /// Precompute front, back, and combined observation eligibility counts and uncovered sets
@@ -150,13 +208,11 @@ impl Thalamus {
         (2 * uncovered_count) as f32 - (total_count as f32) - 1.0 > FLOAT_EPS
     }
 
-    /// Collect unique structural `Join` candidates:
+    /// Collect unique structural `Join` candidates locally from `neuron`:
     /// - Outside candidates directly from O(1)-pruned uncovered `neuron.edge_index` partitions (sorted
     ///   back into chronological `(observation_id, edge_pos)` order for exact tie-breaking).
     /// - Absorbed cycle-closing candidates from uncovered rows in `neuron.history`.
     fn collect_join_candidates(
-        &self,
-        interneuron_id: NeuronId,
         neuron: &Neuron,
         definition: &Function,
         eligibility: &JoinEligibility,
@@ -165,15 +221,9 @@ impl Thalamus {
         allow_absorbed: bool,
     ) -> Vec<JoinCandidate> {
 
-        // Precompute end metadata, thread offset sum, and ancestor set from `used_by` once.
-        let ancestor_neuron_ids = if allow_front || allow_back {
-            self.collect_ancestor_neurons(interneuron_id)
-        }
-        else {
-            FxHashSet::default()
-        };
+        // Precompute end metadata and thread offset sum once.
         let mut context = JoinCollectionContext {
-            interneuron_id,
+            interneuron_id: neuron.id,
             definition,
             front_phase: *definition.phases.front().unwrap(),
             back_phase: *definition.phases.back().unwrap(),
@@ -184,7 +234,6 @@ impl Thalamus {
             thread_offset_sum: definition.relations.iter().fold(Offset::zero(), |acc, r| acc.plus(&r.offset)),
             allow_front,
             allow_back,
-            ancestor_neuron_ids,
             seen_keys: FxHashSet::default(),
             candidates: Vec::new(),
         };
@@ -203,39 +252,6 @@ impl Thalamus {
             Self::collect_outside_candidates_from_refs(neuron, &edge_refs, &mut context);
         }
         context.candidates
-    }
-
-    /// Walk upward through `Neuron.used_by` from `interneuron_id` to collect all ancestor
-    /// interneuron IDs whose definitions directly or transitively reference `interneuron_id`.
-    fn collect_ancestor_neurons(&self, interneuron_id: NeuronId) -> FxHashSet<NeuronId> {
-
-        // Fast path: when no living function references `interneuron_id`, it has no ancestors.
-        let mut ancestors = FxHashSet::default();
-        let Some(start_neuron) = self.neuron(interneuron_id) else { return ancestors; };
-        if start_neuron.used_by.is_empty() { return ancestors; }
-
-        // Traverse upward through `used_by` back-references to collect every ancestor neuron ID.
-        let mut stack: Vec<NeuronId> = vec![interneuron_id];
-        while let Some(current_id) = stack.pop() {
-            let Some(neuron) = self.neuron(current_id) else { continue; };
-            Self::push_unseen_parents(&neuron.used_by, &mut ancestors, &mut stack);
-        }
-        ancestors
-    }
-
-    /// Record any unseen `used_by` parent IDs into `ancestors` and queue them onto `stack`.
-    fn push_unseen_parents(
-        used_by: &[(NeuronId, u32)],
-        ancestors: &mut FxHashSet<NeuronId>,
-        stack: &mut Vec<NeuronId>,
-    ) {
-
-        // Insert each newly discovered parent once so shared DAG branches are visited at most once.
-        for &(parent_id, _) in used_by {
-            if ancestors.insert(parent_id) {
-                stack.push(parent_id);
-            }
-        }
     }
 
     /// Gather `(observation_id, edge_pos)` references from uncovered `neuron.edge_index` partitions
@@ -373,16 +389,15 @@ impl Thalamus {
             return;
         }
 
-        // Reject far stacks containing `interneuron_id` deeper or referencing it as an ancestor (prevents cycles).
-        let mentions_self = snapshot.end_b.iter().any(|frame| frame.neuron_id == context.interneuron_id);
-        if mentions_self || context.ancestor_neuron_ids.contains(&top_b.neuron_id) { return; }
+        // Reject far stacks containing `interneuron_id` deeper (ancestor checks run after Hop 1).
+        if snapshot.end_b.iter().any(|frame| frame.neuron_id == context.interneuron_id) { return; }
 
         // Propose back-end and/or front-end Join candidates for this external neighbor edge.
         if matches_back {
-            Self::collect_external_join_candidate(context, snapshot, stripped_a, true);
+            Self::collect_external_join_candidate(context, snapshot, stripped_a, top_b.neuron_id, true);
         }
         if matches_front {
-            Self::collect_external_join_candidate(context, snapshot, stripped_a, false);
+            Self::collect_external_join_candidate(context, snapshot, stripped_a, top_b.neuron_id, false);
         }
     }
 
@@ -433,7 +448,13 @@ impl Thalamus {
         };
         Self::record_join_candidate(
             context,
-            JoinCandidate { relation, at_back: is_back_to_front, closes_cycle: true, is_absorbed: false },
+            JoinCandidate {
+                relation,
+                at_back: is_back_to_front,
+                closes_cycle: true,
+                is_absorbed: false,
+                external_neighbor_id: None,
+            },
         );
     }
 
@@ -443,6 +464,7 @@ impl Thalamus {
         context: &mut JoinCollectionContext,
         snapshot: &EdgeSnapshot,
         stripped_a: &[NeuronState],
+        far_neuron_id: NeuronId,
         at_back: bool,
     ) {
 
@@ -475,7 +497,13 @@ impl Thalamus {
             && !context.thread_offset_sum.plus(&relation.offset).is_zero();
         Self::record_join_candidate(
             context,
-            JoinCandidate { relation, at_back, closes_cycle, is_absorbed: false },
+            JoinCandidate {
+                relation,
+                at_back,
+                closes_cycle,
+                is_absorbed: false,
+                external_neighbor_id: Some(far_neuron_id),
+            },
         );
     }
 
@@ -559,7 +587,13 @@ impl Thalamus {
         // Deduplicate and record the absorbed cycle-closing candidate.
         Self::record_join_candidate(
             context,
-            JoinCandidate { relation, at_back: true, closes_cycle: true, is_absorbed: true },
+            JoinCandidate {
+                relation,
+                at_back: true,
+                closes_cycle: true,
+                is_absorbed: true,
+                external_neighbor_id: None,
+            },
         );
     }
 
@@ -582,44 +616,9 @@ impl Thalamus {
         context.candidates.push(candidate);
     }
 
-    /// Score all collected `JoinCandidate`s via `neuron.edge_index` and pick the highest-gain winner
-    /// (tie-breaking in favor of candidates that close a cycle).
-    fn pick_best_join_candidate(
-        &self,
-        interneuron_id: NeuronId,
-        neuron: &Neuron,
-        definition: &Function,
-        eligibility: &JoinEligibility,
-        candidates: Vec<JoinCandidate>,
-    ) -> Option<JoinCandidate> {
-
-        // Score every candidate and keep the first highest-gain winner.
-        let mut best: Option<(JoinCandidate, f32)> = None;
-        for candidate in candidates {
-            let Some(gain) = self.score_join_candidate(interneuron_id, neuron, definition, eligibility, &candidate) else {
-                continue;
-            };
-            let better = match &best {
-                None => true,
-                Some((best_candidate, best_gain)) => {
-                    gain > *best_gain + FLOAT_EPS
-                        || ((gain - *best_gain).abs() <= FLOAT_EPS
-                            && candidate.closes_cycle
-                            && !best_candidate.closes_cycle)
-                }
-            };
-            if better {
-                best = Some((candidate, gain));
-            }
-        }
-        best.map(|(winner, _)| winner)
-    }
-
-    /// Score one `JoinCandidate` (`gain = with - without - 1.0 > 0`), using `neuron.edge_index` for
-    /// outside candidates and `neuron.history` absorbed edges for closed-shape cycle candidates.
-    fn score_join_candidate(
-        &self,
-        interneuron_id: NeuronId,
+    /// Score one `JoinCandidate` locally (`gain = with - without - 1.0 > 0`) on `neuron`, using
+    /// `neuron.edge_index` for outside candidates and `neuron.history` absorbed edges for closed-shape cycles.
+    fn score_join_candidate_local(
         neuron: &Neuron,
         def: &Function,
         eligibility: &JoinEligibility,
@@ -628,7 +627,7 @@ impl Thalamus {
 
         // Absorbed closed-shape cycle candidates live in `observation.absorbed`, not `edge_index`.
         if candidate.is_absorbed {
-            return self.score_absorbed_join_candidate(interneuron_id, neuron, def, candidate);
+            return Self::score_absorbed_join_local(neuron, def, candidate);
         }
 
         // Select the attachment phase and precomputed eligibility for the candidate's end.
@@ -641,9 +640,8 @@ impl Thalamus {
             (p_front, p_back, eligibility.front_total, &eligibility.front_uncovered)
         };
 
-        // Score through `neuron.edge_index` first so O(1) upper-bound pruning rejects weak candidates
-        // before running the function-index uniqueness check.
-        let gain = neuron.score_outside_join(
+        // Score through `neuron.edge_index` locally inside the owning column.
+        neuron.score_outside_join(
             &candidate.relation,
             attach_phase,
             other_phase,
@@ -651,22 +649,15 @@ impl Thalamus {
             candidate.closes_cycle,
             eligible_total,
             eligible_uncovered,
-        )?;
-        if self.any_function_holds_exact(&candidate.relation) { return None; }
-        Some(gain)
+        )
     }
 
-    /// Score an absorbed cycle-closing `JoinCandidate` over eligible observations in `neuron.history`.
-    fn score_absorbed_join_candidate(
-        &self,
-        interneuron_id: NeuronId,
+    /// Score an absorbed cycle-closing `JoinCandidate` locally over eligible observations in `neuron.history`.
+    fn score_absorbed_join_local(
         neuron: &Neuron,
         def: &Function,
         candidate: &JoinCandidate,
     ) -> Option<f32> {
-
-        // Skip if another existing function already holds this exact relation (no stealing).
-        if self.any_function_holds_exact(&candidate.relation) { return None; }
 
         // Gather end phases, relation IDs, and running score accumulators.
         let p_front = *def.phases.front().unwrap();
@@ -688,7 +679,7 @@ impl Thalamus {
                 without += 1.0;
                 continue;
             }
-            let best_hit = Self::best_absorbed_join_hit(interneuron_id, p_front, p_back, row, candidate, &seen_edge_ids);
+            let best_hit = Self::best_absorbed_join_hit(neuron.id, p_front, p_back, row, candidate, &seen_edge_ids);
             if let Some((gain, edge_id)) = best_hit {
                 seen_edge_ids.insert(edge_id);
                 with += gain;
@@ -740,6 +731,83 @@ impl Thalamus {
             }
         }
         best_hit
+    }
+
+    /// Pick the highest-gain valid winner from locally positive-gain candidates, applying `used_by`
+    /// ancestor filtering and `function_index` uniqueness only to candidates that can beat `best`.
+    fn pick_valid_join_winner(
+        &self,
+        interneuron_id: NeuronId,
+        scored_candidates: Vec<(JoinCandidate, f32)>,
+    ) -> Option<JoinCandidate> {
+
+        // Compute `used_by` ancestors once for this interneuron only when at least one external candidate survived.
+        let has_external = scored_candidates.iter().any(|(candidate, _)| candidate.external_neighbor_id.is_some());
+        let ancestors = if has_external {
+            self.collect_ancestor_neurons(interneuron_id)
+        }
+        else {
+            FxHashSet::default()
+        };
+
+        // Scan positive-gain candidates in original chronological order, skipping uniqueness when beaten by `best`.
+        let mut best: Option<(JoinCandidate, f32)> = None;
+        for (candidate, gain) in scored_candidates {
+            if !Self::join_candidate_beats_best(&best, &candidate, gain) { continue; }
+            if candidate.external_neighbor_id.is_some_and(|neighbor| ancestors.contains(&neighbor)) { continue; }
+            if self.any_function_holds_exact(&candidate.relation) { continue; }
+            best = Some((candidate, gain));
+        }
+        best.map(|(winner, _)| winner)
+    }
+
+    /// True when `(candidate, gain)` strictly improves on `best` (higher gain, or tied gain closing a cycle).
+    #[inline]
+    fn join_candidate_beats_best(best: &Option<(JoinCandidate, f32)>, candidate: &JoinCandidate, gain: f32) -> bool {
+
+        // Any candidate beats `None`; otherwise require strictly higher gain or a cycle-closing tie-break.
+        match best {
+            None => true,
+            Some((best_candidate, best_gain)) => {
+                gain > *best_gain + FLOAT_EPS
+                    || ((gain - *best_gain).abs() <= FLOAT_EPS
+                        && candidate.closes_cycle
+                        && !best_candidate.closes_cycle)
+            }
+        }
+    }
+
+    /// Walk upward through `Neuron.used_by` from `interneuron_id` to collect all ancestor
+    /// interneuron IDs whose definitions directly or transitively reference `interneuron_id`.
+    fn collect_ancestor_neurons(&self, interneuron_id: NeuronId) -> FxHashSet<NeuronId> {
+
+        // Fast path: when no living function references `interneuron_id`, it has no ancestors.
+        let mut ancestors = FxHashSet::default();
+        let Some(start_neuron) = self.neuron(interneuron_id) else { return ancestors; };
+        if start_neuron.used_by.is_empty() { return ancestors; }
+
+        // Traverse upward through `used_by` back-references to collect every ancestor neuron ID.
+        let mut stack: Vec<NeuronId> = vec![interneuron_id];
+        while let Some(current_id) = stack.pop() {
+            let Some(neuron) = self.neuron(current_id) else { continue; };
+            Self::push_unseen_parents(&neuron.used_by, &mut ancestors, &mut stack);
+        }
+        ancestors
+    }
+
+    /// Record any unseen `used_by` parent IDs into `ancestors` and queue them onto `stack`.
+    fn push_unseen_parents(
+        used_by: &[(NeuronId, u32)],
+        ancestors: &mut FxHashSet<NeuronId>,
+        stack: &mut Vec<NeuronId>,
+    ) {
+
+        // Insert each newly discovered parent once so shared DAG branches are visited at most once.
+        for &(parent_id, _) in used_by {
+            if ancestors.insert(parent_id) {
+                stack.push(parent_id);
+            }
+        }
     }
 
     /// Install a winning `JoinCandidate` onto `interneuron_id.function` and sync `function_index`/`used_by`.

@@ -22,6 +22,6 @@ pub use registry::Registry;
 pub use relation_index_data::RelationIndexData;
 pub use thalamus::Thalamus;
 pub use types::{
-    DecommissionOutcome, InlineMergeEvent, LeaveRelationCheck, NeuronFacts, Observation, OutcomeWrite, RecognitionOp,
-    RewardOutcome, UpdatePassEffects,
+    CutSplitNeuronCheck, DecommissionOutcome, InlineMergeEvent, LeaveRelationCheck, NeuronFacts, Observation,
+    OutcomeWrite, RecognitionOp, RewardOutcome, UpdatePassEffects, UpdateSupportQuery,
 };

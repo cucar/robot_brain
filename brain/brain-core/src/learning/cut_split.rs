@@ -2,18 +2,53 @@
 /// Splits an open thread of length `>= 3` at its worst failing interior relation (`support < 2.0`
 /// or `bare_edges + misses_paid > 2.0`), keeping the stronger half on the existing interneuron and
 /// allocating a new interneuron for the split-off half when alive (`support >= 3.0`) and within budget.
+///
+/// Parallel 2-hop flow across `Region -> Column`:
+/// - Hop 1 (`collect_cut_split_checks`): living open-thread candidates (`K >= 3`) precompute their
+///   interior `misses_paid` locally inside their owning columns.
+/// - Hop 2 (`measure_cut_split_supports`): `top_a` and `top_b` neurons evaluate uncovered support
+///   and interior `>= 2.0` support together in one parallel dispatch.
+/// - Commit: executes the first failing cut in candidate order and resumes parallel scanning on
+///   remaining candidates (99%+ of frames finish in one 2-hop pass with zero splits).
 
 use std::collections::VecDeque;
 
 use rustc_hash::FxHashMap;
 
+use super::types::UpdateScanPlan;
 use crate::core::NeuronStack;
 use crate::dictionary::{Function, Relation};
-use crate::storage::{Neuron, Observation, Thalamus, UpdatePassEffects};
+use crate::storage::{CutSplitNeuronCheck, Neuron, Observation, Thalamus, UpdatePassEffects, UpdateSupportQuery};
 use crate::types::*;
 
 impl Thalamus {
-    /// Run Symmetric `Cut-Split` across all `candidates` in one batch, returning mutated, added, and retired info.
+    /// Commit Symmetric `Cut-Split` directly from the consolidated Hop 1 + Hop 2 `plan` when `Leave`
+    /// made no mutations (zero extra hops when no cut fires; rescans remaining candidates after any cut).
+    pub(crate) fn commit_cut_split_from_plan(
+        &mut self,
+        plan: &UpdateScanPlan,
+        candidates: &[NeuronId],
+        h: usize,
+        mut remaining_budget: usize,
+    ) -> UpdatePassEffects {
+
+        // Pick the first failing cut from precomputed Hop 1 + Hop 2 slices; return immediately if none.
+        let Some((offset, interneuron_id, cut_idx)) = Self::pick_first_failing_cut_split(
+            &plan.cut_split_checks,
+            &plan.cut_split_uncovered,
+            &plan.cut_split_has_support,
+        ) else {
+            return UpdatePassEffects::default();
+        };
+
+        // Execute the first split, then resume fresh parallel scanning on any remaining candidates.
+        let mut effects = UpdatePassEffects::default();
+        self.execute_cut_split(interneuron_id, cut_idx, h, &mut remaining_budget, &mut effects);
+        self.run_cut_split_from_cursor(candidates, offset + 1, h, &mut remaining_budget, &mut effects);
+        effects
+    }
+
+    /// Run Symmetric `Cut-Split` freshly across all `candidates` (used when `Leave` mutated state).
     pub(crate) fn run_cut_split_pass(
         &mut self,
         candidates: &[NeuronId],
@@ -21,78 +56,207 @@ impl Thalamus {
         mut remaining_budget: usize,
     ) -> UpdatePassEffects {
 
-        // Evaluate and apply interior `Cut-Split` across every candidate interneuron in order.
+        // Scan candidates in parallel starting from index 0.
         let mut effects = UpdatePassEffects::default();
-        for &interneuron_id in candidates {
-            self.try_cut_split_interneuron(interneuron_id, h, &mut remaining_budget, &mut effects);
-        }
+        self.run_cut_split_from_cursor(candidates, 0, h, &mut remaining_budget, &mut effects);
         effects
     }
 
-    /// Evaluate and execute Symmetric `Cut-Split` on open-thread interior relations of `interneuron_id`.
-    fn try_cut_split_interneuron(
+    /// Scan `candidates[start_cursor..]` in parallel and apply failing cuts in ascending candidate order.
+    fn run_cut_split_from_cursor(
         &mut self,
-        interneuron_id: NeuronId,
+        candidates: &[NeuronId],
+        mut cursor: usize,
         h: usize,
         remaining_budget: &mut usize,
         effects: &mut UpdatePassEffects,
     ) {
 
-        // Find the worst failing interior relation on a living open thread of length `>= 3`.
-        let Some(cut_idx) = self.find_worst_cut_split_index(interneuron_id) else { return; };
-        self.execute_cut_split(interneuron_id, cut_idx, h, remaining_budget, effects);
+        // Execute each failing cut and resume fresh scanning on the remaining tail.
+        while let Some((offset, interneuron_id, cut_idx)) = self.find_next_cut_split(&candidates[cursor..]) {
+            self.execute_cut_split(interneuron_id, cut_idx, h, remaining_budget, effects);
+            cursor += offset + 1;
+        }
     }
 
-    /// Return the worst failing interior relation index `1..(k - 1)` for `Cut-Split`, if any.
-    fn find_worst_cut_split_index(&self, interneuron_id: NeuronId) -> Option<usize> {
+    /// Find the first candidate in `candidates` that qualifies for `Cut-Split` via 2 parallel column hops.
+    fn find_next_cut_split(&self, candidates: &[NeuronId]) -> Option<(usize, NeuronId, usize)> {
 
-        // Require a living open thread holding at least 3 relations so an interior relation exists.
-        if !self.registry.is_alive(interneuron_id) { return None; }
-        let neuron = self.neuron(interneuron_id)?;
-        let definition = neuron.function.as_ref()?;
-        if definition.is_cycle || definition.relations.len() < 3 { return None; }
+        // Hop 1: collect local interior miss counts from living open threads of length `>= 3`.
+        let checks = self.collect_cut_split_checks(candidates);
+        if checks.is_empty() { return None; }
 
-        // Precompute each relation's uncovered support once (O(K) instead of O(K^2) across interior cuts).
-        let uncovered_supports: Vec<f32> = definition
-            .relations
+        // Hop 2: measure uncovered and interior relation supports across `top_a` and `top_b` in one batch.
+        let (uncovered_supports, interior_has_support) = self.measure_cut_split_supports(&checks);
+
+        // Return the first candidate in ascending order with a failing interior relation.
+        Self::pick_first_failing_cut_split(&checks, &uncovered_supports, &interior_has_support)
+    }
+
+    /// Hop 1: dispatch `neuron.collect_cut_split_check(offset)` across living `candidates`.
+    fn collect_cut_split_checks(&self, candidates: &[NeuronId]) -> Vec<CutSplitNeuronCheck> {
+
+        // Build one read-only task per living candidate preserving its slice offset.
+        let tasks: Vec<(NeuronId, usize)> = candidates
             .iter()
-            .map(|relation| self.uncovered_relation_support(relation))
+            .enumerate()
+            .filter(|&(_, &interneuron_id)| self.registry.is_alive(interneuron_id) && self.neuron(interneuron_id).is_some())
+            .map(|(offset, &interneuron_id)| (interneuron_id, offset))
             .collect();
+        self.dispatch_read(tasks, |neuron, offset| neuron.collect_cut_split_check(offset))
+            .into_iter()
+            .flatten()
+            .collect()
+    }
 
-        // Score every interior relation `1..(k - 1)` and pick the highest failing cut score.
-        let k = definition.relations.len();
+    /// Hop 2: measure uncovered support and interior `>= 2.0` owner support for every relation across
+    /// `checks` in one parallel `dispatch_read` covering both `top_a` and `top_b`.
+    fn measure_cut_split_supports(&self, checks: &[CutSplitNeuronCheck]) -> (Vec<f32>, Vec<bool>) {
+
+        // Flatten every relation across `checks` along with its reversed copy for `top_b`.
+        let flat = Self::flatten_cut_split_relations(checks);
+        let total = flat.len();
+        let mut uncovered = vec![0.0f32; total];
+        let mut has_support = vec![false; total];
+
+        // Group both `top_a` (forward) and `top_b` (reversed) queries per target neuron and dispatch once.
+        let tasks = self.group_cut_split_support_queries(&flat);
+        let batches = self.dispatch_read(tasks, |neuron, queries| neuron.evaluate_update_support_queries(&queries));
+        Self::merge_cut_split_measurements(batches, &mut uncovered, &mut has_support);
+        (uncovered, has_support)
+    }
+
+    /// Flatten all relations from `checks` into `(forward_ref, reversed_relation, interior_owner_id)` rows.
+    fn flatten_cut_split_relations<'a>(
+        checks: &'a [CutSplitNeuronCheck],
+    ) -> Vec<(&'a Relation, Relation, Option<NeuronId>)> {
+
+        // Append each check's relations in contiguous order so slices align with `checks`.
+        let mut flat = Vec::new();
+        for check in checks {
+            Self::append_check_relations(check, &mut flat);
+        }
+        flat
+    }
+
+    /// Append all relations of one `CutSplitNeuronCheck` into `flat`, tagging interior relations with `Some(owner)`.
+    fn append_check_relations<'a>(
+        check: &'a CutSplitNeuronCheck,
+        flat: &mut Vec<(&'a Relation, Relation, Option<NeuronId>)>,
+    ) {
+
+        // Mark only interior indices `1..(k - 1)` with `Some(interneuron_id)` for `>= 2.0` support checks.
+        let k = check.relations.len();
+        for (relation_no, relation) in check.relations.iter().enumerate() {
+            let interior_owner = (relation_no > 0 && relation_no + 1 < k).then_some(check.interneuron_id);
+            flat.push((relation, relation.reversed(), interior_owner));
+        }
+    }
+
+    /// Group forward (`top_a`) and reversed (`top_b`) `Cut-Split` support queries by target neuron.
+    fn group_cut_split_support_queries<'a>(
+        &self,
+        flat: &'a [(&'a Relation, Relation, Option<NeuronId>)],
+    ) -> Vec<(NeuronId, Vec<UpdateSupportQuery<'a>>)> {
+
+        // Bucket both sides per target neuron so each column evaluates its neuron once.
+        let mut tasks: Vec<(NeuronId, Vec<UpdateSupportQuery<'a>>)> = Vec::new();
+        let mut slots: FxHashMap<NeuronId, usize> = FxHashMap::default();
+        for (flat_index, (forward, reversed, interior_owner)) in flat.iter().enumerate() {
+            self.enqueue_cut_split_query(&mut tasks, &mut slots, flat_index, forward, *interior_owner);
+            self.enqueue_cut_split_query(&mut tasks, &mut slots, flat_index, reversed, *interior_owner);
+        }
+        tasks
+    }
+
+    /// Append one oriented `Cut-Split` support query into `relation.top_a`'s task bucket when that neuron exists.
+    fn enqueue_cut_split_query<'a>(
+        &self,
+        tasks: &mut Vec<(NeuronId, Vec<UpdateSupportQuery<'a>>)>,
+        slots: &mut FxHashMap<NeuronId, usize>,
+        flat_index: usize,
+        relation: &'a Relation,
+        interior_owner: Option<NeuronId>,
+    ) {
+
+        // Skip missing neurons (their support is implicitly zero) and bucket existing ones by `NeuronId`.
+        let target_id = relation.top_a().neuron_id;
+        if self.neuron(target_id).is_none() { return; }
+        let query = UpdateSupportQuery {
+            query_id: flat_index,
+            relation,
+            owner_id: interior_owner,
+            min_support: 2.0,
+            measure_uncovered: true,
+        };
+        if let Some(&slot) = slots.get(&target_id) {
+            tasks[slot].1.push(query);
+            return;
+        }
+        slots.insert(target_id, tasks.len());
+        tasks.push((target_id, vec![query]));
+    }
+
+    /// Combine `top_a` and `top_b` measurements (`max` uncovered support, `||` interior `>= 2.0` support).
+    fn merge_cut_split_measurements(
+        batches: Vec<Vec<(usize, f32, bool)>>,
+        uncovered: &mut [f32],
+        has_support: &mut [bool],
+    ) {
+
+        // Keep the larger uncovered support and logical OR of interior support across both sides.
+        for (flat_index, side_uncovered, side_has_support) in batches.into_iter().flatten() {
+            uncovered[flat_index] = uncovered[flat_index].max(side_uncovered);
+            has_support[flat_index] |= side_has_support;
+        }
+    }
+
+    /// Scan `checks` in ascending candidate order and return the first failing `(offset, interneuron_id, cut_idx)`.
+    fn pick_first_failing_cut_split(
+        checks: &[CutSplitNeuronCheck],
+        uncovered_supports: &[f32],
+        interior_has_support: &[bool],
+    ) -> Option<(usize, NeuronId, usize)> {
+
+        // Walk each check's contiguous relation slice and return immediately on the first failing thread.
+        let mut start = 0usize;
+        for check in checks {
+            let k = check.relations.len();
+            let end = start + k;
+            let cut = Self::find_worst_cut_in_check(
+                &uncovered_supports[start..end],
+                &interior_has_support[start..end],
+                &check.interior_misses,
+            );
+            if let Some(cut_idx) = cut {
+                return Some((check.candidate_offset, check.interneuron_id, cut_idx));
+            }
+            start = end;
+        }
+        None
+    }
+
+    /// Pick the worst failing interior relation index `1..(k - 1)` from precomputed Hop 1 + Hop 2 slices.
+    fn find_worst_cut_in_check(
+        uncovered_supports: &[f32],
+        interior_has_support: &[bool],
+        interior_misses: &[f32],
+    ) -> Option<usize> {
+
+        // Score every interior relation `1..(k - 1)` and keep the highest failing cut score.
+        let k = uncovered_supports.len();
         let mut best_cut: Option<(usize, f32)> = None;
         for relation_no in 1..(k - 1) {
-            let Some(score) =
-                self.score_cut_split_relation(interneuron_id, neuron, definition, &uncovered_supports, relation_no)
-            else {
-                continue;
-            };
+            let is_dead = !interior_has_support[relation_no];
+            let bare_edges = Self::sum_other_supports(uncovered_supports, relation_no);
+            let failure_cost = bare_edges + interior_misses[relation_no - 1];
+            if !is_dead && failure_cost <= 2.0 + 1e-6 { continue; }
+            let score = if is_dead { failure_cost + 1000.0 } else { failure_cost };
             if best_cut.map_or(true, |(_, best_score)| score > best_score) {
                 best_cut = Some((relation_no, score));
             }
         }
         best_cut.map(|(cut_idx, _)| cut_idx)
-    }
-
-    /// Score one interior relation `relation_no` for `Cut-Split`, returning `Some(score)` if failing.
-    fn score_cut_split_relation(
-        &self,
-        interneuron_id: NeuronId,
-        neuron: &Neuron,
-        definition: &Function,
-        uncovered_supports: &[f32],
-        relation_no: usize,
-    ) -> Option<f32> {
-
-        // Compute dead-support status plus total failure cost (bare uncovered edges + misses paid when `mid` missed).
-        let mid_relation = &definition.relations[relation_no];
-        let is_dead = !self.has_relation_support(mid_relation, Some(interneuron_id), 2.0);
-        let bare_edges = Self::sum_other_supports(uncovered_supports, relation_no);
-        let misses_paid = Self::count_cut_misses_paid(neuron, mid_relation.relation_id);
-        let failure_cost = bare_edges + misses_paid;
-        if !is_dead && failure_cost <= 2.0 + 1e-6 { return None; }
-        Some(if is_dead { failure_cost + 1000.0 } else { failure_cost })
     }
 
     /// Sum precomputed uncovered supports across all relations other than `excluded_idx`.
@@ -106,29 +270,6 @@ impl Thalamus {
             }
         }
         total
-    }
-
-    /// Count total misses paid across `neuron.history` on rows where `mid_relation_id` missed (`score == 0.0`).
-    fn count_cut_misses_paid(neuron: &Neuron, mid_relation_id: RelationId) -> f32 {
-
-        // Sum all zero-score inner entries on every history row where `mid_relation_id` missed.
-        let mut misses_paid = 0.0f32;
-        for observation in &neuron.history {
-            let mid_missed = observation
-                .inner
-                .iter()
-                .any(|&(relation_id, score)| relation_id == mid_relation_id && score == 0.0);
-            if mid_missed {
-                misses_paid += Self::count_zero_inner_scores(&observation.inner);
-            }
-        }
-        misses_paid
-    }
-
-    /// Count how many `(relation_id, score)` entries in `inner` have `score == 0.0`.
-    #[inline]
-    fn count_zero_inner_scores(inner: &[(RelationId, f32)]) -> f32 {
-        inner.iter().filter(|&&(_, score)| score == 0.0).count() as f32
     }
 
     /// Execute `Cut-Split` on `interneuron_id.function` at interior relation `cut_idx`:

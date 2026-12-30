@@ -112,6 +112,29 @@ pub struct LeaveRelationCheck {
     pub min_support: f32,
 }
 
+/// One open-thread interneuron (`K >= 3`) collected locally during Pass 2 (`Cut-Split`) Hop 1.
+#[derive(Clone, Debug)]
+pub struct CutSplitNeuronCheck {
+    pub candidate_offset: usize,
+    pub interneuron_id: NeuronId,
+    pub relations: Vec<Relation>,
+    /// Precomputed `misses_paid` for each interior relation `1..(K - 1)`.
+    pub interior_misses: Vec<f32>,
+}
+
+/// One oriented support query routed to `relation.top_a` during consolidated `update_functions` Hop 2.
+#[derive(Clone, Copy, Debug)]
+pub struct UpdateSupportQuery<'a> {
+    pub query_id: usize,
+    pub relation: &'a Relation,
+    /// Owner interneuron for `>= min_support` check (`None` when only uncovered support is needed).
+    pub owner_id: Option<NeuronId>,
+    /// Minimum support threshold for `has_relation_support` (`2.0` or `3.0`; ignored when `owner_id` is `None`).
+    pub min_support: f32,
+    /// Whether to also measure exact uncovered (`covered_by == None`) support (for `Cut-Split`).
+    pub measure_uncovered: bool,
+}
+
 /// Summary of function mutations, new allocations, and retirements from a `Thalamus` learning pass.
 #[derive(Clone, Debug, Default)]
 pub struct UpdatePassEffects {

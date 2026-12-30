@@ -18,7 +18,8 @@ use crate::storage::edge_index_data::{EdgeIndexData, EdgeIndexKey};
 use crate::storage::outcome_index_data::{OutcomeIndexData, OutcomeIndexKey};
 use crate::storage::relation_index_data::RelationIndexData;
 use crate::storage::{
-    LeaveRelationCheck, Observation, OutcomeTally, OutcomeTarget, OutcomeWrite, RecognitionOp, RewardOutcome,
+    CutSplitNeuronCheck, LeaveRelationCheck, Observation, OutcomeTally, OutcomeTarget, OutcomeWrite, RecognitionOp,
+    RewardOutcome, UpdateSupportQuery,
 };
 use crate::types::*;
 
@@ -827,21 +828,31 @@ impl Neuron {
         self.sum_relation_support(relation, owner_id, Some(min_support)) >= min_support - FLOAT_EPS
     }
 
-    /// Evaluate a batch of `(query_id, relation, owner_id, min_support)` support queries on this
-    /// neuron, returning each `query_id` whose support reached `min_support`.
-    pub fn check_relations_support(
-        &self,
-        queries: &[(usize, &Relation, Option<NeuronId>, f32)],
-    ) -> Vec<usize> {
+    /// Evaluate a batch of consolidated `Leave` / `Cut-Split` support queries on this neuron,
+    /// returning `(query_id, uncovered_support, has_support)` for each query.
+    pub fn evaluate_update_support_queries(&self, queries: &[UpdateSupportQuery<'_>]) -> Vec<(usize, f32, bool)> {
 
-        // Return each query ID whose historical support reached its `min_support` threshold.
-        let mut passed = Vec::new();
-        for &(query_id, relation, owner_id, min_support) in queries {
-            if self.has_relation_support(relation, owner_id, min_support) {
-                passed.push(query_id);
-            }
+        // Answer each support query locally, reusing uncovered support to short-circuit owner support checks.
+        queries.iter().map(|query| self.evaluate_single_update_support_query(query)).collect()
+    }
+
+    /// Answer one `UpdateSupportQuery` on this neuron without redundant history scans.
+    fn evaluate_single_update_support_query(&self, query: &UpdateSupportQuery<'_>) -> (usize, f32, bool) {
+
+        // Measure uncovered support when requested (`Cut-Split`) and short-circuit `>= min_support` when already met.
+        if query.measure_uncovered {
+            let uncovered = self.relation_support(query.relation, None);
+            let has_support = match query.owner_id {
+                None => true,
+                Some(_) if uncovered >= query.min_support - FLOAT_EPS => true,
+                Some(owner_id) => self.has_relation_support(query.relation, Some(owner_id), query.min_support),
+            };
+            return (query.query_id, uncovered, has_support);
         }
-        passed
+
+        // `Leave`-only check: run early-exiting threshold check without scanning full uncovered support.
+        let has_support = self.has_relation_support(query.relation, query.owner_id, query.min_support);
+        (query.query_id, 0.0, has_support)
     }
 
     /// Collect all `LeaveRelationCheck`s for this interneuron's owned `Function` locally inside its
@@ -922,6 +933,86 @@ impl Neuron {
         }
         let neighbor_index = if relation_no == 0 { 1 } else { k - 2 };
         ([definition.relations[neighbor_index].relation_id, 0], 1)
+    }
+
+    /// Collect local `Cut-Split` data for this interneuron when it is an open thread of length `>= 3`,
+    /// precomputing `misses_paid` for every interior relation inside its owning column.
+    pub fn collect_cut_split_check(&self, candidate_offset: usize) -> Option<CutSplitNeuronCheck> {
+
+        // Require an open thread holding at least 3 relations so an interior relation exists.
+        let definition = self.function.as_ref()?;
+        let k = definition.relations.len();
+        if definition.is_cycle || k < 3 { return None; }
+
+        // Precompute interior miss costs locally on `self.history` and clone the thread's relations.
+        let relations: Vec<Relation> = definition.relations.iter().cloned().collect();
+        let interior_misses: Vec<f32> = relations[1..(k - 1)]
+            .iter()
+            .map(|relation| self.count_cut_misses_paid(relation.relation_id))
+            .collect();
+        Some(CutSplitNeuronCheck { candidate_offset, interneuron_id: self.id, relations, interior_misses })
+    }
+
+    /// Count total misses paid across `self.history` on rows where `mid_relation_id` missed (`score == 0.0`).
+    fn count_cut_misses_paid(&self, mid_relation_id: RelationId) -> f32 {
+
+        // Sum all zero-score inner entries on every history row where `mid_relation_id` missed.
+        let mut misses_paid = 0.0f32;
+        for observation in &self.history {
+            let mid_missed = observation
+                .inner
+                .iter()
+                .any(|&(relation_id, score)| relation_id == mid_relation_id && score == 0.0);
+            if mid_missed {
+                misses_paid += Self::count_zero_inner_scores(&observation.inner);
+            }
+        }
+        misses_paid
+    }
+
+    /// Count how many `(relation_id, score)` entries in `inner` have `score == 0.0`.
+    #[inline]
+    fn count_zero_inner_scores(inner: &[(RelationId, f32)]) -> f32 {
+        inner.iter().filter(|&&(_, score)| score == 0.0).count() as f32
+    }
+
+    /// Return `Some(parent_id)` when this neuron is an open-thread interneuron whose entire `H`
+    /// history is 100% covered by its sole top-level (`depth == 0`) parent.
+    pub fn sole_inline_merge_parent(&self) -> Option<NeuronId> {
+
+        // Require an open-thread interneuron with non-empty history.
+        let child_def = self.function.as_ref()?;
+        if child_def.is_cycle || child_def.is_empty() || self.history.is_empty() { return None; }
+
+        // Confirm every historical Call is covered by `first_parent` and no other `depth == 0` parent exists.
+        let first_parent = self.history.front()?.covered_by?;
+        if !self.history.iter().all(|row| row.covered_by == Some(first_parent)) { return None; }
+        let top_parents: Vec<NeuronId> = self
+            .used_by
+            .iter()
+            .filter(|&&(_, depth)| depth == 0)
+            .map(|&(parent_id, _)| parent_id)
+            .collect();
+        if top_parents.len() != 1 || top_parents[0] != first_parent { return None; }
+        Some(first_parent)
+    }
+
+    /// Evaluate a batch of `(query_id, relation)` uncovered historical-support queries on this
+    /// neuron, returning `(query_id, support)` for each query reaching at least `min_support`.
+    pub fn measure_uncovered_relations(
+        &self,
+        queries: &[(usize, &Relation)],
+        min_support: f32,
+    ) -> Vec<(usize, f32)> {
+
+        // Score each query with O(1) upper-bound pruning and return only those reaching `min_support`.
+        let mut passing = Vec::new();
+        for &(query_id, relation) in queries {
+            if let Some(support) = self.uncovered_relation_support_at_least(relation, min_support) {
+                passing.push((query_id, support));
+            }
+        }
+        passing
     }
 
     /// O(1) upper bound on uncovered (`covered_by == None`) support for an edge keyed by
