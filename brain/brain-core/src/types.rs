@@ -113,19 +113,30 @@ impl StackFrame for NeuronState {
     }
 }
 
-/// One full-stack relation matched by an `Edge` on `Board`.
-#[derive(Clone, Debug)]
+/// One full-stack directed relation match on an active board `Edge`, already oriented `from_id -> to_id`.
+#[derive(Clone, Copy, Debug)]
 pub struct RelationMatch {
-    /// Function interneuron owning the matched relation.
-    pub interneuron_id: NeuronId,
-    /// Function definition of `interneuron_id` at match time.
-    pub function: Arc<Function>,
-    /// Local `RelationId` within `interneuron_id`'s `Function`.
+    /// Active board edge that matched.
+    pub edge_id: EdgeId,
+    /// Top activation matching the relation's source end.
+    pub from_id: ActivationId,
+    /// Top activation matching the relation's target end.
+    pub to_id: ActivationId,
+    /// Local `RelationId` within the owning `Function`.
     pub relation_id: RelationId,
-    /// Position of this relation in `Function.relations` (`0..relations.len()`).
-    pub relation_idx: u16,
-    /// `true` if `edge.a -> edge.b` matches `end_a -> end_b`, `false` if `edge.b -> edge.a` matches.
-    pub forward: bool,
+    /// 0-based position of this relation in `Function.relations` (`0..relations.len()`).
+    pub relation_no: u16,
     /// Stack-alignment error in `[0.0, 0.5)`.
     pub error: f32,
+}
+
+/// All full-stack `RelationMatch`es produced for a single interneuron in one batch or stored on `Board`.
+#[derive(Clone, Debug)]
+pub struct FunctionMatches {
+    /// Function interneuron owning these matches.
+    pub interneuron_id: NeuronId,
+    /// Shared `Function` definition of `interneuron_id`.
+    pub function: Arc<Function>,
+    /// Flat list of directed relation matches on active board edges.
+    pub matches: Vec<RelationMatch>,
 }

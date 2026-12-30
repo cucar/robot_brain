@@ -19,7 +19,9 @@ mod edge;
 mod extender;
 mod fit;
 mod fit_index;
+mod fit_walk;
 mod fitter;
+mod match_lookup;
 mod position_index;
 mod types;
 

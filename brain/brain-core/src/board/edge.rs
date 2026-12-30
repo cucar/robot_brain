@@ -1,6 +1,5 @@
 use crate::board::{ActivationStack, ActivationState};
 use crate::core::{EdgeSnapshot, Offset};
-use crate::dictionary::Function;
 use crate::types::*;
 
 /// First-class active `Edge` on the `Board`.
@@ -15,8 +14,6 @@ pub struct Edge {
     pub offset: Offset,
     pub a_stack: ActivationStack,
     pub b_stack: ActivationStack,
-    /// Full-stack relations currently matched by this edge.
-    pub relation_matches: Vec<RelationMatch>,
 }
 
 impl Edge {
@@ -96,77 +93,5 @@ impl Edge {
             self.offset.negated(),
             self.top_a().activation_id,
         ))
-    }
-
-    /// Match this edge along `(interneuron_id, target_relation_idx, going_forward)` using stored full-stack matches.
-    pub fn match_step(
-        &self,
-        from_activation_id: ActivationId,
-        interneuron_id: NeuronId,
-        target_relation_idx: u16,
-        going_forward: bool,
-        function: &Function,
-    ) -> Option<(ActivationId, RelationId, PhaseId, f32)> {
-
-        // Determine which stored endpoint of this edge holds `from_activation_id`.
-        let top_a = self.top_a().activation_id;
-        let top_b = self.top_b().activation_id;
-        let on_a = top_a == from_activation_id;
-        if !on_a && top_b != from_activation_id {
-            return None;
-        }
-        let other_activation_id = if on_a { top_b } else { top_a };
-
-        // Scan `relation_matches` for the lowest-error full-stack match in the requested direction.
-        let (phase_a, phase_b) = function.relation_phases(target_relation_idx as usize);
-        let next_phase = if going_forward { phase_b } else { phase_a };
-        let mut best: Option<(RelationId, f32)> = None;
-        for relation_match in &self.relation_matches {
-            let is_target = relation_match.interneuron_id == interneuron_id
-                && relation_match.relation_idx == target_relation_idx
-                && ((relation_match.forward == going_forward) == on_a);
-            if !is_target {
-                continue;
-            }
-            if best.map_or(true, |(_, best_err)| relation_match.error < best_err - 1e-6) {
-                best = Some((relation_match.relation_id, relation_match.error));
-            }
-        }
-        best.map(|(relation_id, error)| (other_activation_id, relation_id, next_phase, error))
-    }
-
-    /// Match this edge directly between already-placed `u_activation_id` and `v_activation_id` for
-    /// `(interneuron_id, target_relation_idx)` using stored full-stack matches.
-    pub fn match_between(
-        &self,
-        u_activation_id: ActivationId,
-        v_activation_id: ActivationId,
-        interneuron_id: NeuronId,
-        target_relation_idx: u16,
-    ) -> Option<(RelationId, f32)> {
-
-        // Require top endpoints to connect `u_activation_id` and `v_activation_id` in either order.
-        let top_a = self.top_a().activation_id;
-        let top_b = self.top_b().activation_id;
-        let forward_order = top_a == u_activation_id && top_b == v_activation_id;
-        let reverse_order = top_b == u_activation_id && top_a == v_activation_id;
-        if !forward_order && !reverse_order {
-            return None;
-        }
-
-        // Find the lowest-error matching full-stack `RelationMatch` oriented `u -> v`.
-        let mut best: Option<(RelationId, f32)> = None;
-        for relation_match in &self.relation_matches {
-            let is_target = relation_match.interneuron_id == interneuron_id
-                && relation_match.relation_idx == target_relation_idx
-                && (relation_match.forward == forward_order);
-            if !is_target {
-                continue;
-            }
-            if best.map_or(true, |(_, best_err)| relation_match.error < best_err - 1e-6) {
-                best = Some((relation_match.relation_id, relation_match.error));
-            }
-        }
-        best
     }
 }

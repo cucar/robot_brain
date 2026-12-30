@@ -14,7 +14,7 @@ use crate::types::*;
 /// - `activations`: base leaves and covering interneuron Calls (a forest of trees whose roots are the apex).
 /// - `edges`: active radius-1 links between adjacent base leaves sitting under different apex trees.
 ///
-/// Everything below (`frames`, `activation_edges`, `frame_positions`, `current_frame_positions`, `interneuron_match_counts`) is an index.
+/// Everything below (`frames`, `activation_edges`, `frame_positions`, `current_frame_positions`, `function_matches`, `edge_matched_functions`) is an index.
 #[derive(Clone, Debug)]
 pub struct Board {
     // ── Window geometry & policy ─────────────────────────────────────────────
@@ -45,8 +45,10 @@ pub struct Board {
     frame_positions: FxHashMap<FrameNumber, PositionIndex>,
     /// `(neuron_dimension, board_position)` slots already claimed on the current frame (at most one base activation per slot).
     current_frame_positions: FxHashSet<(NeuronDimensionId, Position)>,
-    /// Number of active edges on the board currently holding a full-stack match for each interneuron.
-    interneuron_match_counts: FxHashMap<NeuronId, u32>,
+    /// Active full-stack matches grouped directly by interneuron as flat `Vec<RelationMatch>` lists.
+    function_matches: FxHashMap<NeuronId, FunctionMatches>,
+    /// Reverse index mapping each active `EdgeId` to the interneurons currently holding matches on it.
+    edge_matched_functions: FxHashMap<EdgeId, Vec<NeuronId>>,
 }
 
 impl Board {
@@ -75,7 +77,8 @@ impl Board {
             activation_edges: FxHashMap::default(),
             frame_positions: FxHashMap::default(),
             current_frame_positions: FxHashSet::default(),
-            interneuron_match_counts: FxHashMap::default(),
+            function_matches: FxHashMap::default(),
+            edge_matched_functions: FxHashMap::default(),
         }
     }
 
@@ -356,7 +359,6 @@ impl Board {
             offset,
             a_stack,
             b_stack,
-            relation_matches: Vec::new(),
         };
         self.index_edge_stacks(&edge);
         self.edges.insert(edge_id, edge);
@@ -433,33 +435,33 @@ impl Board {
         }
     }
 
-    /// Look up which top endpoints of `edge_id` were newly covered in `slot_by_activation_id`,
-    /// clearing stale `relation_matches` if at least one end is covered.
+    /// Look up which top activations of `edge_id` were newly covered in `state_by_activation_id`,
+    /// clearing stale matches if at least one side is covered.
     pub(super) fn prepare_covered_edge_lift(
         &mut self,
         edge_id: EdgeId,
-        slot_by_activation_id: &FxHashMap<ActivationId, ActivationState>,
+        state_by_activation_id: &FxHashMap<ActivationId, ActivationState>,
     ) -> Option<(Option<ActivationState>, Option<ActivationState>)> {
 
-        // Check both top endpoints against `slot_by_activation_id` and exit if neither was covered.
+        // Check both top activations against `state_by_activation_id` and exit if neither was covered.
         let (top_a, top_b) = self.edges.get(&edge_id).map(|e| (e.top_a().activation_id, e.top_b().activation_id))?;
-        let a_slot = slot_by_activation_id.get(&top_a).copied();
-        let b_slot = slot_by_activation_id.get(&top_b).copied();
-        if a_slot.is_none() && b_slot.is_none() { return None; }
+        let a_state = state_by_activation_id.get(&top_a).copied();
+        let b_state = state_by_activation_id.get(&top_b).copied();
+        if a_state.is_none() && b_state.is_none() { return None; }
 
         // Clear stale relation matches before callers mutate the edge's stacks or absorb it.
         self.clear_edge_relation_matches(edge_id);
-        Some((a_slot, b_slot))
+        Some((a_state, b_state))
     }
 
-    /// Capture `(activation_id, neuron_id, kind, observation_id)` for each slot before covering.
+    /// Capture `(activation_id, neuron_id, kind, observation_id)` for each child before covering.
     pub(super) fn snapshot_covered_children(
         &self,
-        slots: &[(ActivationId, PhaseId, i32)],
+        covered_activations: &[(ActivationId, PhaseId, i32)],
     ) -> Vec<(ActivationId, NeuronId, NeuronKind, Option<ObservationId>)> {
 
         // Read pre-cover metadata from `self.activations` for observation syncing in `Brain`.
-        slots
+        covered_activations
             .iter()
             .filter_map(|&(activation_id, _, _)| {
                 let activation = self.activations.get(&activation_id)?;
@@ -468,12 +470,12 @@ impl Board {
             .collect()
     }
 
-    /// Collect deduplicated active edge IDs touching any activation in `new_slots` without detaching them.
-    pub(super) fn collect_touching_edges(&self, new_slots: &[(ActivationId, PhaseId, i32)]) -> FxHashSet<EdgeId> {
+    /// Collect deduplicated active edge IDs touching any activation in `covered_activations` without detaching them.
+    pub(super) fn collect_touching_edges(&self, covered_activations: &[(ActivationId, PhaseId, i32)]) -> FxHashSet<EdgeId> {
 
         // Read each newly covered child's adjacency list and deduplicate shared edges.
         let mut touching: FxHashSet<EdgeId> = FxHashSet::default();
-        for &(child_id, _, _) in new_slots {
+        for &(child_id, _, _) in covered_activations {
             if let Some(list) = self.activation_edges.get(&child_id) {
                 touching.extend(list.iter().copied());
             }
@@ -485,13 +487,6 @@ impl Board {
     pub(crate) fn index_edge_stacks(&mut self, edge: &Edge) {
         for frame in edge.a_stack.iter().chain(edge.b_stack.iter()) {
             self.activation_edges.entry(frame.activation_id).or_default().push(edge.id);
-        }
-    }
-
-    /// Index `edge_id` under every `ActivationId` in `activation_ids`.
-    pub(super) fn index_edge_for_activations(&mut self, edge_id: EdgeId, activation_ids: &[ActivationId]) {
-        for &activation_id in activation_ids {
-            self.activation_edges.entry(activation_id).or_default().push(edge_id);
         }
     }
 
@@ -515,17 +510,135 @@ impl Board {
         }
     }
 
-    /// Remove an active edge cleanly from all board maps and match counts.
+    /// Remove an active edge cleanly from all board maps and stored function matches.
     fn remove_edge(&mut self, edge_id: EdgeId) -> Option<Edge> {
 
-        // Remove the edge, unindex its relation match counts, and drop it from every stack activation's list.
+        // Remove the edge, clear its entries from stored function matches, and drop it from stack lists.
         let edge = self.edges.remove(&edge_id)?;
-        if !edge.relation_matches.is_empty() {
-            self.adjust_match_counts(&edge.relation_matches, false);
-        }
+        self.clear_edge_relation_matches(edge_id);
         self.unindex_edge_stacks(&edge);
         Some(edge)
     }
+
+    /// Borrow the stored `FunctionMatches` for `interneuron_id`, if any active edges currently match it.
+    #[inline]
+    pub(super) fn function_matches(&self, interneuron_id: NeuronId) -> Option<&FunctionMatches> {
+        self.function_matches.get(&interneuron_id)
+    }
+
+    /// Clear stale matches on `edge_ids` (for `only_interneuron_id` if set, or all functions otherwise),
+    /// store every incoming `FunctionMatches` batch on `Board`, and return `(interneuron_id, new_matches_start)`
+    /// offsets marking where each function's newly appended matches begin.
+    pub fn set_edges_matches(
+        &mut self,
+        edge_ids: &[EdgeId],
+        batches: Vec<FunctionMatches>,
+        only_interneuron_id: Option<NeuronId>,
+    ) -> Vec<(NeuronId, usize)> {
+
+        // Clear stale matches on `edge_ids` first so incoming matches never duplicate existing entries.
+        self.clear_edges_matches(edge_ids, only_interneuron_id);
+
+        // Append every incoming per-function match batch and record where its newly added matches start.
+        let mut new_match_starts = Vec::with_capacity(batches.len());
+        for batch in batches {
+            let interneuron_id = batch.interneuron_id;
+            if let Some(new_matches_start) = self.store_function_matches(batch) {
+                new_match_starts.push((interneuron_id, new_matches_start));
+            }
+        }
+        new_match_starts
+    }
+
+    /// Clear stale matches across `edge_ids` either for one `interneuron_id` or across all functions.
+    fn clear_edges_matches(&mut self, edge_ids: &[EdgeId], only_interneuron_id: Option<NeuronId>) {
+
+        // Strip only `only_id`'s entries when filtered; otherwise clear every function on each edge.
+        for &edge_id in edge_ids {
+            if let Some(only_id) = only_interneuron_id {
+                self.remove_edge_from_function_matches(only_id, edge_id);
+                self.remove_function_from_edge_index(edge_id, only_id);
+            }
+            else {
+                self.clear_edge_relation_matches(edge_id);
+            }
+        }
+    }
+
+    /// Append one `FunctionMatches` batch into `self.function_matches` and update `self.edge_matched_functions`.
+    /// Returns the starting slice index of the newly appended matches inside `self.function_matches[id].matches`.
+    pub fn store_function_matches(&mut self, mut batch: FunctionMatches) -> Option<usize> {
+
+        // Keep only matches whose edges are still active on the board, filtering in place.
+        if batch.matches.is_empty() { return None; }
+        batch.matches.retain(|relation_match| self.edges.contains_key(&relation_match.edge_id));
+        if batch.matches.is_empty() { return None; }
+
+        // Index each matched edge under `edge_matched_functions` in O(1) (matches on the same edge are adjacent).
+        let interneuron_id = batch.interneuron_id;
+        for relation_match in &batch.matches {
+            let bucket = self.edge_matched_functions.entry(relation_match.edge_id).or_default();
+            if bucket.last() != Some(&interneuron_id) {
+                bucket.push(interneuron_id);
+            }
+        }
+
+        // Merge into the interneuron's stored matches, returning where the newly appended slice begins.
+        if let Some(existing) = self.function_matches.get_mut(&interneuron_id) {
+            let new_matches_start = existing.matches.len();
+            existing.function = batch.function;
+            existing.matches.extend(batch.matches);
+            return Some(new_matches_start);
+        }
+        self.function_matches.insert(interneuron_id, batch);
+        Some(0)
+    }
+
+    /// Strip all stored matches belonging to `interneuron_id` across the board.
+    pub fn clear_relation_matches(&mut self, interneuron_id: NeuronId) {
+
+        // Drop `interneuron_id`'s stored matches in O(1) and unindex it from the edges that held them.
+        let Some(removed) = self.function_matches.remove(&interneuron_id) else { return; };
+        for relation_match in removed.matches {
+            self.remove_function_from_edge_index(relation_match.edge_id, interneuron_id);
+        }
+    }
+
+    /// Clear all stored matches referencing `edge_id` across every function (used before lift or removal).
+    pub(super) fn clear_edge_relation_matches(&mut self, edge_id: EdgeId) {
+
+        // Drop `edge_id`'s reverse-index bucket and remove its entries only from those functions.
+        let Some(interneuron_ids) = self.edge_matched_functions.remove(&edge_id) else { return; };
+        for interneuron_id in interneuron_ids {
+            self.remove_edge_from_function_matches(interneuron_id, edge_id);
+        }
+    }
+
+    /// Remove every match referencing `edge_id` from `interneuron_id`'s stored matches, pruning when empty.
+    fn remove_edge_from_function_matches(&mut self, interneuron_id: NeuronId, edge_id: EdgeId) {
+
+        // Retain only matches on other edges and remove the entry if no matches remain.
+        let Some(entry) = self.function_matches.get_mut(&interneuron_id) else { return; };
+        entry.matches.retain(|relation_match| relation_match.edge_id != edge_id);
+        if entry.matches.is_empty() {
+            self.function_matches.remove(&interneuron_id);
+        }
+    }
+
+    /// Remove `interneuron_id` from `edge_matched_functions[edge_id]`, pruning the bucket when empty.
+    fn remove_function_from_edge_index(&mut self, edge_id: EdgeId, interneuron_id: NeuronId) {
+
+        // Strip `interneuron_id` and drop the edge entry if no functions still reference it.
+        let Some(bucket) = self.edge_matched_functions.get_mut(&edge_id) else { return; };
+        bucket.retain(|&id| id != interneuron_id);
+        if bucket.is_empty() {
+            self.edge_matched_functions.remove(&edge_id);
+        }
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════
+    // 7. Learning: refresh Call functions & rewrite Call trees (Inline-Merge)
+    // ══════════════════════════════════════════════════════════════════════════
 
     /// Update or clear `activation.function` on all Calls of `interneuron_id` after learning mutated or emptied it.
     pub fn set_call_functions(&mut self, interneuron_id: NeuronId, function: Option<Arc<Function>>) {
@@ -537,109 +650,6 @@ impl Board {
             }
         }
     }
-
-    /// Number of active edges currently holding at least one full-stack match for `interneuron_id`.
-    #[inline]
-    pub(super) fn matched_edge_count(&self, interneuron_id: NeuronId) -> u32 {
-        self.interneuron_match_counts.get(&interneuron_id).copied().unwrap_or(0)
-    }
-
-    /// Replace all stored `relation_matches` on `edge_id` and keep `interneuron_match_counts` in sync.
-    pub fn set_edge_matches(&mut self, edge_id: EdgeId, matches: Vec<RelationMatch>) {
-
-        // Increment counts for incoming matches, swap onto the edge, and decrement old match counts.
-        if !self.edges.contains_key(&edge_id) {
-            return;
-        }
-        if !matches.is_empty() {
-            self.adjust_match_counts(&matches, true);
-        }
-        let old_matches = std::mem::replace(&mut self.edges.get_mut(&edge_id).unwrap().relation_matches, matches);
-        if !old_matches.is_empty() {
-            self.adjust_match_counts(&old_matches, false);
-        }
-    }
-
-    /// Replace only `interneuron_id`'s stored `relation_matches` on `edge_id`, preserving other functions' matches.
-    pub fn replace_interneuron_edge_matches(
-        &mut self,
-        edge_id: EdgeId,
-        interneuron_id: NeuronId,
-        new_matches: Vec<RelationMatch>,
-    ) {
-
-        // Swap `interneuron_id`'s entries in place and update its edge count if full-stack presence changed.
-        let Some(edge) = self.edges.get_mut(&edge_id) else {
-            return;
-        };
-        let had_full = edge.relation_matches.iter().any(|m| m.interneuron_id == interneuron_id);
-        let has_full = !new_matches.is_empty();
-        edge.relation_matches.retain(|m| m.interneuron_id != interneuron_id);
-        edge.relation_matches.extend(new_matches);
-        if had_full != has_full {
-            self.adjust_single_match_count(interneuron_id, has_full);
-        }
-    }
-
-    /// Strip all stored `relation_matches` belonging to `interneuron_id` across the board.
-    pub fn clear_relation_matches(&mut self, interneuron_id: NeuronId) {
-
-        // Remove `interneuron_id`'s entries from every active edge and match-count index.
-        self.interneuron_match_counts.remove(&interneuron_id);
-        for edge in self.edges.values_mut() {
-            if !edge.relation_matches.is_empty() {
-                edge.relation_matches.retain(|m| m.interneuron_id != interneuron_id);
-            }
-        }
-    }
-
-    /// Clear all stored `relation_matches` on `edge_id` (used before lifting or absorbing an edge).
-    pub(super) fn clear_edge_relation_matches(&mut self, edge_id: EdgeId) {
-
-        // Take the edge's stored matches and decrement `interneuron_match_counts` accordingly.
-        let Some(edge) = self.edges.get_mut(&edge_id) else {
-            return;
-        };
-        if edge.relation_matches.is_empty() {
-            return;
-        }
-        let old_matches = std::mem::take(&mut edge.relation_matches);
-        self.adjust_match_counts(&old_matches, false);
-    }
-
-    /// Increment or decrement `self.interneuron_match_counts` once per distinct interneuron in `matches`.
-    fn adjust_match_counts(&mut self, matches: &[RelationMatch], increment: bool) {
-
-        // Deduplicate interneuron IDs on this single edge before updating counts.
-        let mut seen: Vec<NeuronId> = matches.iter().map(|relation_match| relation_match.interneuron_id).collect();
-        seen.sort_unstable();
-        seen.dedup();
-        for interneuron_id in seen {
-            self.adjust_single_match_count(interneuron_id, increment);
-        }
-    }
-
-    /// Increment or decrement `self.interneuron_match_counts` for a single `interneuron_id`.
-    fn adjust_single_match_count(&mut self, interneuron_id: NeuronId, increment: bool) {
-
-        // Increment directly, or decrement and remove the entry once it reaches zero.
-        if increment {
-            *self.interneuron_match_counts.entry(interneuron_id).or_insert(0) += 1;
-            return;
-        }
-        let Some(count) = self.interneuron_match_counts.get_mut(&interneuron_id) else {
-            return;
-        };
-        if *count <= 1 {
-            self.interneuron_match_counts.remove(&interneuron_id);
-        } else {
-            *count -= 1;
-        }
-    }
-
-    // ══════════════════════════════════════════════════════════════════════════
-    // 7. Learning: rewrite Call trees (Inline-Merge)
-    // ══════════════════════════════════════════════════════════════════════════
 
     /// Rewrite live Calls and active edge stacks after open thread `child` was spliced into `parent` via Inline-Merge.
     /// A live Call of `child` under a Call of `parent` hands its covered activations to that Call and leaves.
@@ -1269,7 +1279,8 @@ impl Board {
         self.activation_edges.clear();
         self.frame_positions.clear();
         self.current_frame_positions.clear();
-        self.interneuron_match_counts.clear();
+        self.function_matches.clear();
+        self.edge_matched_functions.clear();
     }
 
     /// Rebuild `frame_positions` from restored `frames` and `activations` (used by `backup::load_context`).

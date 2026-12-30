@@ -97,22 +97,22 @@ impl Brain {
         let extensions = self.board.extend_wave_calls(wave_edge_ids, only_interneuron_id);
 
         // Phase 2 (Thalamus): match remaining edges in `wave_edge_ids` for brand-new Calls.
-        let edge_matches = self.match_wave_edges(wave_edge_ids, match_filter);
+        let function_matches = self.match_wave_edges(wave_edge_ids, match_filter);
 
-        // Phase 3 (Board): assemble and elect brand-new Calls from `edge_matches`.
-        let new_calls = self.board.elect_new_calls(edge_matches, only_interneuron_id);
+        // Phase 3 (Board): store `function_matches`, assemble candidates, and elect brand-new Calls.
+        let new_calls = self.board.elect_new_calls(wave_edge_ids, function_matches, only_interneuron_id);
 
         // Phase 4 (Thalamus): record activity and flush all observation updates for this wave in one batch.
         self.sync_wave_observations(extensions, new_calls, activity, touched_peers)
     }
 
     /// Stream `&Edge` references for `edge_ids` directly into one batch call on `Thalamus`,
-    /// returning `RelationMatch`es that each carry a shared `Arc<Function>`.
+    /// returning full-stack matches grouped per matched interneuron.
     fn match_wave_edges(
         &self,
         edge_ids: &[EdgeId],
         only_interneuron_id: Option<NeuronId>,
-    ) -> Vec<(EdgeId, Vec<RelationMatch>)> {
+    ) -> Vec<FunctionMatches> {
 
         // the call extensions could have removed all available edges (unlikely but possible)
         if edge_ids.is_empty() { return Vec::new(); }
@@ -191,31 +191,27 @@ impl Brain {
         }
     }
 
-    /// Refresh `Activation.function` and stored `Edge.relation_matches` on `Board` for `interneuron_id`
+    /// Refresh `Activation.function` and stored per-function matches on `Board` for `interneuron_id`
     /// after learning mutated or emptied it.
     pub(crate) fn refresh_interneuron_edge_matches(&mut self, interneuron_id: NeuronId) {
 
-        // Clear stale matches for `interneuron_id`, then fetch its updated `Function` and edge matches in one batch.
+        // Clear stale matches for `interneuron_id`, then fetch its updated `Function` and active matches in one batch.
         self.board.clear_relation_matches(interneuron_id);
         let edges: Vec<&Edge> = self.board.edges.values().collect();
-        let (function, updated) = self.thalamus.match_interneuron_edges(interneuron_id, &edges);
-        self.board.set_call_functions(interneuron_id, function);
-        for (edge_id, matches) in updated {
-            self.board.replace_interneuron_edge_matches(edge_id, interneuron_id, matches);
+        let (function, matches) = self.thalamus.match_interneuron_edges(interneuron_id, &edges);
+        self.board.set_call_functions(interneuron_id, function.clone());
+        if let Some(function) = function {
+            self.board.store_function_matches(FunctionMatches { interneuron_id, function, matches });
         }
     }
 
     /// Re-match all functions for `edge_ids` whose stacks were rewritten (e.g. after `Inline-Merge` or `load_context`).
     pub(crate) fn refresh_edge_matches(&mut self, edge_ids: &[EdgeId]) {
 
-        // Match each rewritten edge in one batch call to `Thalamus` and replace stored matches.
-        if edge_ids.is_empty() {
-            return;
-        }
+        // Match each rewritten edge in one batch call to `Thalamus` and replace their stored matches.
+        if edge_ids.is_empty() { return; }
         let updated = self.match_wave_edges(edge_ids, None);
-        for (edge_id, matches) in updated {
-            self.board.set_edge_matches(edge_id, matches);
-        }
+        self.board.set_edges_matches(edge_ids, updated, None);
     }
 
     /// Record `FrameActivity` and queue `Thalamus` observation ops for an applied in-place Call extension.

@@ -241,7 +241,7 @@ impl ContextCsv {
         Ok(activations)
     }
 
-    /// Read `edges.csv` into a vector of restored `Edge`s (with empty `relation_matches` rebuilt later).
+    /// Read `edges.csv` into a vector of restored `Edge`s (function matches are rebuilt on restore).
     fn read_edges(folder: &Path) -> Result<Vec<Edge>, String> {
 
         // Parse each active edge row and its bottom-to-top endpoint stacks.
@@ -255,7 +255,6 @@ impl ContextCsv {
                 offset: CsvCodec::parse_offset(&fields[3], "edges.csv", line)?,
                 a_stack: CsvCodec::parse_activation_stack(&fields[4], "edges.csv", line)?,
                 b_stack: CsvCodec::parse_activation_stack(&fields[5], "edges.csv", line)?,
-                relation_matches: Vec::new(),
             });
             Ok(())
         })?;

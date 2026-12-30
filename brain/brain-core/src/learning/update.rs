@@ -485,30 +485,30 @@ impl Thalamus {
         // Score every interior relation `1..(k - 1)` and pick the highest failing cut score.
         let k = definition.relations.len();
         let mut best_cut: Option<(usize, f32)> = None;
-        for relation_idx in 1..(k - 1) {
-            let Some(score) = self.score_cut_split_relation(interneuron_id, neuron, definition, relation_idx) else {
+        for relation_no in 1..(k - 1) {
+            let Some(score) = self.score_cut_split_relation(interneuron_id, neuron, definition, relation_no) else {
                 continue;
             };
             if best_cut.map_or(true, |(_, best_score)| score > best_score) {
-                best_cut = Some((relation_idx, score));
+                best_cut = Some((relation_no, score));
             }
         }
         best_cut.map(|(cut_idx, _)| cut_idx)
     }
 
-    /// Score one interior relation `relation_idx` for `Cut-Split`, returning `Some(score)` if failing.
+    /// Score one interior relation `relation_no` for `Cut-Split`, returning `Some(score)` if failing.
     fn score_cut_split_relation(
         &self,
         interneuron_id: NeuronId,
         neuron: &Neuron,
         definition: &Function,
-        relation_idx: usize,
+        relation_no: usize,
     ) -> Option<f32> {
 
         // Compute dead-support status plus total failure cost (bare uncovered edges + misses paid when `r_mid` missed).
-        let mid_relation = &definition.relations[relation_idx];
+        let mid_relation = &definition.relations[relation_no];
         let is_dead = !self.has_relation_support(mid_relation, Some(interneuron_id), 2.0);
-        let bare_edges = self.sum_other_uncovered_support(definition, relation_idx);
+        let bare_edges = self.sum_other_uncovered_support(definition, relation_no);
         let misses_paid = Self::count_cut_misses_paid(neuron, mid_relation.relation_id);
         let failure_cost = bare_edges + misses_paid;
         if !is_dead && failure_cost <= 2.0 + 1e-6 {
@@ -943,17 +943,17 @@ impl Thalamus {
     /// inside `Thalamus`, returning `Some(InlineMergeEvent)` for `Board` splicing when merged.
     fn try_inline_merge_child(&mut self, child_id: NeuronId) -> Option<InlineMergeEvent> {
 
-        // Validate sole-parent inline-merge preconditions and resolve the splice bead and direction.
-        let (child_def, parent_id, parent_def, bead_idx, reverse_child) =
+        // Validate sole-parent inline-merge preconditions and resolve the splice phase and direction.
+        let (child_def, parent_id, parent_def, phase_number, reverse_child) =
             self.resolve_inline_merge_plan(child_id)?;
 
         // Allocate fresh parent phases/relations and splice `child_def` into `parent_def`.
         let old_parent_refs = self.definition_references(parent_id);
         let child_old_refs = self.definition_references(child_id);
-        let parent_child_phase = parent_def.phases[bead_idx];
+        let parent_child_phase = parent_def.phases[phase_number];
         let (new_phases, new_relations, child_to_parent_phase, child_to_parent_relation) =
             self.allocate_inline_splice(parent_id, &child_def, reverse_child);
-        let merged_def = Self::splice_inline_def(&parent_def, bead_idx, &new_phases, &new_relations)?;
+        let merged_def = Self::splice_inline_def(&parent_def, phase_number, &new_phases, &new_relations)?;
         let tip_phase = Self::inline_tip_phase(&child_def, &child_to_parent_phase, parent_child_phase);
 
         // Install the merged function, propagate history/higher-parent rewrites, and clear `child_id`.
@@ -977,7 +977,7 @@ impl Thalamus {
     }
 
     /// Verify all inline-merge preconditions for `child_id` and return
-    /// `(child_def, parent_id, parent_def, bead_idx, reverse_child)` if eligible.
+    /// `(child_def, parent_id, parent_def, phase_number, reverse_child)` if eligible.
     fn resolve_inline_merge_plan(&self, child_id: NeuronId) -> Option<(Function, NeuronId, Function, usize, bool)> {
 
         // Require a living sole top-level parent with a non-empty definition.
@@ -990,16 +990,16 @@ impl Thalamus {
             return None;
         }
 
-        // Require `parent_def` to mention `child_id` at exactly one bead and only at its open ends.
-        let child_beads: Vec<usize> = (0..parent_def.bead_count())
+        // Require `parent_def` to mention `child_id` at exactly one phase and only at its open ends.
+        let child_phases: Vec<usize> = (0..parent_def.bead_count())
             .filter(|&idx| parent_def.bead_neuron(idx) == child_id)
             .collect();
-        if child_beads.len() != 1 {
+        if child_phases.len() != 1 {
             return None;
         }
-        let bead_idx = child_beads[0];
-        let reverse_child = Self::inline_splice_direction(&parent_def, &child_def, bead_idx)?;
-        Some((child_def, parent_id, parent_def, bead_idx, reverse_child))
+        let phase_number = child_phases[0];
+        let reverse_child = Self::inline_splice_direction(&parent_def, &child_def, phase_number)?;
+        Some((child_def, parent_id, parent_def, phase_number, reverse_child))
     }
 
     /// Return `(child_def, parent_id)` when `child_id` is a living open thread whose history is
@@ -1033,19 +1033,19 @@ impl Thalamus {
         Some((child_def.clone(), first_parent))
     }
 
-    /// Decide whether `child_def` splices forward (`false`) or reversed (`true`) into `parent_def` at `bead_idx`,
-    /// returning `None` if `parent_def` touches an interior bead or both ends touch the same open end.
-    fn inline_splice_direction(parent_def: &Function, child_def: &Function, bead_idx: usize) -> Option<bool> {
+    /// Decide whether `child_def` splices forward (`false`) or reversed (`true`) into `parent_def` at `phase_number`,
+    /// returning `None` if `parent_def` touches an interior phase or both ends touch the same open end.
+    fn inline_splice_direction(parent_def: &Function, child_def: &Function, phase_number: usize) -> Option<bool> {
 
-        // Read the child phases touched by `parent_def`'s incoming and outgoing relations at `bead_idx`.
+        // Read the child phases touched by `parent_def`'s incoming and outgoing relations at `phase_number`.
         let front_phase = *child_def.phases.front()?;
         let back_phase = *child_def.phases.back()?;
         let in_touch = parent_def
-            .adjacent_relation_idx(bead_idx, false)
-            .map(|idx| parent_def.relations[idx].top_b().phase_id);
+            .adjacent_relation_no(phase_number, false)
+            .map(|no| parent_def.relations[no].top_b().phase_id);
         let out_touch = parent_def
-            .adjacent_relation_idx(bead_idx, true)
-            .map(|idx| parent_def.relations[idx].top_a().phase_id);
+            .adjacent_relation_no(phase_number, true)
+            .map(|no| parent_def.relations[no].top_a().phase_id);
 
         // Reject touches on interior child beads or hairpin touches on the same open end.
         if [in_touch, out_touch]
@@ -1135,11 +1135,11 @@ impl Thalamus {
         (new_relations, child_to_parent_relation)
     }
 
-    /// Splice `new_relations` and `new_phases` into `parent_def` in place of `bead_idx`,
-    /// stripping the child Call off the top of the incident parent relation endpoints.
+    /// Splice `new_relations` and `new_phases` into `parent_def` in place of `phase_number`,
+    /// stripping the child Call off the top of the incident parent relation sides.
     fn splice_inline_def(
         parent_def: &Function,
-        bead_idx: usize,
+        phase_number: usize,
         new_phases: &[PhaseId],
         new_relations: &[Relation],
     ) -> Option<Function> {
@@ -1147,18 +1147,18 @@ impl Thalamus {
         // Strip `child` off the top of `in_relation.end_b` and `out_relation.end_a` to expose child's open ends.
         let mut next_relations: Vec<Relation> = parent_def.relations.iter().cloned().collect();
         let in_ok = parent_def
-            .adjacent_relation_idx(bead_idx, false)
-            .map_or(true, |in_idx| next_relations[in_idx].end_b.pop_if_lifted());
+            .adjacent_relation_no(phase_number, false)
+            .map_or(true, |in_no| next_relations[in_no].end_b.pop_if_lifted());
         let out_ok = parent_def
-            .adjacent_relation_idx(bead_idx, true)
-            .map_or(true, |out_idx| next_relations[out_idx].end_a.pop_if_lifted());
+            .adjacent_relation_no(phase_number, true)
+            .map_or(true, |out_no| next_relations[out_no].end_a.pop_if_lifted());
         if !in_ok || !out_ok {
             return None;
         }
 
-        // Insert `new_relations` at `bead_idx` and replace `phases[bead_idx]` with `new_phases`.
-        let final_relations = Self::splice_relations(next_relations, bead_idx, new_relations);
-        let final_phases = Self::splice_phases(&parent_def.phases, bead_idx, new_phases);
+        // Insert `new_relations` at `phase_number` and replace `phases[phase_number]` with `new_phases`.
+        let final_relations = Self::splice_relations(next_relations, phase_number, new_relations);
+        let final_phases = Self::splice_phases(&parent_def.phases, phase_number, new_phases);
         Some(Function {
             relations: final_relations,
             phases: final_phases,
@@ -1167,31 +1167,31 @@ impl Thalamus {
         })
     }
 
-    /// Insert `new_relations` into `next_relations` at `bead_idx`.
-    fn splice_relations(next_relations: Vec<Relation>, bead_idx: usize, new_relations: &[Relation]) -> VecDeque<Relation> {
+    /// Insert `new_relations` into `next_relations` at `phase_number`.
+    fn splice_relations(next_relations: Vec<Relation>, phase_number: usize, new_relations: &[Relation]) -> VecDeque<Relation> {
 
-        // Copy parent relations around the inserted child slice at `bead_idx`.
+        // Copy parent relations around the inserted child slice at `phase_number`.
         let parent_len = next_relations.len();
         let mut final_relations = VecDeque::with_capacity(parent_len + new_relations.len());
         for (idx, relation) in next_relations.into_iter().enumerate() {
-            if idx == bead_idx {
+            if idx == phase_number {
                 final_relations.extend(new_relations.iter().cloned());
             }
             final_relations.push_back(relation);
         }
-        if bead_idx == parent_len {
+        if phase_number == parent_len {
             final_relations.extend(new_relations.iter().cloned());
         }
         final_relations
     }
 
-    /// Replace `parent_phases[bead_idx]` with `new_phases`.
-    fn splice_phases(parent_phases: &VecDeque<PhaseId>, bead_idx: usize, new_phases: &[PhaseId]) -> VecDeque<PhaseId> {
+    /// Replace `parent_phases[phase_number]` with `new_phases`.
+    fn splice_phases(parent_phases: &VecDeque<PhaseId>, phase_number: usize, new_phases: &[PhaseId]) -> VecDeque<PhaseId> {
 
-        // Copy parent phases while expanding `bead_idx` into the spliced child phases.
+        // Copy parent phases while expanding `phase_number` into the spliced child phases.
         let mut final_phases = VecDeque::with_capacity(parent_phases.len() + new_phases.len() - 1);
         for (idx, &phase_id) in parent_phases.iter().enumerate() {
-            if idx == bead_idx {
+            if idx == phase_number {
                 final_phases.extend(new_phases.iter().copied());
             }
             else {

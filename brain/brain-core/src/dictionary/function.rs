@@ -1,6 +1,4 @@
 use std::collections::VecDeque;
-use std::sync::Arc;
-
 use rustc_hash::FxHashMap;
 
 use crate::core::{NeuronStack, Offset};
@@ -56,34 +54,34 @@ impl Function {
         self.phases.len()
     }
 
-    /// Top neuron of bead index `i` (`0..phases.len()`).
-    pub fn bead_neuron(&self, bead_idx: usize) -> NeuronId {
+    /// Top neuron of `phase_number` (`0..phases.len()`).
+    pub fn bead_neuron(&self, phase_number: usize) -> NeuronId {
 
-        // Read `top_a` for interior/leading beads, or `top_b` of the last relation for the trailing bead.
-        if bead_idx < self.relations.len() {
-            self.relations[bead_idx].top_a().neuron_id
+        // Read `top_a` for interior/leading phases, or `top_b` of the last relation for the trailing phase.
+        if phase_number < self.relations.len() {
+            self.relations[phase_number].top_a().neuron_id
         }
         else {
             self.relations.back().expect("non-empty Function").top_b().neuron_id
         }
     }
 
-    /// Bead indices `(a_idx, b_idx)` connected by `relations[relation_idx]`.
-    pub fn relation_beads(&self, relation_idx: usize) -> (usize, usize) {
+    /// 0-based phase numbers `(a_idx, b_idx)` connected by `relations[relation_no]`.
+    pub fn relation_phase_numbers(&self, relation_no: usize) -> (usize, usize) {
 
         // Wrap `b_idx` back to 0 on the closing relation of a cycle.
         let k = self.relations.len();
         if self.is_cycle {
-            (relation_idx, (relation_idx + 1) % k)
+            (relation_no, (relation_no + 1) % k)
         }
         else {
-            (relation_idx, relation_idx + 1)
+            (relation_no, relation_no + 1)
         }
     }
 
-    /// Phase IDs `(phase_a, phase_b)` connected by `relations[relation_idx]`.
-    pub fn relation_phases(&self, relation_idx: usize) -> (PhaseId, PhaseId) {
-        let (a, b) = self.relation_beads(relation_idx);
+    /// Phase IDs `(phase_a, phase_b)` connected by `relations[relation_no]`.
+    pub fn relation_phases(&self, relation_no: usize) -> (PhaseId, PhaseId) {
+        let (a, b) = self.relation_phase_numbers(relation_no);
         (self.phases[a], self.phases[b])
     }
 
@@ -195,11 +193,11 @@ impl Function {
         format!("#{}({}): {}", interneuron_id, kind, parts.join(" ; "))
     }
 
-    /// Format a single relation at `relation_idx` for `describe`.
-    fn describe_relation(&self, relation_idx: usize, relation: &Relation, activation_dim_count: usize) -> String {
+    /// Format a single relation at `relation_no` for `describe`.
+    fn describe_relation(&self, relation_no: usize, relation: &Relation, activation_dim_count: usize) -> String {
 
-        // Format endpoint top frames and all offset coordinates up to `activation_dim_count`.
-        let (phase_a, phase_b) = self.relation_phases(relation_idx);
+        // Format top frames and all offset coordinates up to `activation_dim_count`.
+        let (phase_a, phase_b) = self.relation_phases(relation_no);
         let top_a = relation.top_a();
         let top_b = relation.top_b();
         let offset_parts: Vec<String> = (0..activation_dim_count.max(relation.offset.len()))
@@ -215,27 +213,6 @@ impl Function {
             top_b.lap,
             offset_parts.join(",")
         )
-    }
-
-    /// Build one full-stack `RelationMatch` from this function's relation at `relation_idx`.
-    pub fn build_relation_match(
-        function: Arc<Function>,
-        interneuron_id: NeuronId,
-        relation_idx: usize,
-        forward: bool,
-        error: f32,
-    ) -> RelationMatch {
-
-        // Pack the matched relation identity, shared function handle, orientation, and error.
-        let relation_id = function.relations[relation_idx].relation_id;
-        RelationMatch {
-            interneuron_id,
-            function,
-            relation_id,
-            relation_idx: relation_idx as u16,
-            forward,
-            error,
-        }
     }
 
     /// Match an edge leaving `(phase_id, current_lap)` across `(phase_stack, neighbor_stack, offset)`
@@ -295,13 +272,13 @@ impl Function {
     /// Adjacent `(relation, target_phase, target_lap)` when stepping from `(phase_number, current_lap)`
     /// in `going_forward` direction.
     fn step_phase(&self, phase_number: usize, current_lap: i32, going_forward: bool) -> Option<(&Relation, PhaseId, i32)> {
-        let (relation_idx, _, target_phase, target_lap) =
+        let (relation_no, _, target_phase, target_lap) =
             self.step_phase_position(phase_number, current_lap, going_forward)?;
-        Some((&self.relations[relation_idx], target_phase, target_lap))
+        Some((&self.relations[relation_no], target_phase, target_lap))
     }
 
     /// Step one relation from `(phase_number, current_lap)` in `going_forward` direction, returning
-    /// `(relation_idx, next_phase_number, target_phase, target_lap)`.
+    /// `(relation_no, next_phase_number, target_phase, target_lap)`.
     ///
     /// Open threads and closed spatial shapes stay at `lap = 0`; advancing cycles increment or decrement `lap`
     /// when crossing the closing relation (`relations.len() - 1`).
@@ -313,18 +290,18 @@ impl Function {
     ) -> Option<(usize, usize, PhaseId, i32)> {
 
         // Look up the adjacent relation (`None` past open-thread ends) and its target phase number and `PhaseId`.
-        let relation_idx = self.adjacent_relation_idx(phase_number, going_forward)?;
-        let (a_idx, b_idx) = self.relation_beads(relation_idx);
+        let relation_no = self.adjacent_relation_no(phase_number, going_forward)?;
+        let (a_idx, b_idx) = self.relation_phase_numbers(relation_no);
         let next_phase_number = if going_forward { b_idx } else { a_idx };
         let target_phase = self.phases[next_phase_number];
 
         // Non-advancing functions (open threads and closed spatial shapes) always stay at lap 0.
         if !self.is_advancing_cycle() {
-            return Some((relation_idx, next_phase_number, target_phase, 0));
+            return Some((relation_no, next_phase_number, target_phase, 0));
         }
 
         // Advancing cycles advance or retreat `lap` when crossing the closing seam (`relations.len() - 1`).
-        let is_seam = relation_idx + 1 == self.relations.len();
+        let is_seam = relation_no + 1 == self.relations.len();
         let target_lap = if !is_seam {
             current_lap
         }
@@ -334,22 +311,22 @@ impl Function {
         else {
             current_lap - 1
         };
-        Some((relation_idx, next_phase_number, target_phase, target_lap))
+        Some((relation_no, next_phase_number, target_phase, target_lap))
     }
 
-    /// Next relation index adjacent to `bead_idx` in `going_forward` direction, if one exists.
-    pub fn adjacent_relation_idx(&self, bead_idx: usize, going_forward: bool) -> Option<usize> {
+    /// Next relation number adjacent to `phase_number` in `going_forward` direction, if one exists.
+    pub fn adjacent_relation_no(&self, phase_number: usize, going_forward: bool) -> Option<usize> {
 
-        // Forward leaves `bead_idx` via `relations[bead_idx]`; backward enters `bead_idx` via `relations[prev]`.
+        // Forward leaves `phase_number` via `relations[phase_number]`; backward enters via `relations[prev]`.
         let k = self.relations.len();
-        if going_forward && !self.is_cycle && bead_idx >= k {
+        if going_forward && !self.is_cycle && phase_number >= k {
             return None;
         }
         if going_forward {
-            return Some(bead_idx);
+            return Some(phase_number);
         }
-        if bead_idx > 0 {
-            return Some(bead_idx - 1);
+        if phase_number > 0 {
+            return Some(phase_number - 1);
         }
         if self.is_cycle {
             return Some(k - 1);

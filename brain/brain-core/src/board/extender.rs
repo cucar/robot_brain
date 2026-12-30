@@ -490,6 +490,13 @@ impl Board {
         }
     }
 
+    /// Index `edge_id` under every `ActivationId` in `activation_ids`.
+    fn index_edge_for_activations(&mut self, edge_id: EdgeId, activation_ids: &[ActivationId]) {
+        for &activation_id in activation_ids {
+            self.activation_edges.entry(activation_id).or_default().push(edge_id);
+        }
+    }
+
     /// Remove from `wave_edge_ids` every edge consumed or lifted during `applied` Phase-1 extensions.
     fn remove_touched_wave_edges(&self, wave_edge_ids: &mut Vec<EdgeId>, applied: &[AppliedCallExtension]) {
 

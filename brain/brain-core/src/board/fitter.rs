@@ -1,47 +1,47 @@
 /// Recognition Phase 3 (`Board` new-Call election & placement):
-/// Store incoming Phase-2 `edge_matches`, assemble candidate new-Call `Fit`s directly into an
-/// ephemeral `FitIndex` via one unified bidirectional walker, and greedily elect and place
+/// Store incoming Phase-2 `FunctionMatches` on `Board`, find candidate new-Call `Fit`s directly
+/// from each function's matches into an ephemeral `FitIndex` (fast-pathing 1-relation open threads
+/// and walking via `MatchLookup` for multi-relation/cycle functions), and greedily elect and place
 /// non-overlapping Calls on `Board`.
 
 use std::sync::Arc;
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 use super::board::Board;
-use super::edge::Edge;
 use super::fit::Fit;
 use super::fit_index::FitIndex;
+use super::fit_walk::{FitWalk, VisitedAnchors};
+use super::match_lookup::MatchLookup;
 use crate::board::{Activation, ActivationState, AppliedFit};
 use crate::core::{ActivationDimensions, EdgeSnapshot};
 use crate::dictionary::Function;
 use crate::types::*;
 
-/// Map of `(phase_number, lap)` -> `(ActivationId, PhaseId)` placed during one fit walk.
-type PlacedPhases = FxHashMap<(usize, i32), (ActivationId, PhaseId)>;
-
-/// Map of `(relation_idx, relation_lap)` -> `(EdgeId, RelationId, error)` matched during one fit walk.
-type MatchedRelations = FxHashMap<(usize, i32), (EdgeId, RelationId, f32)>;
-
 impl Board {
     // ─────────────────────── Phase 3 Entry & Greedy Cover ────────────────────
 
-    /// Phase 3 of recognition: store incoming full-stack `edge_matches`, assemble candidate new-Call
-    /// fits into an ephemeral `FitIndex`, and greedily elect and place all non-overlapping winners.
+    /// Phase 3 of recognition: store incoming per-function `incoming_matches` for `edge_ids`,
+    /// find candidate new-Call fits into an ephemeral `FitIndex`, and greedily elect and place
+    /// all non-overlapping winners.
     pub fn elect_new_calls(
         &mut self,
-        edge_matches: Vec<(EdgeId, Vec<RelationMatch>)>,
+        edge_ids: &[EdgeId],
+        incoming_matches: Vec<FunctionMatches>,
         only_interneuron_id: Option<NeuronId>,
     ) -> Vec<AppliedFit> {
 
-        // Skip immediately when Phase 2 produced no matched frontier edges.
-        if edge_matches.is_empty() { return Vec::new(); }
+        // Skip immediately when Phase 2 had no frontier edges to match.
+        if edge_ids.is_empty() { return Vec::new(); }
 
-        // Store incoming edge matches on the board and assemble eligible new-Call fits into `fit_index`.
-        let updated_ids = self.apply_incoming_edge_matches(edge_matches, only_interneuron_id);
+        // Store `incoming_matches` on `Board`, receiving where each function's newly added matches begin.
+        let new_match_starts = self.set_edges_matches(edge_ids, incoming_matches, only_interneuron_id);
+
+        // Find eligible new-Call fits seeded from each updated function's newly added matches.
         let mut fit_index = FitIndex::default();
-        self.assemble_fits_for_edges(&updated_ids, only_interneuron_id, &mut fit_index);
+        self.find_new_call_fits(&new_match_starts, only_interneuron_id, &mut fit_index);
 
-        // Pop the highest-priority fit, place its new Call, and prune/reassemble overlapping fits.
+        // Pop the highest-priority fit, place its new Call, and prune/re-find overlapping fits.
         let mut applied = Vec::new();
         while let Some(fit) = fit_index.pop_best() {
 
@@ -53,49 +53,26 @@ impl Board {
             let covered_ids: Vec<ActivationId> = fit.covers.iter().map(|&(id, _, _)| id).collect();
             applied.push(self.apply_new_fit(fit));
 
-            // Remove remaining fits sharing a covered activation and re-assemble any surviving partial fits.
+            // Remove remaining fits sharing a covered activation and re-find any surviving partial fits.
             let invalidated = fit_index.remove_affected(&covered_ids);
-            self.reassemble_invalidated_fits(&invalidated, &mut fit_index);
+            self.refind_invalidated_fits(&invalidated, &mut fit_index);
         }
         applied
     }
 
-    /// Attach incoming `edge_matches` onto their edges and return the updated `EdgeId`s.
-    fn apply_incoming_edge_matches(
-        &mut self,
-        edge_matches: Vec<(EdgeId, Vec<RelationMatch>)>,
-        only_interneuron_id: Option<NeuronId>,
-    ) -> Vec<EdgeId> {
-
-        // Merge matches for `only_interneuron_id` on edges that already carry other functions' matches; replace otherwise.
-        let mut updated_ids = Vec::with_capacity(edge_matches.len());
-        for (edge_id, matches) in edge_matches {
-            let has_existing = self.edges.get(&edge_id).map_or(false, |edge| !edge.relation_matches.is_empty());
-            if let Some(interneuron_id) = only_interneuron_id.filter(|_| has_existing) {
-                self.replace_interneuron_edge_matches(edge_id, interneuron_id, matches);
-            }
-            else {
-                self.set_edge_matches(edge_id, matches);
-            }
-            updated_ids.push(edge_id);
-        }
-        updated_ids
-    }
-
-    /// Assemble all eligible new-Call `Fit`s reachable from stored `relation_matches` on `edge_ids`
-    /// and insert them directly into `fit_index`.
-    fn assemble_fits_for_edges(
+    /// Find initial candidate new-Call fits for every `(interneuron_id, new_matches_start)` updated in this wave.
+    fn find_new_call_fits(
         &self,
-        edge_ids: &[EdgeId],
+        new_match_starts: &[(NeuronId, usize)],
         only_interneuron_id: Option<NeuronId>,
         fit_index: &mut FitIndex,
     ) {
 
-        // Track checked `(interneuron_id, relation_idx, edge_id, forward)` anchors to avoid redundant walks.
-        let mut checked_anchors: FxHashSet<(NeuronId, u16, EdgeId, bool)> = FxHashSet::default();
-        for &edge_id in edge_ids {
-            let Some(edge) = self.edges.get(&edge_id) else { continue; };
-            self.assemble_fits_on_edge(edge, only_interneuron_id, &mut checked_anchors, fit_index);
+        // Seed each updated function directly from its newly added slice `&function_matches.matches[new_matches_start..]`.
+        for &(interneuron_id, new_matches_start) in new_match_starts {
+            if only_interneuron_id.is_some_and(|only| only != interneuron_id) { continue; }
+            let Some(function_matches) = self.function_matches(interneuron_id) else { continue; };
+            self.find_function_fits(function_matches, &function_matches.matches[new_matches_start..], fit_index);
         }
     }
 
@@ -127,7 +104,7 @@ impl Board {
 
         // Create the new Call, remove matched edges, absorb internal edges, and lift outside edges.
         let (call_id, absorbed, lifted_peers) =
-            self.cover_new_call(fit.interneuron_id, fit.function, &fit.covers, &matched_edge_ids);
+            self.cover_new_call(fit.interneuron_id, fit.function, fit.covers, &matched_edge_ids);
 
         // Package the board changes into an `AppliedFit` receipt for Phase 4 observation syncing.
         AppliedFit {
@@ -149,13 +126,13 @@ impl Board {
         &mut self,
         neuron_id: NeuronId,
         function: Arc<Function>,
-        covered_activations: &[(ActivationId, PhaseId, i32 /* lap */)],
+        covered_activations: Vec<(ActivationId, PhaseId, i32 /* lap */)>,
         matched_edge_ids: &[EdgeId],
     ) -> (ActivationId, Vec<EdgeSnapshot>, Vec<(EdgeId, ActivationId)>) {
 
         // Compute aggregate Call metadata, tip position/phase/lap, height, and allocate the Call activation.
         let (activation_dimensions, tip_idx, strong, max_child_height) =
-            self.compute_new_call_metadata(covered_activations);
+            self.compute_new_call_metadata(&covered_activations);
         let (tip_cid, tip_phase, tip_lap) = covered_activations[tip_idx];
         let tip_pos = self.activations[&tip_cid].pos.clone();
         let height = max_child_height + 1;
@@ -168,7 +145,12 @@ impl Board {
         let call_id = self.next_activation_id;
         self.next_activation_id += 1;
 
-        // Insert the Call activation (owning `function` moved from its `Fit`) and file it under its tip frame.
+        // Remove matched edges, mark covered children, and collect touching edges before moving `covered_activations`.
+        self.remove_edges(matched_edge_ids);
+        let state_by_activation_id = self.mark_new_call_children(call_id, neuron_id, &covered_activations);
+        let touching = self.collect_touching_edges(&covered_activations);
+
+        // Insert the Call activation (owning `function` and `covered_activations` moved from its `Fit`) under its tip frame.
         let tip_frame = tip_pos[0] as FrameNumber;
         let call_activation = Activation {
             id: call_id,
@@ -183,7 +165,7 @@ impl Board {
             phase_id: tip_phase,
             lap: tip_lap,
             step: tip_idx as u32,
-            covers: covered_activations.to_vec(),
+            covers: covered_activations,
             past_tips: Vec::new(),
             covered_by: None,
             covered_frame: None,
@@ -192,10 +174,7 @@ impl Board {
         self.activations.insert(call_id, call_activation);
         self.push_call_to_frame(call_id, tip_frame);
 
-        // Remove matched edges, mark covered children, and absorb or lift remaining neighbor edges.
-        self.remove_edges(matched_edge_ids);
-        let state_by_activation_id = self.mark_new_call_children(call_id, neuron_id, covered_activations);
-        let touching = self.collect_touching_edges(covered_activations);
+        // Absorb internal edges between covered children and lift outside edges onto the new Call.
         let mut absorbed = Vec::new();
         let mut lifted_peers = Vec::new();
         for edge_id in touching {
@@ -293,243 +272,155 @@ impl Board {
         }
     }
 
-    /// Re-assemble invalidated new-Call fits purely from untouched `relation_matches` on `self.edges`,
+    /// Re-find invalidated new-Call fits from surviving edges still present in `Board.function_matches`,
     /// inserting any surviving partial fits directly back into `fit_index`.
-    fn reassemble_invalidated_fits(&self, invalidated: &[Fit], fit_index: &mut FitIndex) {
+    fn refind_invalidated_fits(&self, invalidated: &[Fit], fit_index: &mut FitIndex) {
 
-        // Re-check untouched surviving edges for every invalidated new-Call fit.
-        let mut checked_anchors: FxHashSet<(NeuronId, u16, EdgeId, bool)> = FxHashSet::default();
+        // Skip empty invalidation lists; 1-edge fits can never leave a surviving partial fit once touched.
+        if invalidated.is_empty() { return; }
+        let mut by_function: FxHashMap<NeuronId, Vec<EdgeId>> = FxHashMap::default();
         for fit in invalidated {
-            self.reassemble_surviving_new_fit(fit, &mut checked_anchors, fit_index);
+            if fit.matched_edges.len() <= 1 { continue; }
+            by_function
+                .entry(fit.interneuron_id)
+                .or_default()
+                .extend(fit.matched_edges.iter().map(|&(edge_id, _, _)| edge_id));
+        }
+        if by_function.is_empty() { return; }
+        let seeds = Self::normalize_seed_groups(by_function);
+        self.find_fits_for_surviving_edges(&seeds, fit_index);
+    }
+
+    /// Sort `by_function` deterministically by `interneuron_id` and sort/deduplicate each seed `EdgeId` list.
+    fn normalize_seed_groups(by_function: FxHashMap<NeuronId, Vec<EdgeId>>) -> Vec<(NeuronId, Vec<EdgeId>)> {
+
+        // Canonicalize both function order and per-function seed order for deterministic fit discovery.
+        let mut seeds: Vec<(NeuronId, Vec<EdgeId>)> = by_function.into_iter().collect();
+        seeds.sort_unstable_by_key(|&(interneuron_id, _)| interneuron_id);
+        for (_, edge_ids) in &mut seeds {
+            edge_ids.sort_unstable();
+            edge_ids.dedup();
+        }
+        seeds
+    }
+
+    /// Re-find surviving partial fits for each `(interneuron_id, surviving_edge_ids)` group.
+    fn find_fits_for_surviving_edges(&self, seeds: &[(NeuronId, Vec<EdgeId>)], fit_index: &mut FitIndex) {
+
+        // Extract only `function_matches.matches` entries belonging to `surviving_edge_ids` and find their fits.
+        for (interneuron_id, surviving_edge_ids) in seeds {
+            let Some(function_matches) = self.function_matches(*interneuron_id) else { continue; };
+            let seed_matches: Vec<RelationMatch> = function_matches
+                .matches
+                .iter()
+                .copied()
+                .filter(|m| surviving_edge_ids.binary_search(&m.edge_id).is_ok())
+                .collect();
+            self.find_function_fits(function_matches, &seed_matches, fit_index);
         }
     }
 
-    /// Re-assemble new-Call fits ONLY for `fit.interneuron_id` on the untouched surviving edges of `fit`.
-    fn reassemble_surviving_new_fit(
+    // ─────────────────────── Function-Grouped Fit Discovery ──────────────────
+
+    /// Find all eligible fits for `function_matches` seeded from `seed_matches`: fast-path 1-relation open threads,
+    /// or walk over a `MatchLookup` backed by `function_matches.matches`.
+    fn find_function_fits(
         &self,
-        fit: &Fit,
-        checked_anchors: &mut FxHashSet<(NeuronId, u16, EdgeId, bool)>,
+        function_matches: &FunctionMatches,
+        seed_matches: &[RelationMatch],
         fit_index: &mut FitIndex,
     ) {
 
-        // Visit each matched edge whose original top activations remain unchanged and uncovered on the board.
-        for &(edge_id, _, _) in &fit.matched_edges {
-            let Some(edge) = self.edges.get(&edge_id) else { continue; };
-            let top_a = edge.top_a().activation_id;
-            let top_b = edge.top_b().activation_id;
-            let tops_unchanged = fit.covers.iter().any(|&(id, _, _)| id == top_a)
-                && fit.covers.iter().any(|&(id, _, _)| id == top_b);
-            let tops_uncovered = self.activations.get(&top_a).map_or(false, |a| a.covered_by.is_none())
-                && self.activations.get(&top_b).map_or(false, |b| b.covered_by.is_none());
-            if !tops_unchanged || !tops_uncovered { continue; }
-            self.assemble_fits_on_edge(edge, Some(fit.interneuron_id), checked_anchors, fit_index);
+        // Skip in O(1) when the function is empty, has no seeds, or cannot reach strict majority.
+        let k = function_matches.function.relations.len();
+        if k == 0 || seed_matches.is_empty() || function_matches.matches.len() <= k / 2 { return; }
+
+        // A 1-relation open thread cannot walk beyond its anchor edge: build 1-edge fits directly.
+        if k == 1 && !function_matches.function.is_cycle {
+            self.find_single_relation_fits(function_matches, seed_matches, fit_index);
+            return;
         }
+
+        // Otherwise build a flat or indexed lookup over `function_matches.matches` and trace each seed occurrence once.
+        self.find_multi_relation_fits(function_matches, seed_matches, fit_index);
     }
 
-    // ─────────────────────── Unified Bidirectional Fit Assembly ──────────────
-
-    /// Assemble new-Call fits anchored on `edge`'s stored full-stack `relation_matches`.
-    fn assemble_fits_on_edge(
+    /// Build 1-edge fits directly for a 1-relation open thread across `seed_matches` (no walking).
+    fn find_single_relation_fits(
         &self,
-        edge: &Edge,
-        only_interneuron_id: Option<NeuronId>,
-        checked_anchors: &mut FxHashSet<(NeuronId, u16, EdgeId, bool)>,
+        function_matches: &FunctionMatches,
+        seed_matches: &[RelationMatch],
         fit_index: &mut FitIndex,
     ) {
 
-        // Walk each precomputed full-stack `RelationMatch` on `edge`.
-        for relation_match in &edge.relation_matches {
-            if only_interneuron_id.is_some_and(|only| only != relation_match.interneuron_id) { continue; }
-            self.try_anchor_new_call(edge, relation_match, checked_anchors, fit_index);
-        }
-    }
-
-    /// Try anchoring a brand-new Call fit on `(edge, relation_match)` after checking the O(1) matched-edge count.
-    fn try_anchor_new_call(
-        &self,
-        edge: &Edge,
-        relation_match: &RelationMatch,
-        checked_anchors: &mut FxHashSet<(NeuronId, u16, EdgeId, bool)>,
-        fit_index: &mut FitIndex,
-    ) {
-
-        // Skip in O(1) when the function is empty or fewer than `floor(k/2) + 1` edges match it.
-        let function = &relation_match.function;
-        if function.is_empty() { return; }
-        if self.matched_edge_count(relation_match.interneuron_id) <= (function.relations.len() as u32) / 2 { return; }
-        let anchor_key = (
-            relation_match.interneuron_id,
-            relation_match.relation_idx,
-            edge.id,
-            relation_match.forward,
-        );
-        if !checked_anchors.insert(anchor_key) { return; }
-        if let Some(fit) = self.fit_new_call_from_match(edge, relation_match) {
-            fit_index.insert(fit);
-        }
-    }
-
-    /// Assemble one candidate `Fit` for any function type (open thread, closed shape, or advancing cycle)
-    /// by seeding `(edge, anchor)` and walking outward in both directions via `Function::step_phase_position`.
-    fn fit_new_call_from_match(&self, edge: &Edge, anchor: &RelationMatch) -> Option<Fit> {
-
-        // Orient the anchor edge's two top activations and seed their `(phase_number, lap)` entries.
-        let function = &anchor.function;
-        let k = function.relations.len();
-        let anchor_relation_idx = anchor.relation_idx as usize;
-        let top_a = edge.top_a().activation_id;
-        let top_b = edge.top_b().activation_id;
-        let (anchor_a, anchor_b) = if anchor.forward { (top_a, top_b) } else { (top_b, top_a) };
-        let (p0, p1) = function.relation_beads(anchor_relation_idx);
-        let (phase_a, phase_b) = function.relation_phases(anchor_relation_idx);
-        let lap_a = 0i32;
-        let lap_b = if function.is_advancing_cycle() && anchor_relation_idx + 1 == k { 1 } else { 0 };
-        let mut placed: PlacedPhases = FxHashMap::default();
-        placed.insert((p0, lap_a), (anchor_a, phase_a));
-        placed.insert((p1, lap_b), (anchor_b, phase_b));
-        let mut used: FxHashSet<ActivationId> = FxHashSet::default();
-        used.insert(anchor_a);
-        used.insert(anchor_b);
-        let mut matched: MatchedRelations = FxHashMap::default();
-        matched.insert((anchor_relation_idx, lap_a), (edge.id, anchor.relation_id, anchor.error));
-
-        // Walk forward from `(anchor_b, p1, lap_b)` and backward from `(anchor_a, p0, lap_a)`.
-        self.walk_fit_direction(
-            anchor.interneuron_id,
-            function,
-            (anchor_b, p1, lap_b),
-            true,
-            &mut placed,
-            &mut used,
-            &mut matched,
-        );
-        self.walk_fit_direction(
-            anchor.interneuron_id,
-            function,
-            (anchor_a, p0, lap_a),
-            false,
-            &mut placed,
-            &mut used,
-            &mut matched,
-        );
-
-        // Normalize laps to start at 0, order covers and matched edges canonically, and score strict majority.
-        let covers = Self::finalize_walk_covers(placed);
-        let matched_edges = Self::finalize_walk_edges(matched);
-        self.build_fit(anchor.interneuron_id, Arc::clone(&anchor.function), covers, matched_edges)
-    }
-
-    /// Walk along `function` in `going_forward` direction from `(start_id, start_phase_number, start_lap)`,
-    /// placing uncovered neighbors and closing onto any already-placed `(phase_number, lap)`.
-    #[allow(clippy::too_many_arguments)]
-    fn walk_fit_direction(
-        &self,
-        interneuron_id: NeuronId,
-        function: &Function,
-        start: (ActivationId, usize, i32),
-        going_forward: bool,
-        placed: &mut PlacedPhases,
-        used: &mut FxHashSet<ActivationId>,
-        matched: &mut MatchedRelations,
-    ) {
-
-        // Step up to `MAX_LAPS * k` relations using `step_phase_position` (threads/shapes stop naturally in `<= k - 1`).
-        let max_steps = MAX_LAPS as usize * function.relations.len();
-        let (mut cur_id, mut cur_phase_number, mut cur_lap) = start;
-        for _ in 0..max_steps {
-
-            // Advance one relation in `going_forward` direction; stop past open-thread ends or already-matched relations.
-            let Some((relation_idx, next_phase_number, next_phase, next_lap)) =
-                function.step_phase_position(cur_phase_number, cur_lap, going_forward)
-            else {
-                break;
-            };
-            let relation_lap = if going_forward { cur_lap } else { next_lap };
-            if matched.contains_key(&(relation_idx, relation_lap)) { break; }
-
-            // If `(next_phase_number, next_lap)` is already placed (closed shape closing), check the direct edge and stop.
-            if let Some(&(other_id, _)) = placed.get(&(next_phase_number, next_lap)) {
-                self.try_close_placed_edge(
-                    cur_id,
-                    other_id,
-                    going_forward,
-                    interneuron_id,
-                    relation_idx,
-                    relation_lap,
-                    matched,
-                );
-                break;
+        // Emit one 2-cover, 1-edge `Fit` for each seed match without scanning older matches.
+        let (phase_a, phase_b) = function_matches.function.relation_phases(0);
+        for relation_match in seed_matches {
+            let covers = vec![(relation_match.from_id, phase_a, 0), (relation_match.to_id, phase_b, 0)];
+            let matched_edges = vec![(relation_match.edge_id, relation_match.relation_id, relation_match.error)];
+            if let Some(fit) = self.build_fit(
+                function_matches.interneuron_id,
+                Arc::clone(&function_matches.function),
+                covers,
+                matched_edges,
+            ) {
+                fit_index.insert(fit);
             }
-
-            // Otherwise pick the best matching uncovered neighbor edge, place it, and continue stepping.
-            let Some((edge_id, next_id, relation_id, _, error)) = self.find_best_matching_edge(
-                cur_id,
-                interneuron_id,
-                relation_idx as u16,
-                going_forward,
-                function,
-                used,
-            ) else {
-                break;
-            };
-            placed.insert((next_phase_number, next_lap), (next_id, next_phase));
-            used.insert(next_id);
-            matched.insert((relation_idx, relation_lap), (edge_id, relation_id, error));
-            cur_id = next_id;
-            cur_phase_number = next_phase_number;
-            cur_lap = next_lap;
         }
     }
 
-    /// Record the closing edge between `cur_id` and already-placed `other_id` if a matching edge exists on the board.
-    #[allow(clippy::too_many_arguments)]
-    fn try_close_placed_edge(
+    /// Walk connected occurrences of `function_matches.function` starting from `seed_matches` over `MatchLookup`,
+    /// skipping any `(edge_id, relation_no, from_id)` already traversed by an earlier walk.
+    fn find_multi_relation_fits(
         &self,
-        cur_id: ActivationId,
-        other_id: ActivationId,
-        going_forward: bool,
-        interneuron_id: NeuronId,
-        relation_idx: usize,
-        relation_lap: i32,
-        matched: &mut MatchedRelations,
+        function_matches: &FunctionMatches,
+        seed_matches: &[RelationMatch],
+        fit_index: &mut FitIndex,
     ) {
 
-        // Orient `(u, v)` along the relation direction and record the best direct edge match if present.
-        let (u, v) = if going_forward { (cur_id, other_id) } else { (other_id, cur_id) };
-        if let Some(hit) = self.find_best_edge_between(u, v, interneuron_id, relation_idx as u16) {
-            matched.insert((relation_idx, relation_lap), hit);
+        // Build a fast lookup over all active matches for this function (flat slice if small, indexed if large).
+        let lookup = MatchLookup::new(&function_matches.matches);
+
+        // Track traversed `(edge_id, relation_no, from_id)` matches so each connected occurrence is walked only once.
+        let mut visited_anchors = VisitedAnchors::default();
+        for seed_match in seed_matches {
+
+            // Skip any seed already covered by an earlier walk in this pass.
+            let anchor_key = (seed_match.edge_id, seed_match.relation_no, seed_match.from_id);
+            if !visited_anchors.insert(anchor_key) { continue; }
+
+            // Walk outward from `seed_match` in both directions and index the resulting Fit if eligible.
+            if let Some(fit) = self.fit_function_from_match(function_matches, seed_match, &lookup, &mut visited_anchors) {
+                fit_index.insert(fit);
+            }
         }
     }
 
-    /// Sort placed `(phase_number, lap)` entries canonically by `(lap, phase_number)` and normalize `min_lap` to `0`.
-    fn finalize_walk_covers(placed: PlacedPhases) -> Vec<(ActivationId, PhaseId, i32)> {
+    /// Build one candidate `Fit` for any function type (open thread, closed shape, or advancing cycle)
+    /// by seeding a `FitWalk` on `anchor` and extending it forward and backward over `lookup`.
+    fn fit_function_from_match(
+        &self,
+        function_matches: &FunctionMatches,
+        anchor: &RelationMatch,
+        lookup: &MatchLookup<'_>,
+        visited_anchors: &mut VisitedAnchors,
+    ) -> Option<Fit> {
 
-        // Sort by `(lap, phase_number)` so threads/shapes follow `0..k` and advancing cycles follow streak order.
-        let mut entries: Vec<((i32, usize), ActivationId, PhaseId)> = placed
-            .into_iter()
-            .map(|((phase_number, lap), (activation_id, phase_id))| ((lap, phase_number), activation_id, phase_id))
-            .collect();
-        entries.sort_unstable_by_key(|&(order, _, _)| order);
-        let min_lap = entries.first().map_or(0, |&((lap, _), _, _)| lap);
-        entries
-            .into_iter()
-            .map(|((lap, _), activation_id, phase_id)| (activation_id, phase_id, lap - min_lap))
-            .collect()
+        // Seed the walk with `anchor`'s two activations and matched edge, then extend outward in both directions.
+        let function = &function_matches.function;
+        let mut walk = FitWalk::from_anchor(function, lookup, anchor, visited_anchors);
+        walk.extend_forward();
+        walk.extend_backward();
+
+        // Bail out before sorting or allocating if the walk cannot meet strict majority (`> k / 2` edges).
+        if !walk.has_strict_majority() { return None; }
+
+        // Normalize laps to start at 0, order covers and matched edges canonically, and score the fit.
+        let (covers, matched_edges) = walk.into_covers_and_edges();
+        self.build_fit(function_matches.interneuron_id, Arc::clone(function), covers, matched_edges)
     }
 
-    /// Sort matched relations canonically by `(relation_lap, relation_idx)` and return `(EdgeId, RelationId, error)`s.
-    fn finalize_walk_edges(matched: MatchedRelations) -> Vec<(EdgeId, RelationId, f32)> {
-
-        // Order matched edges deterministically along lap then relation order.
-        let mut entries: Vec<((i32, usize), (EdgeId, RelationId, f32))> = matched
-            .into_iter()
-            .map(|((relation_idx, relation_lap), hit)| ((relation_lap, relation_idx), hit))
-            .collect();
-        entries.sort_unstable_by_key(|&(order, _)| order);
-        entries.into_iter().map(|(_, hit)| hit).collect()
-    }
-
-    // ─────────────────────── Shared Fit Scoring & Edge Helpers ───────────────
+    // ─────────────────────── Shared Fit Scoring Helpers ──────────────────────
 
     /// Score `matched_edges` against `function.relations.len()`, build a `Fit`, and return it if eligible.
     fn build_fit(
@@ -573,73 +464,5 @@ impl Board {
             channel = Some(activation_channel);
         }
         channel.is_some()
-    }
-
-    /// Find the lowest-error active edge leaving `from_activation_id` matching
-    /// `(interneuron_id, relation_idx, going_forward)` to an uncovered activation not in `exclude`.
-    fn find_best_matching_edge(
-        &self,
-        from_activation_id: ActivationId,
-        interneuron_id: NeuronId,
-        relation_idx: u16,
-        going_forward: bool,
-        function: &Function,
-        exclude: &FxHashSet<ActivationId>,
-    ) -> Option<(EdgeId, ActivationId, RelationId, PhaseId, f32)> {
-
-        // Scan edges touching `from_activation_id` using their stored full-stack `relation_matches`.
-        let edge_ids = self.activation_edges.get(&from_activation_id)?;
-        let mut best: Option<(EdgeId, ActivationId, RelationId, PhaseId, f32)> = None;
-        for &edge_id in edge_ids {
-            let Some(edge) = self.edges.get(&edge_id) else { continue; };
-            let Some((other_activation_id, relation_id, next_phase, error)) =
-                edge.match_step(from_activation_id, interneuron_id, relation_idx, going_forward, function)
-            else {
-                continue;
-            };
-            let is_blocked = exclude.contains(&other_activation_id)
-                || self.activations.get(&other_activation_id).map_or(true, |a| a.covered_by.is_some());
-            if is_blocked { continue; }
-            if Self::is_better_edge(error, edge_id, best.map(|(id, _, _, _, err)| (id, err))) {
-                best = Some((edge_id, other_activation_id, relation_id, next_phase, error));
-            }
-        }
-        best
-    }
-
-    /// Find the lowest-error active edge directly connecting already-placed phases `u_activation_id`
-    /// and `v_activation_id` for `(interneuron_id, relation_idx)`.
-    fn find_best_edge_between(
-        &self,
-        u_activation_id: ActivationId,
-        v_activation_id: ActivationId,
-        interneuron_id: NeuronId,
-        relation_idx: u16,
-    ) -> Option<(EdgeId, RelationId, f32)> {
-
-        // Scan active edges on `u_activation_id` for the lowest-error stored match ending on `v_activation_id`.
-        let edge_ids = self.activation_edges.get(&u_activation_id)?;
-        let mut best: Option<(EdgeId, RelationId, f32)> = None;
-        for &edge_id in edge_ids {
-            let Some(edge) = self.edges.get(&edge_id) else { continue; };
-            let Some((relation_id, error)) =
-                edge.match_between(u_activation_id, v_activation_id, interneuron_id, relation_idx)
-            else {
-                continue;
-            };
-            if Self::is_better_edge(error, edge_id, best.map(|(id, _, err)| (id, err))) {
-                best = Some((edge_id, relation_id, error));
-            }
-        }
-        best
-    }
-
-    /// Whether `(error, edge_id)` beats the current `best` `(best_id, best_error)` (lower error, then lower `EdgeId`).
-    #[inline]
-    fn is_better_edge(error: f32, edge_id: EdgeId, best: Option<(EdgeId, f32)>) -> bool {
-        match best {
-            None => true,
-            Some((best_id, best_err)) => error < best_err - 1e-6 || ((error - best_err).abs() <= 1e-6 && edge_id < best_id),
-        }
     }
 }

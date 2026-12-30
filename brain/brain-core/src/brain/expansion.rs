@@ -16,18 +16,18 @@ use crate::core::Position;
 use crate::dictionary::Function;
 use crate::types::*;
 
-/// Read the `(neuron, phase_id)` of bead `bead_idx` in `def`.
+/// Read the `(neuron, phase_id)` of phase `phase_number` in `def`.
 #[allow(dead_code)]
 #[inline]
-fn bead_symbol(def: &Function, bead_idx: usize) -> (NeuronId, PhaseId) {
+fn bead_symbol(def: &Function, phase_number: usize) -> (NeuronId, PhaseId) {
 
-    // Read `top_a` for interior/leading beads, or `top_b` of the last relation for the trailing bead.
-    if bead_idx < def.relations.len() {
-        let top = def.relations[bead_idx].top_a();
+    // Read `top_a` for interior/leading phases, or `top_b` of the last relation for the trailing phase.
+    if phase_number < def.relations.len() {
+        let top = def.relations[phase_number].top_a();
         (top.neuron_id, top.phase_id)
     }
     else {
-        let top = def.relations[bead_idx - 1].top_b();
+        let top = def.relations[phase_number - 1].top_b();
         (top.neuron_id, top.phase_id)
     }
 }

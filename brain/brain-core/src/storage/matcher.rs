@@ -3,7 +3,7 @@
 /// Hop 1 (`get_edge_functions`): query each edge's `top_a` neuron in parallel for potential matching
 /// functions from its local `function_index`.
 /// Hop 2 (`match_edge_relations`): query each potential interneuron in parallel to match those edges
-/// against its own `Function` relations, then collect the matched relations back into edge order.
+/// against its own `Function` relations, returning matches already grouped per function.
 
 use std::sync::Arc;
 
@@ -17,12 +17,12 @@ use crate::types::*;
 
 impl Thalamus {
     /// Match every edge in `edges` against `Thalamus` in two parallel neuron-local hops,
-    /// returning `RelationMatch`es in the exact input order of `edges`.
+    /// returning full-stack matches already grouped per matched interneuron (sorted by `interneuron_id`).
     pub fn match_edges(
         &self,
         edges: &[&Edge],
         only_interneuron_id: Option<NeuronId>,
-    ) -> Vec<(EdgeId, Vec<RelationMatch>)> {
+    ) -> Vec<FunctionMatches> {
 
         // Short-circuit empty edge batches.
         if edges.is_empty() { return Vec::new(); }
@@ -87,23 +87,21 @@ impl Thalamus {
     }
 
     /// Hop 2: match each edge against the relations of its potential interneurons' `Function` definitions,
-    /// returning `(EdgeId, Vec<RelationMatch>)` in the exact input order of `edges`.
+    /// returning non-empty `FunctionMatches` ordered deterministically by `interneuron_id`.
     fn match_edge_relations(
         &self,
         edges: &[&Edge],
         edge_functions: Vec<(usize, Vec<NeuronId>)>,
-    ) -> Vec<(EdgeId, Vec<RelationMatch>)> {
+    ) -> Vec<FunctionMatches> {
 
         // Build per-interneuron edge queries sorted deterministically by `interneuron_id`.
         let queries = self.get_interneuron_queries(edge_functions);
 
-        // Execute the queries in parallel inside each interneuron's owning column.
+        // Execute the queries in parallel inside each interneuron's owning column and keep non-empty hits.
         let results = self.dispatch_read(queries, |neuron, edge_indices| {
             neuron.match_edge_relations(edges, &edge_indices)
         });
-
-        // Organize matched relations back into input edge order.
-        Self::collect_edge_relations(edges, results)
+        results.into_iter().flatten().collect()
     }
 
     /// Invert `(edge_idx, interneuron_ids)` hits into `(interneuron_id, edge_indices)` queries for Hop 2,
@@ -130,28 +128,13 @@ impl Thalamus {
         queries
     }
 
-    /// Collect per-interneuron `(edge_idx, RelationMatch)` results back into `edges`'s exact input order.
-    fn collect_edge_relations(
-        edges: &[&Edge],
-        per_interneuron: Vec<Vec<(usize, RelationMatch)>>,
-    ) -> Vec<(EdgeId, Vec<RelationMatch>)> {
-
-        // Pre-allocate one output bucket per input edge and append matches in Hop-2 query order.
-        let mut out: Vec<(EdgeId, Vec<RelationMatch>)> =
-            edges.iter().map(|edge| (edge.id, Vec::new())).collect();
-        for (edge_idx, relation_match) in per_interneuron.into_iter().flatten() {
-            out[edge_idx].1.push(relation_match);
-        }
-        out
-    }
-
     /// Filter active `edges` against `interneuron_id`'s current `Function` inside its owning column,
-    /// returning `(current_function, non_empty_edge_matches)` for learning refresh after function mutation.
+    /// returning `(current_function, matches)` for learning refresh after function mutation.
     pub fn match_interneuron_edges(
         &self,
         interneuron_id: NeuronId,
         edges: &[&Edge],
-    ) -> (Option<Arc<Function>>, Vec<(EdgeId, Vec<RelationMatch>)>) {
+    ) -> (Option<Arc<Function>>, Vec<RelationMatch>) {
 
         // Skip retired interneurons before dispatching to the owning column.
         if !self.registry.is_alive(interneuron_id) { return (None, Vec::new()); }

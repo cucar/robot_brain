@@ -167,83 +167,87 @@ impl Neuron {
     }
 
     /// Hop 2: match every edge indexed by `edge_indices` against `self.function`'s relations (forward and reversed),
-    /// lazily sharing one `Arc<Function>` across all matches returned by this interneuron.
-    pub fn match_edge_relations(&self, edges: &[&Edge], edge_indices: &[usize]) -> Vec<(usize, RelationMatch)> {
+    /// Match each targeted edge in `edge_indices` against `self.function`'s relations in both orientations,
+    /// returning `Some(FunctionMatches)` only when at least one edge matches (sharing one `Arc<Function>`).
+    pub fn match_edge_relations(&self, edges: &[&Edge], edge_indices: &[usize]) -> Option<FunctionMatches> {
 
         // Skip retired interneurons or neurons holding no non-empty `Function`.
-        if !self.alive { return Vec::new(); }
-        let Some(function) = self.function.as_ref() else { return Vec::new(); };
-        if function.is_empty() { return Vec::new(); }
+        if !self.alive { return None; }
+        let function = self.function.as_ref()?;
+        if function.is_empty() { return None; }
 
-        // Match each targeted edge against this interneuron's relations, wrapping `function` in `Arc` at most once.
-        let mut shared_function: Option<Arc<Function>> = None;
+        // Match each targeted edge against `self.function`; wrap `function` only if any matched.
         let mut matches = Vec::new();
         for &edge_idx in edge_indices {
-            self.match_edge(edges[edge_idx], edge_idx, function, &mut shared_function, &mut matches);
+            self.match_edge(edges[edge_idx], &mut matches);
         }
-        matches
+        if matches.is_empty() { return None; }
+        Some(FunctionMatches { interneuron_id: self.id, function: Arc::new(function.clone()), matches })
     }
 
     /// Filter active `edges` against `self.function`'s top neurons and match qualifying edges locally,
-    /// returning `(current_function, non_empty_edge_matches)` for `refresh_interneuron_edge_matches`.
-    pub fn refresh_edge_matches(&self, edges: &[&Edge]) -> (Option<Arc<Function>>, Vec<(EdgeId, Vec<RelationMatch>)>) {
+    /// returning `(current_function, matches)` for `refresh_interneuron_edge_matches`.
+    pub fn refresh_edge_matches(&self, edges: &[&Edge]) -> (Option<Arc<Function>>, Vec<RelationMatch>) {
 
         // Return empty immediately if this interneuron is retired or holds no non-empty `Function`.
         if !self.alive { return (None, Vec::new()); }
         let Some(function) = self.function.as_ref() else { return (None, Vec::new()); };
         if function.is_empty() { return (None, Vec::new()); }
 
-        // Pre-filter active edges by top neurons and match only edges that can hit `self.function`.
-        let shared = Arc::new(function.clone());
-        let mut shared_slot = Some(Arc::clone(&shared));
-        let mut updated = Vec::new();
+        // Pre-filter active edges by top neurons and collect all full-stack matches for `self.function`.
+        let mut matches = Vec::new();
         for &edge in edges {
-            if !Self::edge_matches_function_tops(edge, &shared) { continue; }
-            let mut per_edge = Vec::new();
-            self.match_edge(edge, 0, function, &mut shared_slot, &mut per_edge);
-            if !per_edge.is_empty() {
-                updated.push((edge.id, per_edge.into_iter().map(|(_, m)| m).collect()));
-            }
+            if !self.edge_matches_function_tops(edge) { continue; }
+            self.match_edge(edge, &mut matches);
         }
-        (Some(shared), updated)
+        (Some(Arc::new(function.clone())), matches)
     }
 
-    /// Match one edge against every relation of `function` in both forward (`a -> b`) and reversed (`b -> a`) orientations.
-    fn match_edge(
-        &self,
-        edge: &Edge,
-        edge_idx: usize,
-        function: &Function,
-        shared_function: &mut Option<Arc<Function>>,
-        out: &mut Vec<(usize, RelationMatch)>,
-    ) {
+    /// Match one edge against every relation of `self.function` in both forward (`a -> b`) and reversed (`b -> a`) orientations.
+    fn match_edge(&self, edge: &Edge, out: &mut Vec<RelationMatch>) {
 
-        // Skip edges missing either stack, and precompute the negated offset once for reversed checks.
+        // Skip if `self.function` is absent or `edge` is missing either stack; read top IDs and negated offset once.
+        let Some(function) = self.function.as_ref() else { return; };
         if edge.a_stack.is_empty() || edge.b_stack.is_empty() { return; }
+        let top_a = edge.top_a().activation_id;
+        let top_b = edge.top_b().activation_id;
         let negated_offset = edge.offset.negated();
 
-        // Check every relation of `function` against `edge` in both orientations.
-        for (relation_idx, relation) in function.relations.iter().enumerate() {
+        // Check every relation of `self.function` against `edge` in both orientations.
+        for (relation_no, relation) in function.relations.iter().enumerate() {
 
-            // Forward orientation (`a_stack -> b_stack` at `+offset`): lazily share `function` and record the match.
+            // Forward orientation (`a_stack -> b_stack` at `+offset`): record match oriented `top_a -> top_b`.
             if let Some(error) = relation.match_oriented(&edge.a_stack, &edge.b_stack, &edge.offset) {
-                let shared = Arc::clone(shared_function.get_or_insert_with(|| Arc::new(function.clone())));
-                out.push((edge_idx, Function::build_relation_match(shared, self.id, relation_idx, true, error)));
+                out.push(RelationMatch {
+                    edge_id: edge.id,
+                    from_id: top_a,
+                    to_id: top_b,
+                    relation_id: relation.relation_id,
+                    relation_no: relation_no as u16,
+                    error,
+                });
             }
 
-            // Reversed orientation (`b_stack -> a_stack` at `-offset`): lazily share `function` and record the match.
+            // Reversed orientation (`b_stack -> a_stack` at `-offset`): record match oriented `top_b -> top_a`.
             if let Some(error) = relation.match_oriented(&edge.b_stack, &edge.a_stack, &negated_offset) {
-                let shared = Arc::clone(shared_function.get_or_insert_with(|| Arc::new(function.clone())));
-                out.push((edge_idx, Function::build_relation_match(shared, self.id, relation_idx, false, error)));
+                out.push(RelationMatch {
+                    edge_id: edge.id,
+                    from_id: top_b,
+                    to_id: top_a,
+                    relation_id: relation.relation_id,
+                    relation_no: relation_no as u16,
+                    error,
+                });
             }
         }
     }
 
-    /// Whether `edge`'s top neuron pair matches any relation of `function` in either orientation.
+    /// Whether `edge`'s top neuron pair matches any relation of `self.function` in either orientation.
     #[inline]
-    fn edge_matches_function_tops(edge: &Edge, function: &Function) -> bool {
+    fn edge_matches_function_tops(&self, edge: &Edge) -> bool {
 
         // Compare the edge's top neuron pair against every relation's top neurons in both orientations.
+        let Some(function) = self.function.as_ref() else { return false; };
         let top_a_id = edge.top_a().neuron_id;
         let top_b_id = edge.top_b().neuron_id;
         function.relations.iter().any(|relation| {

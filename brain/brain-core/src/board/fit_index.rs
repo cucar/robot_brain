@@ -25,7 +25,6 @@ pub(super) struct FitIndex {
     fits: FxHashMap<FitId, Fit>,
     by_rank: BTreeSet<FitRankKey>,
     rank_by_id: FxHashMap<FitId, FitRankKey>,
-    key_by_id: FxHashMap<FitId, FitKey>,
     by_key: FxHashMap<FitKey, FitId>,
     by_activation: FxHashMap<ActivationId, Vec<FitId>>,
 }
@@ -47,8 +46,7 @@ impl FitIndex {
 
         // Register `fit_id` in all secondary indexes and store `fit`.
         self.index_activations(fit_id, &fit);
-        self.by_key.insert(key.clone(), fit_id);
-        self.key_by_id.insert(fit_id, key);
+        self.by_key.insert(key, fit_id);
         self.by_rank.insert(rank.clone());
         self.rank_by_id.insert(fit_id, rank);
         self.fits.insert(fit_id, fit);
@@ -56,7 +54,9 @@ impl FitIndex {
 
     /// Remove and return the highest-ranked live `Fit`, if any.
     pub(super) fn pop_best(&mut self) -> Option<Fit> {
-        let best_id = self.by_rank.last().map(|rank| rank.5.0)?;
+
+        // Unwrap `Reverse(fit_id)` from the highest-ranked tuple in `by_rank`.
+        let best_id = self.by_rank.last().map(|(_, _, _, _, _, Reverse(fit_id))| *fit_id)?;
         self.remove(best_id)
     }
 
@@ -150,9 +150,10 @@ impl FitIndex {
         let fit = self.fits.remove(&fit_id)?;
         if let Some(rank) = self.rank_by_id.remove(&fit_id) {
             self.by_rank.remove(&rank);
-        }
-        if let Some(key) = self.key_by_id.remove(&fit_id) {
-            self.by_key.remove(&key);
+
+            // Unwrap `(Reverse(interneuron_id), Reverse(sorted_activations))` from `rank` to rebuild `FitKey` by move.
+            let (_, _, _, Reverse(interneuron_id), Reverse(sorted_activations), _) = rank;
+            self.by_key.remove(&(interneuron_id, sorted_activations));
         }
 
         // Clean up the activation inverted index.
