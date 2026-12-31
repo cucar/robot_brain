@@ -296,8 +296,9 @@ fn test_hollow_square_absorbs_and_closes_then_opens_on_break() {
         sq_brain.reset_context();
         sq_brain.process_frame(&sq_img, Vec::new());
     }
+    let apex_count = sq_brain.last_stats.apex_activations;
     assert_eq!(
-        sq_brain.last_stats.apex_activations, 1,
+        apex_count, 1,
         "5x5 white hollow square should compress to 1 apex Call; dict={:?}",
         sq_brain.get_dictionary_entries().iter().map(|e| &e.description).collect::<Vec<_>>()
     );
@@ -1762,4 +1763,56 @@ fn test_parallel_edge_matching_matches_across_region_column_layouts() {
     for (regions, columns) in [(1, 3), (2, 2), (4, 4)] {
         assert_eq!(run_layout_signature(regions, columns), baseline, "layout {regions}x{columns} differed");
     }
+}
+
+/// Run a regime-shift workload exercising `Create`, `Join`, `Leave`, `Cut-Split`, `Inline-Merge`,
+/// and `Decommission` on `(regions, columns)` and return `(dictionary, outputs, alive, retired)`.
+fn run_full_lifecycle_signature(
+    regions: usize,
+    columns: usize,
+) -> (Vec<(NeuronId, String)>, Vec<Vec<(u32, u32)>>, usize, usize) {
+
+    // Build a 16-bucket event+action brain with tight `H = 8` so regime shifts force Leave, Cut-Split,
+    // Inline-Merge, and Decommission across the whole lifecycle.
+    let mut brain = Brain::new(8, Policy::events_to_actions(), regions, columns, true, activation_dimensions(6, &[]));
+    let ch = brain.declare_channel("s", Some(("ev", 16)), Some(("ac", 4)), &[]);
+    let (ev, ac) = (brain.channels[ch as usize].event.unwrap(), brain.channels[ch as usize].action.unwrap());
+    let mut predictions = Vec::new();
+    let mut total_retired = 0usize;
+
+    // Stream four regimes: build threads, combine/splice them, break interior relations, then retire them.
+    let stream = (0..8u32)
+        .flat_map(|lap| [0, 1, 2, 3, 4, 5, 10 + (lap % 6)])
+        .chain((0..8u32).flat_map(|lap| [2, 3, 0, 1, 10 + (lap % 6)]))
+        .chain((0..8u32).flat_map(|lap| [0, 1, 6, 7, 4, 5, 10 + (lap % 6)]))
+        .chain((0..10u32).flat_map(|lap| [8, 9, 10 + (lap % 6)]));
+    for (step, bucket) in stream.enumerate() {
+        let out = brain.process_frame(
+            &[
+                Input { neuron_dimension: ev, bucket, pos: Position::zero() },
+                Input { neuron_dimension: ac, bucket: (step % 4) as u32, pos: Position::zero() },
+            ],
+            vec![Reward { reward: if step % 3 == 0 { 1.0 } else { -0.5 }, channels: Vec::new(), frames: 2 }],
+        );
+        total_retired += brain.last_stats.retired;
+        predictions.push(out.into_iter().map(|o| (o.neuron_dimension, o.bucket)).collect());
+    }
+
+    // Snapshot dictionary descriptions, outputs, alive count, and total retired interneurons.
+    let dict = brain
+        .get_dictionary_entries()
+        .into_iter()
+        .map(|entry| (entry.interneuron_id, entry.description))
+        .collect();
+    (dict, predictions, brain.alive, total_retired)
+}
+
+#[test]
+/// Full learning + decommissioning lifecycle must match bit-for-bit across `1x1` and `2x4` with zero direct neuron access.
+fn test_full_lifecycle_parity_across_regions_and_columns() {
+
+    // Compare `1x1` baseline against `2x4` (which asserts zero direct `Thalamus::neuron` access during `process_frame`).
+    let baseline = run_full_lifecycle_signature(1, 1);
+    assert!(baseline.3 > 0, "expected retirements during regime shifts");
+    assert_eq!(run_full_lifecycle_signature(2, 4), baseline, "2x4 lifecycle differed from 1x1 baseline");
 }

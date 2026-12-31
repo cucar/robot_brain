@@ -15,73 +15,159 @@ use std::collections::BTreeSet;
 
 use rustc_hash::FxHashMap;
 
-use super::types::{Cand, Proposal};
+use super::types::{BucketCandidate, Proposal};
 use crate::brain::{Brain, Output};
 use crate::core::Position;
-use crate::storage::{OutcomeTally, OutcomeTarget};
+use crate::storage::{IndexDelta, OutcomeTally, OutcomeTarget, OutcomeWrite};
 use crate::types::*;
 
 /// Aggregated voter ballots for the next frame, keyed by `(neuron_dimension, board_position)`.
 #[derive(Default)]
 struct BallotBox {
-    table: FxHashMap<(NeuronDimensionId, Position), FxHashMap<u32, Cand>>,
+    table: FxHashMap<(NeuronDimensionId, Position), FxHashMap<u32, BucketCandidate>>,
     voters_at: FxHashMap<(NeuronDimensionId, Position), usize>,
     untried_at: FxHashMap<(NeuronDimensionId, Position), BTreeSet<u32>>,
     silent_share: FxHashMap<(NeuronDimensionId, Position), f64>,
 }
 
+/// Prepared electorate reads collected before the single fused end-of-frame `Thalamus` op.
+struct ElectorateReads {
+    candidates: Vec<ActivationId>,
+    readers: Vec<ActivationId>,
+    chain_of: FxHashMap<ActivationId, Vec<ActivationId>>,
+    reads: Vec<(NeuronId, (PhaseId, i32))>,
+}
+
 impl Brain {
+    /// Execute the single fused end-of-frame `Thalamus` op (`Rewards` -> `Forget` + `Decommission`
+    /// parent `index_deltas` -> `Infer` tallies), resolve inference for `frame_no + 1`, and stash
+    /// weak predictions for the next frame.
+    pub(crate) fn run_end_of_frame_and_infer(
+        &mut self,
+        reward_tasks: Vec<(NeuronId, Vec<OutcomeWrite>)>,
+        pre_forget_version: usize,
+        decommission_deltas: Vec<(NeuronId, Vec<IndexDelta>)>,
+    ) -> Vec<Output> {
+
+        // Prepare electorate readers before running the single fused end-of-frame `Thalamus` op.
+        let ahead = self.frame_no + 1;
+        let electorate = self.collect_electorate_reads(ahead);
+        let tallies = self.thalamus.execute_end_of_frame_op(
+            reward_tasks,
+            pre_forget_version,
+            decommission_deltas,
+            electorate.reads,
+        );
+
+        // Apply ancestor inhibition, tally ballots, resolve outputs, and stash weak predictions.
+        let voters = self.build_voters_from_tallies(
+            ahead,
+            electorate.candidates,
+            &electorate.readers,
+            &electorate.chain_of,
+            tallies,
+        );
+        let ballots = self.tally_ballots(&voters);
+        let inference = self.resolve_inference(ballots, ahead);
+        self.stash_pending_weak(&inference, ahead);
+        inference
+    }
+
+    /// Collect all eligible voting activations in the temporal window, their covering ancestor chains,
+    /// and the `(neuron_id, (phase_id, offset_t))` tally queries needed for `ahead`.
+    fn collect_electorate_reads(&self, ahead: FrameNumber) -> ElectorateReads {
+
+        // Eligible electorate: alive activations inside the temporal window; weak ones vote on their own frame only.
+        let window = self.time_size() as FrameNumber;
+        let mut candidates: Vec<ActivationId> = self
+            .board
+            .activations
+            .values()
+            .filter(|activation| {
+                let age = self.frame_no - activation.pos[0] as FrameNumber;
+                age >= 0 && age < window && (activation.strong || age == 0)
+            })
+            .map(|activation| activation.id)
+            .collect();
+        candidates.sort_unstable();
+
+        // Include every covering Call above each candidate so we know which dimensions it silences.
+        let (readers, chain_of) = self.collect_covering_chains(&candidates);
+        let reads: Vec<(NeuronId, (PhaseId, i32))> = readers
+            .iter()
+            .filter_map(|activation_id| self.board.activation(*activation_id))
+            .map(|activation| {
+                (activation.neuron_id, (activation.phase_id, (ahead - activation.pos[0] as FrameNumber) as i32))
+            })
+            .collect();
+        ElectorateReads { candidates, readers, chain_of, reads }
+    }
+
+    /// Gather deduplicated reader activation IDs and per-candidate covering ancestor chains.
+    fn collect_covering_chains(
+        &self,
+        candidates: &[ActivationId],
+    ) -> (Vec<ActivationId>, FxHashMap<ActivationId, Vec<ActivationId>>) {
+
+        // Walk each candidate's linear `covered_by` chain and union all covering ancestors into `readers`.
+        let mut readers: Vec<ActivationId> = candidates.to_vec();
+        let mut chain_of: FxHashMap<ActivationId, Vec<ActivationId>> = FxHashMap::default();
+        for &activation_id in candidates {
+            let chain: Vec<ActivationId> = self
+                .board
+                .list_covering_states(activation_id)
+                .iter()
+                .map(|state| state.activation_id)
+                .collect();
+            readers.extend(chain.iter().copied());
+            chain_of.insert(activation_id, chain);
+        }
+        readers.sort_unstable();
+        readers.dedup();
+        (readers, chain_of)
+    }
+
+    /// Convert raw reader tallies into base proposals, apply ancestor inhibition, and record voter stats.
+    fn build_voters_from_tallies(
+        &mut self,
+        ahead: FrameNumber,
+        candidates: Vec<ActivationId>,
+        readers: &[ActivationId],
+        chain_of: &FxHashMap<ActivationId, Vec<ActivationId>>,
+        tallies: Vec<Vec<OutcomeTally>>,
+    ) -> Vec<(ActivationId, Vec<Proposal>)> {
+
+        // Project each non-empty reader tally list into sorted base proposals.
+        let mut proposals_of: FxHashMap<ActivationId, Vec<Proposal>> = FxHashMap::default();
+        for (&activation_id, found) in readers.iter().zip(tallies) {
+            if !found.is_empty() {
+                proposals_of.insert(activation_id, self.list_proposals(activation_id, &found, ahead));
+            }
+        }
+
+        // Silence covered activations in any dimension where a covering ancestor speaks and record voter counts.
+        let voters = self.filter_unsilenced_voters(candidates, chain_of, &proposals_of);
+        self.last_stats.voters = voters.len();
+        self.last_stats.voters_above_base = voters
+            .iter()
+            .filter(|(activation_id, _)| self.board.activation(*activation_id).map_or(false, |a| a.height > 0))
+            .count();
+        voters
+    }
+
     /// Turn what one activation's neuron recorded at its `(phase_id, offset_t = age + 1)` into the
     /// base symbols it proposes for `ahead`, one entry per symbol and position.
     fn list_proposals(&self, activation_id: ActivationId, tallies: &[OutcomeTally], ahead: FrameNumber) -> Vec<Proposal> {
 
-        let Some(a) = self.board.activation(activation_id) else {
-            return Vec::new();
-        };
+        // Merge tallies projecting onto the same `(neuron_dimension, pos, bucket)` target.
+        let Some(activation) = self.board.activation(activation_id) else { return Vec::new(); };
         let dim_count = self.activation_dimensions.len();
         let mut merged: FxHashMap<(NeuronDimensionId, Position, Option<u32>), (u32, f64, f64)> = FxHashMap::default();
         for tally in tallies {
-
-            // Silence in an action neuron dimension is proposed for the frame ahead, at zero in space.
-            let named = match tally.target {
-                OutcomeTarget::Neuron(neuron, _) => neuron,
-                OutcomeTarget::Silent(neuron_dim) => {
-                    let silent_activation_dimensions = self.neuron_dimension_activation_dimensions(neuron_dim);
-                    let pos = Position::make(dim_count, |d| if d == 0 { Some(ahead as i32) } else { silent_activation_dimensions.has(d).then_some(0) });
-                    merged.entry((neuron_dim, pos, None)).or_insert((0, 0.0, 0.0)).0 += tally.count;
-                    continue;
-                }
-            };
-            let Some(target) = self.thalamus.registry.get(named) else {
-                continue;
-            };
-            if !target.alive {
-                continue;
-            }
-
-            // Only a base target proposes: it stands where the offset puts it.
-            // An outcome naming a function waits for higher-level expansion and proposes nothing.
-            let Some(neuron_dim) = target.neuron_dimension else {
-                continue;
-            };
-            if target.kind == NeuronKind::Inter {
-                continue;
-            }
-            let target_activation_dimensions = self.neuron_dimension_activation_dimensions(neuron_dim);
-            let pos = Position::make(dim_count, |d| {
-                if d == 0 {
-                    Some(ahead as i32)
-                } else if target_activation_dimensions.has(d) {
-                    Some(a.pos[d] + tally.offset[d])
-                } else {
-                    None
-                }
-            });
-            let slot = merged.entry((neuron_dim, pos, Some(target.bucket))).or_insert((0, 0.0, 0.0));
-            slot.0 += tally.count;
-            slot.1 += tally.total;
-            slot.2 += tally.abs_total;
+            self.record_tally_proposal(&activation.pos, dim_count, tally, ahead, &mut merged);
         }
+
+        // Collect merged proposals in deterministic `(neuron_dimension, pos, bucket)` order.
         let mut proposals: Vec<Proposal> = merged
             .into_iter()
             .map(|((neuron_dimension, pos, bucket), (count, total, abs_total))| Proposal {
@@ -97,247 +183,345 @@ impl Brain {
         proposals
     }
 
-    /// Infer events and actions for `frame_no + 1` via electorate voting, ancestor inhibition, and
-    /// resolution, and stash the inferred outputs as pending weak predictions for the next frame.
-    pub(crate) fn infer(&mut self) -> Vec<Output> {
-        let ahead = self.frame_no + 1;
-        let voters = self.gather_voters(ahead);
-        let ballots = self.tally_ballots(&voters);
-        let inference = self.resolve_inference(ballots, ahead);
-        self.stash_pending_weak(&inference, ahead);
-        inference
+    /// Project one `OutcomeTally` onto `merged` (silence at zero in space, living base targets at `holder + offset`).
+    fn record_tally_proposal(
+        &self,
+        holder_pos: &Position,
+        dim_count: usize,
+        tally: &OutcomeTally,
+        ahead: FrameNumber,
+        merged: &mut FxHashMap<(NeuronDimensionId, Position, Option<u32>), (u32, f64, f64)>,
+    ) {
+
+        // Silence in an action neuron dimension is proposed for the frame ahead, at zero in space.
+        let named = match tally.target {
+            OutcomeTarget::Neuron(neuron, _) => neuron,
+            OutcomeTarget::Silent(neuron_dim) => {
+                let silent_dims = self.neuron_dimension_activation_dimensions(neuron_dim);
+                let pos = Position::make(dim_count, |axis| {
+                    if axis == 0 { Some(ahead as i32) } else { silent_dims.has(axis).then_some(0) }
+                });
+                merged.entry((neuron_dim, pos, None)).or_insert((0, 0.0, 0.0)).0 += tally.count;
+                return;
+            }
+        };
+
+        // Only living base targets propose; interneurons wait for higher-level expansion and propose nothing.
+        let Some(target) = self.thalamus.registry.get(named) else { return; };
+        let Some(neuron_dim) = target.neuron_dimension else { return; };
+        if !target.alive || target.kind == NeuronKind::Inter { return; }
+
+        // Place the base target at `holder_pos + tally.offset` across its spatial activation dimensions.
+        let target_dims = self.neuron_dimension_activation_dimensions(neuron_dim);
+        let pos = Position::make(dim_count, |axis| {
+            if axis == 0 {
+                Some(ahead as i32)
+            }
+            else if target_dims.has(axis) {
+                Some(holder_pos[axis] + tally.offset[axis])
+            }
+            else {
+                None
+            }
+        });
+        let entry = merged.entry((neuron_dim, pos, Some(target.bucket))).or_insert((0, 0.0, 0.0));
+        entry.0 += tally.count;
+        entry.1 += tally.total;
+        entry.2 += tally.abs_total;
     }
 
-    /// Collect all eligible voting activations in the temporal window, read their (and their covering
-    /// ancestors') recorded outcomes for `ahead`, and silence covered activations where an ancestor speaks.
-    fn gather_voters(&mut self, ahead: FrameNumber) -> Vec<(ActivationId, Vec<Proposal>)> {
-        let window = self.time_size() as FrameNumber;
+    /// Silence each covered candidate in every neuron dimension where any covering ancestor proposes.
+    fn filter_unsilenced_voters(
+        &self,
+        candidates: Vec<ActivationId>,
+        chain_of: &FxHashMap<ActivationId, Vec<ActivationId>>,
+        proposals_of: &FxHashMap<ActivationId, Vec<Proposal>>,
+    ) -> Vec<(ActivationId, Vec<Proposal>)> {
 
-        // Eligible electorate: alive activations inside the temporal window; weak ones vote on their own frame only.
-        let mut cands: Vec<ActivationId> = self
-            .board
-            .activations
-            .values()
-            .filter(|a| {
-                let age = self.frame_no - a.pos[0] as FrameNumber;
-                age >= 0 && age < window && (a.strong || age == 0)
-            })
-            .map(|a| a.id)
-            .collect();
-        cands.sort_unstable();
-
-        // Include every covering Call above each candidate so we know which dimensions it silences.
-        let mut readers: Vec<ActivationId> = cands.clone();
-        let mut chain_of: FxHashMap<ActivationId, Vec<ActivationId>> = FxHashMap::default();
-        for &activation_id in &cands {
-            let chain: Vec<ActivationId> =
-                self.board.list_covering_states(activation_id).iter().map(|s| s.activation_id).collect();
-            readers.extend(chain.iter().copied());
-            chain_of.insert(activation_id, chain);
-        }
-        readers.sort_unstable();
-        readers.dedup();
-
-        // Batch-read each reader's recorded outcomes at its phase and the temporal offset reaching `ahead`.
-        let reads: Vec<(NeuronId, (PhaseId, i32))> = readers
-            .iter()
-            .filter_map(|activation_id| self.board.activation(*activation_id))
-            .map(|a| (a.neuron_id, (a.phase_id, (ahead - a.pos[0] as FrameNumber) as i32)))
-            .collect();
-        let tallies = self.thalamus.tally_outcomes(reads);
-        let mut proposals_of: FxHashMap<ActivationId, Vec<Proposal>> = FxHashMap::default();
-        for (activation_id, found) in readers.iter().zip(tallies) {
-            if !found.is_empty() {
-                proposals_of.insert(*activation_id, self.list_proposals(*activation_id, &found, ahead));
-            }
-        }
-
-        // Silence a covered activation in every neuron dimension where any covering ancestor proposes.
-        let mut voters: Vec<(ActivationId, Vec<Proposal>)> = Vec::new();
-        for activation_id in cands {
-            let Some(proposals) = proposals_of.get(&activation_id) else {
-                continue;
-            };
-            let mut silenced: Vec<NeuronDimensionId> = Vec::new();
-            for ancestor in &chain_of[&activation_id] {
-                for p in proposals_of.get(ancestor).map_or(&[][..], |v| v.as_slice()) {
-                    if !silenced.contains(&p.neuron_dimension) {
-                        silenced.push(p.neuron_dimension);
-                    }
-                }
-            }
+        // Keep only non-silenced proposals for each voting candidate.
+        let mut voters = Vec::new();
+        for activation_id in candidates {
+            let Some(proposals) = proposals_of.get(&activation_id) else { continue; };
+            let silenced = Self::collect_silenced_dimensions(&chain_of[&activation_id], proposals_of);
             let kept: Vec<Proposal> = proposals
                 .iter()
-                .filter(|p| !silenced.contains(&p.neuron_dimension))
+                .filter(|proposal| !silenced.contains(&proposal.neuron_dimension))
                 .cloned()
                 .collect();
             if !kept.is_empty() {
                 voters.push((activation_id, kept));
             }
         }
-
-        self.last_stats.voters = voters.len();
-        self.last_stats.voters_above_base = voters
-            .iter()
-            .filter(|(activation_id, _)| self.board.activation(*activation_id).map_or(false, |a| a.height > 0))
-            .count();
         voters
+    }
+
+    /// Collect all neuron dimensions proposed by any covering ancestor in `ancestors`.
+    fn collect_silenced_dimensions(
+        ancestors: &[ActivationId],
+        proposals_of: &FxHashMap<ActivationId, Vec<Proposal>>,
+    ) -> Vec<NeuronDimensionId> {
+
+        // Union every ancestor's proposed dimensions into `silenced`.
+        let mut silenced = Vec::new();
+        for ancestor in ancestors {
+            if let Some(ancestor_proposals) = proposals_of.get(ancestor) {
+                Self::extend_silenced_dimensions(ancestor_proposals, &mut silenced);
+            }
+        }
+        silenced
+    }
+
+    /// Append unique `neuron_dimension` IDs from `proposals` onto `silenced`.
+    fn extend_silenced_dimensions(proposals: &[Proposal], silenced: &mut Vec<NeuronDimensionId>) {
+
+        // Record each proposed dimension once.
+        for proposal in proposals {
+            if !silenced.contains(&proposal.neuron_dimension) {
+                silenced.push(proposal.neuron_dimension);
+            }
+        }
     }
 
     /// Accumulate each voter's height-, evidence-, and recency-weighted ballots, untried action buckets,
     /// and silent vote shares per `(neuron_dimension, board_position)`.
     fn tally_ballots(&self, voters: &[(ActivationId, Vec<Proposal>)]) -> BallotBox {
+
+        // Cast each active voter's weighted proposals into the ballot box.
         let mut ballots = BallotBox::default();
         for (activation_id, named) in voters {
-            let Some(voter) = self.board.activation(*activation_id) else {
-                continue;
-            };
-            let height = voter.height;
-
-            // A voter covering the current frame counts in full; one that last covered `gap` frames back weighs `1 / (gap + 1)`.
-            let latest_frame = self.board.latest_covered_frame(*activation_id);
-            let gap = (self.frame_no - latest_frame).max(0) as f64;
-            let recency = 1.0 / (gap + 1.0);
-
-            // Compute this voter's own totals per `(neuron_dimension, position)` for share and reward normalization.
-            let mut scale: FxHashMap<(NeuronDimensionId, Position), (u32, u32, f64)> = FxHashMap::default();
-            for p in named {
-                let slot = scale.entry((p.neuron_dimension, p.pos.clone())).or_insert((0, 0, 0.0));
-                slot.0 += p.count;
-                if p.bucket.is_some() {
-                    slot.1 += p.count;
-                    slot.2 += p.abs_total;
-                }
-            }
-
-            // Record voter counts and any action buckets this voter has never observed here.
-            for (key, &(_, symbols, _)) in &scale {
-                *ballots.voters_at.entry(key.clone()).or_default() += 1;
-
-                let neuron_dim = &self.neuron_dimensions[key.0 as usize];
-                if neuron_dim.kind != NeuronKind::Action || symbols == 0 {
-                    continue;
-                }
-                let untried = ballots.untried_at.entry(key.clone()).or_default();
-                for bucket in 0..neuron_dim.resolution {
-                    if !named
-                        .iter()
-                        .any(|p| p.neuron_dimension == key.0 && p.pos == key.1 && p.bucket == Some(bucket))
-                    {
-                        untried.insert(bucket);
-                    }
-                }
-            }
-
-            // Cast this voter's weighted votes into the ballot box.
-            for p in named {
-                let key = (p.neuron_dimension, p.pos.clone());
-                let (count, symbols, abs_total) = scale[&key];
-                if count == 0 || p.count == 0 {
-                    continue;
-                }
-
-                // Silence takes its share of the voter's one vote and stands for no bucket.
-                let Some(bucket) = p.bucket else {
-                    *ballots.silent_share.entry(key).or_default() += p.count as f64 / count as f64 * recency;
-                    continue;
-                };
-
-                // Action estimate normalized by the voter's mean reward magnitude, weighted by evidence, height, and recency.
-                let mean = p.total / p.count as f64;
-                let mean_abs = abs_total / symbols as f64;
-                let weight = (p.count as f64).sqrt() * (1 + height) as f64 * recency;
-                let cand = ballots.table.entry(key).or_default().entry(bucket).or_default();
-                cand.share += p.count as f64 / count as f64 * recency;
-                cand.norm_weighted += weight * if mean_abs > 0.0 { mean / mean_abs } else { 0.0 };
-                cand.raw_weighted += weight * mean;
-                cand.weight_sum += weight;
-            }
+            self.tally_voter_ballots(*activation_id, named, &mut ballots);
         }
         ballots
+    }
+
+    /// Cast one voter's height-, evidence-, and recency-weighted ballots into `ballots`.
+    fn tally_voter_ballots(&self, activation_id: ActivationId, named: &[Proposal], ballots: &mut BallotBox) {
+
+        // Compute voter recency (`1 / (gap + 1)`) and per-key normalization scale.
+        let Some(voter) = self.board.activation(activation_id) else { return; };
+        let latest_frame = self.board.latest_covered_frame(activation_id);
+        let gap = (self.frame_no - latest_frame).max(0) as f64;
+        let recency = 1.0 / (gap + 1.0);
+        let scale = Self::compute_voter_scale(named);
+
+        // Record voter participation / untried buckets and cast weighted votes.
+        self.record_voter_participation(&scale, named, ballots);
+        Self::cast_voter_proposals(named, &scale, voter.height, recency, ballots);
+    }
+
+    /// Compute one voter's own `(total_count, symbol_count, abs_total)` per `(neuron_dimension, position)`.
+    fn compute_voter_scale(named: &[Proposal]) -> FxHashMap<(NeuronDimensionId, Position), (u32, u32, f64)> {
+
+        // Accumulate total observations and non-silent reward magnitude totals per `(neuron_dimension, pos)`.
+        let mut scale: FxHashMap<(NeuronDimensionId, Position), (u32, u32, f64)> = FxHashMap::default();
+        for proposal in named {
+            let entry = scale.entry((proposal.neuron_dimension, proposal.pos.clone())).or_insert((0, 0, 0.0));
+            entry.0 += proposal.count;
+            if proposal.bucket.is_some() {
+                entry.1 += proposal.count;
+                entry.2 += proposal.abs_total;
+            }
+        }
+        scale
+    }
+
+    /// Record voter counts and any untried action buckets for each key in `scale`.
+    fn record_voter_participation(
+        &self,
+        scale: &FxHashMap<(NeuronDimensionId, Position), (u32, u32, f64)>,
+        named: &[Proposal],
+        ballots: &mut BallotBox,
+    ) {
+
+        // Increment `voters_at` and record untried action buckets for action dimensions with observations.
+        for (key, &(_, symbols, _)) in scale {
+            *ballots.voters_at.entry(key.clone()).or_default() += 1;
+            let neuron_dim = &self.neuron_dimensions[key.0 as usize];
+            if neuron_dim.kind != NeuronKind::Action || symbols == 0 { continue; }
+            let untried = ballots.untried_at.entry(key.clone()).or_default();
+            Self::record_untried_action_buckets(key, neuron_dim.resolution, named, untried);
+        }
+    }
+
+    /// Insert every bucket in `0..resolution` that `named` never observed at `key` into `untried`.
+    fn record_untried_action_buckets(
+        key: &(NeuronDimensionId, Position),
+        resolution: u32,
+        named: &[Proposal],
+        untried: &mut BTreeSet<u32>,
+    ) {
+
+        // Mark any unobserved bucket at `key` as untried for negative-action exploration.
+        for bucket in 0..resolution {
+            let observed = named
+                .iter()
+                .any(|proposal| proposal.neuron_dimension == key.0 && proposal.pos == key.1 && proposal.bucket == Some(bucket));
+            if !observed {
+                untried.insert(bucket);
+            }
+        }
+    }
+
+    /// Cast one voter's silent shares and normalized/raw weighted bucket votes into `ballots`.
+    fn cast_voter_proposals(
+        named: &[Proposal],
+        scale: &FxHashMap<(NeuronDimensionId, Position), (u32, u32, f64)>,
+        height: u32,
+        recency: f64,
+        ballots: &mut BallotBox,
+    ) {
+
+        // Distribute this voter's weighted share and reward estimate across each of its proposals.
+        for proposal in named {
+            let key = (proposal.neuron_dimension, proposal.pos.clone());
+            let (count, symbols, abs_total) = scale[&key];
+            if count == 0 || proposal.count == 0 { continue; }
+            let Some(bucket) = proposal.bucket else {
+                *ballots.silent_share.entry(key).or_default() += proposal.count as f64 / count as f64 * recency;
+                continue;
+            };
+            let mean = proposal.total / proposal.count as f64;
+            let mean_abs = abs_total / symbols as f64;
+            let weight = (proposal.count as f64).sqrt() * (1 + height) as f64 * recency;
+            let candidate = ballots.table.entry(key).or_default().entry(bucket).or_default();
+            candidate.share += proposal.count as f64 / count as f64 * recency;
+            candidate.norm_weighted += weight * if mean_abs > 0.0 { mean / mean_abs } else { 0.0 };
+            candidate.raw_weighted += weight * mean;
+            candidate.weight_sum += weight;
+        }
     }
 
     /// Resolve the winning bucket per `(neuron_dimension, position)`, applying silence and untried-action
     /// exploration policies, and translate output positions back into window coordinates.
     fn resolve_inference(&self, ballots: BallotBox, ahead: FrameNumber) -> Vec<Output> {
-        let mut inference = Vec::new();
+
+        // Resolve keys in deterministic sorted `(neuron_dimension, position)` order.
         let mut keys: Vec<(NeuronDimensionId, Position)> = ballots.table.keys().cloned().collect();
         keys.sort();
-
+        let mut inference = Vec::new();
         for key in keys {
-            let neuron_dim = &self.neuron_dimensions[key.0 as usize];
-            let is_action = neuron_dim.kind == NeuronKind::Action;
-
-            // Pick the best candidate: normalized estimate for actions, accumulated share for events.
-            let mut best: Option<(u32, f64, f64, f64)> = None;
-            for (&bucket, c) in &ballots.table[&key] {
-                let weighed = is_action && c.weight_sum > 0.0;
-                let est = if weighed { c.norm_weighted / c.weight_sum } else { 0.0 };
-                let raw = if weighed { c.raw_weighted / c.weight_sum } else { 0.0 };
-                let better = match best {
-                    None => true,
-                    Some((bb, be, bs, _)) => {
-                        let by_share = c.share > bs + 1e-12 || ((c.share - bs).abs() <= 1e-12 && bucket < bb);
-                        if is_action {
-                            est > be + 1e-12 || ((est - be).abs() <= 1e-12 && by_share)
-                        } else {
-                            by_share
-                        }
-                    }
-                };
-                if better {
-                    best = Some((bucket, est, c.share, raw));
-                }
+            if let Some(output) = self.resolve_key_output(&ballots, &key, ahead) {
+                inference.push(output);
             }
-            let Some((mut bucket, norm_est, mut share, mut estimate)) = best else {
-                continue;
-            };
-
-            // Under `ActionPolicy::Nothing`, suppress output when silence outweighs every action.
-            if is_action && self.policy.action == ActionPolicy::Nothing {
-                let silent = ballots.silent_share.get(&key).copied().unwrap_or(0.0);
-                let most = ballots.table[&key].values().map(|c| c.share).fold(0.0, f64::max);
-                if silent > most + 1e-12 {
-                    continue;
-                }
-            }
-
-            // If every observed action is negative, explore the first untried action or defer to the action policy.
-            if is_action && norm_est < 0.0 {
-                if let Some(&first) = ballots.untried_at.get(&key).and_then(|u| u.iter().next()) {
-                    bucket = first;
-                    estimate = 0.0;
-                    share = ballots.table[&key].get(&first).map_or(0.0, |c| c.share);
-                } else if self.policy.action == ActionPolicy::Nothing {
-                    continue;
-                }
-            }
-
-            // Output in window coordinates, with expected reward in reward units.
-            let activation_dimensions = &self.channels[neuron_dim.channel as usize].activation_dimensions;
-            let pos = self.board.to_window_pos(&key.1, ahead, activation_dimensions);
-            inference.push(Output {
-                neuron_dimension: key.0,
-                bucket,
-                pos,
-                kind: neuron_dim.kind,
-                estimate,
-                share,
-                voters: ballots.voters_at[&key],
-            });
         }
         inference
+    }
+
+    /// Resolve the single winning `Output` (if not suppressed by policy) for `(neuron_dimension, position)`.
+    fn resolve_key_output(
+        &self,
+        ballots: &BallotBox,
+        key: &(NeuronDimensionId, Position),
+        ahead: FrameNumber,
+    ) -> Option<Output> {
+
+        // Pick the winning bucket and apply silence / negative-action exploration policies.
+        let neuron_dim = &self.neuron_dimensions[key.0 as usize];
+        let is_action = neuron_dim.kind == NeuronKind::Action;
+        let (bucket, norm_est, share, estimate) = Self::select_best_bucket(&ballots.table[key], is_action)?;
+        if is_action && self.is_silenced_by_policy(ballots, key) { return None; }
+        let (bucket, share, estimate) =
+            self.apply_negative_action_policy(ballots, key, is_action, norm_est, bucket, share, estimate)?;
+
+        // Translate winning coordinates back into window space and construct the `Output`.
+        let activation_dimensions = &self.channels[neuron_dim.channel as usize].activation_dimensions;
+        let pos = self.board.to_window_pos(&key.1, ahead, activation_dimensions);
+        Some(Output {
+            neuron_dimension: key.0,
+            bucket,
+            pos,
+            kind: neuron_dim.kind,
+            estimate,
+            share,
+            voters: ballots.voters_at[key],
+        })
+    }
+
+    /// Pick the best candidate bucket in `candidates`: normalized estimate for actions, share for events.
+    fn select_best_bucket(
+        candidates: &FxHashMap<u32, BucketCandidate>,
+        is_action: bool,
+    ) -> Option<(u32, f64, f64, f64)> {
+
+        // Scan every candidate bucket and retain the best `(bucket, norm_est, share, raw_est)`.
+        let mut best: Option<(u32, f64, f64, f64)> = None;
+        for (&bucket, candidate) in candidates {
+            let weighed = is_action && candidate.weight_sum > 0.0;
+            let est = if weighed { candidate.norm_weighted / candidate.weight_sum } else { 0.0 };
+            let raw = if weighed { candidate.raw_weighted / candidate.weight_sum } else { 0.0 };
+            if Self::is_better_bucket(best, bucket, est, candidate.share, is_action) {
+                best = Some((bucket, est, candidate.share, raw));
+            }
+        }
+        best
+    }
+
+    /// True when `(bucket, est, share)` beats `best` under action or event resolution tie-breakers.
+    fn is_better_bucket(
+        best: Option<(u32, f64, f64, f64)>,
+        bucket: u32,
+        est: f64,
+        share: f64,
+        is_action: bool,
+    ) -> bool {
+
+        // First candidate always wins; otherwise compare estimate (for actions), then share, then lower bucket ID.
+        let Some((best_bucket, best_est, best_share, _)) = best else { return true; };
+        let by_share = share > best_share + 1e-12 || ((share - best_share).abs() <= 1e-12 && bucket < best_bucket);
+        if is_action {
+            est > best_est + 1e-12 || ((est - best_est).abs() <= 1e-12 && by_share)
+        }
+        else {
+            by_share
+        }
+    }
+
+    /// True when `ActionPolicy::Nothing` suppresses action output because silence outweighs every action.
+    fn is_silenced_by_policy(&self, ballots: &BallotBox, key: &(NeuronDimensionId, Position)) -> bool {
+
+        // Compare silent vote share against the highest bucket share at `key`.
+        if self.policy.action != ActionPolicy::Nothing { return false; }
+        let silent = ballots.silent_share.get(key).copied().unwrap_or(0.0);
+        let most = ballots.table[key].values().map(|candidate| candidate.share).fold(0.0, f64::max);
+        silent > most + 1e-12
+    }
+
+    /// When every observed action is negative, explore the first untried bucket or suppress under `ActionPolicy::Nothing`.
+    #[allow(clippy::too_many_arguments)]
+    fn apply_negative_action_policy(
+        &self,
+        ballots: &BallotBox,
+        key: &(NeuronDimensionId, Position),
+        is_action: bool,
+        norm_est: f64,
+        bucket: u32,
+        share: f64,
+        estimate: f64,
+    ) -> Option<(u32, f64, f64)> {
+
+        // Keep the chosen bucket when non-action or non-negative.
+        if !is_action || norm_est >= 0.0 { return Some((bucket, share, estimate)); }
+
+        // Explore the lowest untried bucket if one exists, otherwise defer to `self.policy.action`.
+        if let Some(&first) = ballots.untried_at.get(key).and_then(|untried| untried.iter().next()) {
+            let untried_share = ballots.table[key].get(&first).map_or(0.0, |candidate| candidate.share);
+            return Some((first, untried_share, 0.0));
+        }
+        if self.policy.action == ActionPolicy::Nothing { return None; }
+        Some((bucket, share, estimate))
     }
 
     /// Stash this frame's inferred outputs in board coordinates so the next frame can admit any
     /// unconfirmed predictions as weak base activations.
     fn stash_pending_weak(&mut self, inference: &[Output], ahead: FrameNumber) {
+
+        // Translate each output's window coordinates into board coordinates for the next frame.
         self.pending_weak = inference
             .iter()
-            .map(|o| {
-                let neuron_id = self.find_base_neuron(o.neuron_dimension, o.bucket);
-                let activation_dimensions = self.neuron_dimension_activation_dimensions(o.neuron_dimension);
-                let held = self.board.to_board_pos(&o.pos, ahead, activation_dimensions);
+            .map(|output| {
+                let neuron_id = self.find_base_neuron(output.neuron_dimension, output.bucket);
+                let activation_dimensions = self.neuron_dimension_activation_dimensions(output.neuron_dimension);
+                let held = self.board.to_board_pos(&output.pos, ahead, activation_dimensions);
                 (neuron_id, held)
             })
             .collect();

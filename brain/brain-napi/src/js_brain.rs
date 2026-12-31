@@ -6,7 +6,7 @@ use std::path::Path;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
-use brain_core::brain::{Brain as CoreBrain, DictionaryEntry, DEFAULT_T};
+use brain_core::brain::{Brain as CoreBrain, DEFAULT_T};
 use brain_core::core::Offset;
 use brain_core::types::*;
 
@@ -202,14 +202,18 @@ impl JsBrain {
             .collect()
     }
 
+    /// Return the number of living functions whose observation history is still empty.
     #[napi]
     pub fn count_functions_never_called(&self) -> u32 {
-        self.inner.borrow().count_functions_never_called() as u32
+        self.inner.borrow_mut().count_functions_never_called() as u32
     }
 
+    /// Return all living dictionary functions formatted for JS callers.
     #[napi]
     pub fn get_dictionary(&self) -> Vec<FunctionOut> {
-        let brain = self.inner.borrow();
+
+        // Fetch all living dictionary entries and convert each to `FunctionOut`.
+        let mut brain = self.inner.borrow_mut();
         let activation_dim_count = brain.activation_dimensions.len();
         brain
             .get_dictionary_entries()
@@ -218,9 +222,12 @@ impl JsBrain {
             .collect()
     }
 
+    /// Return a deterministic hex fingerprint of all living dictionary descriptions.
     #[napi]
     pub fn read_dictionary_fingerprint(&self) -> String {
-        let brain = self.inner.borrow();
+
+        // Collect sorted dictionary descriptions and hash them into a 64-bit hex digest.
+        let mut brain = self.inner.borrow_mut();
         let mut descriptions: Vec<String> = brain
             .get_dictionary_entries()
             .into_iter()
@@ -237,7 +244,7 @@ impl JsBrain {
     pub fn read_function_stamps(&self) -> Vec<f64> {
 
         // Hash each living dictionary entry into a JS-safe 52-bit stamp paired with its ID.
-        let brain = self.inner.borrow();
+        let mut brain = self.inner.borrow_mut();
         brain
             .get_dictionary_entries()
             .iter()
@@ -249,19 +256,13 @@ impl JsBrain {
     #[napi]
     pub fn describe_functions(&self, ids: Vec<u32>) -> Vec<FunctionOut> {
 
-        // Format each existing interneuron function into a JS `FunctionOut`.
-        let brain = self.inner.borrow();
+        // Fetch requested dictionary entries via parallel dispatch and format each into a JS `FunctionOut`.
+        let mut brain = self.inner.borrow_mut();
         let activation_dim_count = brain.activation_dimensions.len();
-        ids.into_iter()
-            .filter_map(|interneuron_id| {
-                let def = brain.def_of(interneuron_id)?;
-                let entry = DictionaryEntry {
-                    interneuron_id,
-                    description: def.describe(interneuron_id, activation_dim_count),
-                    function: def.clone(),
-                };
-                Some(describe_function_entry(&entry, activation_dim_count))
-            })
+        brain
+            .get_dictionary_entries_for(&ids)
+            .iter()
+            .map(|entry| describe_function_entry(entry, activation_dim_count))
             .collect()
     }
 
@@ -280,10 +281,11 @@ impl JsBrain {
         None
     }
 
+    /// Return `[interneuron]` when `interneuron` currently holds a living function, or empty otherwise.
     #[napi]
     pub fn list_functions_of(&self, interneuron: u32) -> Vec<u32> {
         let brain = self.inner.borrow();
-        brain.def_of(interneuron).map(|_| interneuron).into_iter().collect()
+        if brain.has_function(interneuron) { vec![interneuron] } else { Vec::new() }
     }
 
     #[napi]
@@ -314,9 +316,10 @@ impl JsBrain {
         }
     }
 
+    /// Find the first interneuron indexed for `relation` via parallel column dispatch.
     #[napi]
     pub fn find_holder(&self, relation: RelationOut) -> Option<u32> {
-        let brain = self.inner.borrow();
+        let mut brain = self.inner.borrow_mut();
         let off = Offset::from_slice(&relation.offset);
         brain.find_holder(relation.from, relation.to, &off)
     }

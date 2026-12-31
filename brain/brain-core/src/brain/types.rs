@@ -68,7 +68,7 @@ pub(crate) struct Proposal {
 /// Running resolution state of one candidate bucket: accumulated voter share,
 /// the weighted sums of its normalized and raw mean rewards, and the sum of the weights.
 #[derive(Default)]
-pub(crate) struct Cand {
+pub(crate) struct BucketCandidate {
     pub(crate) share: f64,
     pub(crate) norm_weighted: f64,
     pub(crate) raw_weighted: f64,

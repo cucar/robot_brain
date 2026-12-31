@@ -18,3 +18,4 @@ mod recognize;
 mod types;
 
 pub(crate) use observation_batch::ObservationBatch;
+pub(crate) use types::RecognitionResult;

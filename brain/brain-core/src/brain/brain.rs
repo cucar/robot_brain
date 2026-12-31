@@ -154,6 +154,7 @@ impl Brain {
                 bucket: b,
                 channel: Some(channel),
                 alive: true,
+                has_function: false,
             };
             self.thalamus.allocate_neuron(facts, self.h);
         }
@@ -206,24 +207,26 @@ impl Brain {
         self.last_stats = FrameStats { frame: self.frame_no, ..Default::default() };
 
         // Recognition: open the frame, admit inputs, and recognize Calls to a fixed point.
-        let observations = self.recognize_frame(inputs, rewards);
+        let recognition = self.recognize_frame(inputs, rewards);
 
-        // Learning: flush staged observations alongside the update scan, update/create functions, and attribute rewards.
-        if self.learning {
-            self.learn_frame(observations);
-            self.process_rewards();
+        // Learning: flush staged observations alongside fused support/Create scans, update/create functions, and stage rewards.
+        let reward_tasks = if self.learning {
+            self.learn_frame(recognition);
+            self.collect_reward_tasks()
         }
+        else {
+            Vec::new()
+        };
 
         // Prune activations and edges that fell outside the board window in time or space.
         self.board.prune_outside();
 
         // Decommission retired interneurons once no activations remain on the board.
-        if self.learning {
-            self.decommission_neurons();
-        }
+        let pre_forget_version = self.thalamus.history_ledger_version();
+        let decommission_deltas = if self.learning { self.decommission_neurons() } else { Vec::new() };
 
-        // Infer events and actions for the next frame and stash them as weak predictions.
-        let inference = self.infer();
+        // Fused end-of-frame op: apply rewards, replay this frame's `Forget` + parent index deltas, and infer next frame.
+        let inference = self.run_end_of_frame_and_infer(reward_tasks, pre_forget_version, decommission_deltas);
 
         // Snapshot end-of-frame stats, record elapsed time, and store the inference.
         self.finish_frame(&inference, start);
@@ -402,45 +405,48 @@ impl Brain {
     }
 
     /// Number of living functions that have never fired a Call (guaranteed 0 under immediate Fit & Elect).
-    pub fn count_functions_never_called(&self) -> usize {
-        self.thalamus
-            .living_interneurons()
-            .into_iter()
-            .filter(|&id| self.thalamus.neuron(id).map_or(true, |n| n.history.is_empty()))
-            .count()
+    pub fn count_functions_never_called(&mut self) -> usize {
+        self.thalamus.count_functions_never_called()
     }
 
     /// All living `Function`s across living interneurons in ascending `NeuronId` order.
-    pub fn get_dictionary_entries(&self) -> Vec<DictionaryEntry> {
+    pub fn get_dictionary_entries(&mut self) -> Vec<DictionaryEntry> {
+        let living = self.thalamus.living_interneurons();
+        self.get_dictionary_entries_for(&living)
+    }
 
-        // Collect each living interneuron's function and formatted description in ascending ID order.
+    /// Living `Function`s for `ids` in the exact order requested (skipping missing or empty interneurons).
+    pub fn get_dictionary_entries_for(&mut self, ids: &[NeuronId]) -> Vec<DictionaryEntry> {
+
+        // Fetch the requested functions via parallel dispatch and format each living entry in order.
         let activation_dim_count = self.activation_dimensions.len();
-        let mut out = Vec::new();
-        for interneuron_id in self.thalamus.living_interneurons() {
-            let Some(def) = self.thalamus.def_of(interneuron_id) else {
-                continue;
-            };
+        let functions = self.thalamus.get_functions(ids);
+        let mut out = Vec::with_capacity(functions.len());
+        for &interneuron_id in ids {
+            let Some(def) = functions.get(&interneuron_id) else { continue; };
             let description = def.describe(interneuron_id, activation_dim_count);
             out.push(DictionaryEntry {
                 interneuron_id,
-                function: def.clone(),
+                function: (**def).clone(),
                 description,
             });
         }
         out
     }
 
-    /// The `Function` owned by `interneuron_id`.
+    /// True when `interneuron_id` is alive and currently holds a `Function`.
+    pub fn has_function(&self, interneuron_id: NeuronId) -> bool {
+        self.thalamus.registry.has_function(interneuron_id)
+    }
+
+    /// The `Function` owned by `interneuron_id` (single-worker diagnostic access only).
     pub fn def_of(&self, interneuron_id: NeuronId) -> Option<&Function> {
         self.thalamus.def_of(interneuron_id)
     }
 
-    /// Find all interneurons holding an exact relation matching `(from_neuron_id, to_neuron_id, offset)`.
-    pub fn find_holder(&self, from_neuron_id: NeuronId, to_neuron_id: NeuronId, offset: &Offset) -> Option<NeuronId> {
-        let n = self.thalamus.neuron(from_neuron_id)?;
-        n.function_index
-            .get(&(to_neuron_id, offset.clone()))
-            .and_then(|v| v.first().copied())
+    /// Find the first interneuron holding an exact relation matching `(from_neuron_id, to_neuron_id, offset)`.
+    pub fn find_holder(&mut self, from_neuron_id: NeuronId, to_neuron_id: NeuronId, offset: &Offset) -> Option<NeuronId> {
+        self.thalamus.find_holder(from_neuron_id, to_neuron_id, offset)
     }
 
     /// Count living neurons by maximum activation height observed on the current board.
@@ -466,11 +472,13 @@ impl Brain {
     /// Human-readable description of named neurons: kind, observation count, functions, and the first 16
     /// reward outcomes tallied over `H` (count and mean reward per holder phase, target and offset).
     pub fn describe_neurons(&mut self, ids: &[NeuronId]) -> Vec<String> {
+
+        // Fetch observation counts, functions, and tallies via parallel dispatch, then format each entry.
         let held = self.thalamus.inspect_neurons(ids.to_vec());
         let activation_dim_count = self.activation_dimensions.len();
         ids.iter()
             .zip(held)
-            .map(|(&id, (rows, conns))| {
+            .map(|(&id, (rows, definition, conns))| {
                 let Some(facts) = self.thalamus.registry.get(id) else {
                     return format!("#{} (missing)", id);
                 };
@@ -479,7 +487,7 @@ impl Brain {
                     _ => format!("#{} {:?} dim{} b{}", id, facts.kind, facts.neuron_dimension.unwrap_or(0), facts.bucket),
                 };
                 s.push_str(&format!(" H={} conns={}\n", rows, conns.len()));
-                if let Some(def) = self.thalamus.def_of(id) {
+                if let Some(def) = definition.as_ref() {
                     s.push_str(&format!("  is {}\n", def.describe(id, activation_dim_count)));
                 }
                 for tally in conns.into_iter().take(16) {
@@ -505,7 +513,8 @@ impl Brain {
     /// Save the brain's durable state as headerless CSV tables under `<job_dir>/backups/<label>/`.
     pub fn save(&mut self, job_dir: &Path, label: &str) -> Result<PathBuf, String> {
 
-        // Prepare the output directory, write all 12 durable CSV tables, and prune old `"latest"` folders.
+        // Flush any pending lazy history mutations, write all durable CSV tables, and prune old `"latest"` folders.
+        self.thalamus.flush_history_ledger();
         let root = job_dir.join("backups");
         let folder = BackupFolder::make(&root, label)?;
         BrainCsv::save(self, &folder)?;

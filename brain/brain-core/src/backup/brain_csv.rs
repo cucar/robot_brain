@@ -515,6 +515,7 @@ impl BrainCsv {
                 bucket: CsvCodec::parse_value(&fields[3], "neurons.csv", line, "bucket")?,
                 channel: CsvCodec::parse_optional(&fields[4], "neurons.csv", line, "channel_id")?,
                 alive,
+                has_function: false,
             };
             let mut neuron = Neuron::new(id, h);
             neuron.alive = alive;
@@ -831,13 +832,8 @@ impl BrainCsv {
         Ok(rows.into_iter().map(|(_, neuron_id)| neuron_id).collect())
     }
 
-    /// Rebuild derived `function_index` and `used_by` entries for every living interneuron in ascending ID order.
+    /// Rebuild derived `function_index` and `used_by` entries for every living interneuron via parallel dispatch.
     fn rebuild_interneuron_indexes(brain: &mut Brain) {
-
-        // Re-register every living interneuron's function endpoints and referenced neurons on `Thalamus`.
-        let living = brain.thalamus.living_interneurons();
-        for interneuron_id in living {
-            brain.thalamus.register_interneuron_indexes(interneuron_id);
-        }
+        brain.thalamus.rebuild_all_interneuron_indexes();
     }
 }

@@ -18,8 +18,8 @@ use crate::storage::edge_index_data::{EdgeIndexData, EdgeIndexKey};
 use crate::storage::outcome_index_data::{OutcomeIndexData, OutcomeIndexKey};
 use crate::storage::relation_index_data::RelationIndexData;
 use crate::storage::{
-    CutSplitNeuronCheck, LeaveRelationCheck, Observation, OutcomeTally, OutcomeTarget, OutcomeWrite, RecognitionOp,
-    RewardOutcome, UpdateSupportQuery,
+    CutSplitNeuronCheck, HistoryMutation, IndexDelta, LeaveRelationCheck, Observation, OutcomeTally, OutcomeTarget,
+    OutcomeWrite, RecognitionOp, RewardOutcome, UpdateSupportQuery,
 };
 use crate::types::*;
 
@@ -52,6 +52,10 @@ pub struct Neuron {
     pub outcome_count: usize,
     /// Upper bound (`< base_neuron_count`) distinguishing votable base neurons from interneurons.
     base_neuron_count: NeuronId,
+    /// Index into `Thalamus.history_ledger` marking the last lazy mutation already applied to `self.history`.
+    pub synced_version: usize,
+    /// Compact bitset of `NeuronId`s that appear anywhere in `self.history` for O(1) lazy-sync skipping.
+    history_seen: Vec<u64>,
 }
 
 impl Neuron {
@@ -75,6 +79,101 @@ impl Neuron {
             outcome_index: FxHashMap::default(),
             outcome_count: 0,
             base_neuron_count: 0,
+            synced_version: 0,
+            history_seen: Vec::new(),
+        }
+    }
+
+    /// Set the neuron's lazy history-ledger cursor (used on fresh allocation or backup restore).
+    #[inline]
+    pub fn set_synced_version(&mut self, version: usize) {
+        self.synced_version = version;
+    }
+
+    /// Record `neuron_id` into a compact bitset word vector.
+    #[inline]
+    fn set_seen_bit(history_seen: &mut Vec<u64>, neuron_id: NeuronId) {
+
+        // Grow the word vector if needed and set the bit corresponding to `neuron_id`.
+        let word = (neuron_id as usize) >> 6;
+        let bit = 1u64 << ((neuron_id as usize) & 63);
+        if word >= history_seen.len() {
+            history_seen.resize(word + 1, 0);
+        }
+        history_seen[word] |= bit;
+    }
+
+    /// Record `neuron_id` in this neuron's compact `history_seen` bitset.
+    #[inline]
+    fn mark_neuron_seen(&mut self, neuron_id: NeuronId) {
+        Self::set_seen_bit(&mut self.history_seen, neuron_id);
+    }
+
+    /// True when `neuron_id` may appear somewhere in `self.history` (false positives are safe; false negatives impossible).
+    #[inline]
+    fn seen_in_history(&self, neuron_id: NeuronId) -> bool {
+        let word = (neuron_id as usize) >> 6;
+        let bit = 1u64 << ((neuron_id as usize) & 63);
+        self.history_seen.get(word).map_or(false, |&mask| (mask & bit) != 0)
+    }
+
+    /// Record every `NeuronId` present in `edge.end_a` and `edge.end_b` into `self.history_seen`.
+    fn mark_edge_seen(&mut self, edge: &EdgeSnapshot) {
+        Self::mark_stack_seen_into(&mut self.history_seen, edge.end_a.as_slice());
+        Self::mark_stack_seen_into(&mut self.history_seen, edge.end_b.as_slice());
+    }
+
+    /// Record every `NeuronId` in a stack slice into `history_seen`.
+    fn mark_stack_seen_into(history_seen: &mut Vec<u64>, frames: &[NeuronState]) {
+        for frame in frames {
+            Self::set_seen_bit(history_seen, frame.neuron_id);
+        }
+    }
+
+    /// Record every `NeuronId` present in an edge list into `history_seen`.
+    fn mark_edge_list_seen_into(history_seen: &mut Vec<u64>, edges: &[EdgeSnapshot]) {
+        for edge in edges {
+            Self::mark_stack_seen_into(history_seen, edge.end_a.as_slice());
+            Self::mark_stack_seen_into(history_seen, edge.end_b.as_slice());
+        }
+    }
+
+    /// Record every `NeuronId` present in an edge list into `self.history_seen`.
+    fn mark_edge_list_seen(&mut self, edges: &[EdgeSnapshot]) {
+        Self::mark_edge_list_seen_into(&mut self.history_seen, edges);
+    }
+
+    /// Record every target `NeuronId` present in `rewards` into `history_seen`.
+    fn mark_rewards_seen_into(history_seen: &mut Vec<u64>, rewards: &[RewardOutcome]) {
+        for outcome in rewards {
+            if let Some(target_id) = outcome.target.read_neuron() {
+                Self::set_seen_bit(history_seen, target_id);
+            }
+        }
+    }
+
+    /// Record every `NeuronId` present anywhere in `observation` into `history_seen`.
+    fn mark_observation_seen_into(history_seen: &mut Vec<u64>, observation: &Observation) {
+
+        // Mark covering parent, outside edges, absorbed edges, and reward targets.
+        if let Some(parent_id) = observation.covered_by {
+            Self::set_seen_bit(history_seen, parent_id);
+        }
+        Self::mark_edge_list_seen_into(history_seen, &observation.edges);
+        Self::mark_edge_list_seen_into(history_seen, &observation.absorbed);
+        Self::mark_rewards_seen_into(history_seen, &observation.rewards);
+    }
+
+    /// Record every `NeuronId` present anywhere in `observation` into `self.history_seen`.
+    fn mark_observation_seen(&mut self, observation: &Observation) {
+        Self::mark_observation_seen_into(&mut self.history_seen, observation);
+    }
+
+    /// Rebuild `self.history_seen` cleanly from `self.history` without cloning observations.
+    fn rebuild_history_seen(&mut self) {
+        self.history_seen.clear();
+        for observation in &self.history {
+            Self::mark_observation_seen_into(&mut self.history_seen, observation);
         }
     }
 
@@ -118,6 +217,107 @@ impl Neuron {
         self.relation_index.clear();
         self.outcome_index.clear();
         self.outcome_count = 0;
+        self.history_seen.clear();
+    }
+
+    /// Retire this neuron in place, returning its `used_by` parent IDs before clearing its durable state.
+    pub fn retire(&mut self) -> Vec<NeuronId> {
+        let parents: Vec<NeuronId> = self.used_by.iter().map(|&(parent_id, _)| parent_id).collect();
+        self.clear();
+        parents
+    }
+
+    /// Scrub all `dead_ids` from `self.function`, returning `(changed, became_empty, old_refs, updated_function)`.
+    pub fn scrub_dead_neurons(
+        &mut self,
+        dead_ids: &FxHashSet<NeuronId>,
+    ) -> (bool, bool, Vec<NeuronId>, Option<Function>) {
+
+        // Skip dead or function-less neurons immediately.
+        if !self.alive { return (false, false, Vec::new(), None); }
+        let Some(old_function) = self.function.take() else { return (false, false, Vec::new(), None); };
+        let old_refs: Vec<NeuronId> = old_function.referenced_neurons().into_iter().map(|(id, _)| id).collect();
+        if !old_refs.iter().any(|id| dead_ids.contains(id)) {
+            self.function = Some(old_function);
+            return (false, false, Vec::new(), None);
+        }
+
+        // Scrub every dead ID from `old_function` in deterministic order and store the surviving definition.
+        let mut surviving = Some(old_function);
+        let mut sorted_dead: Vec<NeuronId> = dead_ids.iter().copied().collect();
+        sorted_dead.sort_unstable();
+        for dead_id in sorted_dead {
+            surviving = surviving.and_then(|function| function.scrub_dead_neuron(dead_id));
+            if surviving.is_none() { break; }
+        }
+        let became_empty = surviving.is_none();
+        self.function = surviving.clone();
+        (true, became_empty, old_refs, surviving)
+    }
+
+    /// Apply a batch of reverse-index (`function_index` / `used_by`) updates to this neuron.
+    pub fn apply_index_deltas(&mut self, deltas: Vec<IndexDelta>) {
+
+        // Apply each delta in order so removes precede re-registrations on the same interneuron.
+        for delta in deltas {
+            match delta {
+                IndexDelta::RemoveAll(interneuron_id) => {
+                    self.remove_function_index(interneuron_id);
+                    self.remove_used_by(interneuron_id);
+                }
+                IndexDelta::AddFunctionIndex { neighbor_id, offset, interneuron_id } => {
+                    self.add_function_index(neighbor_id, offset, interneuron_id);
+                }
+                IndexDelta::AddUsedBy { interneuron_id, depth } => {
+                    self.add_used_by(interneuron_id, depth);
+                }
+            }
+        }
+    }
+
+    /// Lazily replay missed `HistoryMutation` entries from `ledger[self.synced_version..target_version]`
+    /// onto `self.history`, using `self.history_seen` to skip untouched neurons in O(1).
+    pub fn sync_history_ledger(&mut self, ledger: &[HistoryMutation], target_version: usize) {
+
+        // Fast path: skip immediately when already caught up or dead.
+        if !self.alive || self.synced_version >= target_version {
+            self.synced_version = self.synced_version.max(target_version);
+            return;
+        }
+
+        // Replay only entries targeting a neuron present in `self.history_seen`.
+        for entry in &ledger[self.synced_version..target_version] {
+            self.apply_history_mutation(entry);
+        }
+        self.synced_version = target_version;
+    }
+
+    /// Apply one lazy `HistoryMutation` entry to `self.history` if its target ID appears in `self.history_seen`.
+    fn apply_history_mutation(&mut self, entry: &HistoryMutation) {
+
+        // Check `self.history_seen` first so ~95-99% of entries skip with zero history scan.
+        match entry {
+            HistoryMutation::Forget { dead_ids, dead_list } => {
+                if !dead_list.iter().any(|&id| self.seen_in_history(id)) { return; }
+                self.scrub_history_dead_neurons(dead_ids);
+            }
+            HistoryMutation::CutSplit { old_neuron_id, new_neuron_id, phase_map } => {
+                if !self.seen_in_history(*old_neuron_id) { return; }
+                self.rewrite_cut_split(*old_neuron_id, *new_neuron_id, phase_map);
+                self.mark_neuron_seen(*new_neuron_id);
+            }
+            HistoryMutation::InlineMerge {
+                child_id,
+                parent_id,
+                parent_child_phase,
+                child_to_parent_phase,
+                tip_phase,
+            } => {
+                if !self.seen_in_history(*child_id) && !self.seen_in_history(*parent_id) { return; }
+                self.rewrite_inline_merge(*child_id, *parent_id, *parent_child_phase, child_to_parent_phase, *tip_phase);
+                self.mark_neuron_seen(*parent_id);
+            }
+        }
     }
 
     // ── Function index & used_by registration ───────────────────────────────
@@ -153,6 +353,19 @@ impl Neuron {
     }
 
     // ── Local edge-to-relation matching (Recognition Phase 2) ───────────────
+
+    /// Return all parent `NeuronId`s currently recorded in `self.used_by`.
+    pub fn used_by_parent_ids(&self) -> Vec<NeuronId> {
+        self.used_by.iter().map(|&(parent_id, _)| parent_id).collect()
+    }
+
+    /// Return all interneuron IDs indexed under `(neighbor_id, offset)` in `self.function_index`.
+    pub fn lookup_function_index(&self, neighbor_id: NeuronId, offset: &Offset) -> Vec<NeuronId> {
+        self.function_index
+            .get(&(neighbor_id, offset.clone()))
+            .cloned()
+            .unwrap_or_default()
+    }
 
     /// Hop 1: get potential matching interneuron IDs from `self.function_index` for each
     /// `(edge_idx, neighbor_id, offset)` query.
@@ -322,6 +535,7 @@ impl Neuron {
             rewards: Vec::new(),
         };
         self.index_observation(&observation);
+        self.mark_observation_seen(&observation);
         self.history.push_back(observation);
         id
     }
@@ -507,11 +721,15 @@ impl Neuron {
             Self::index_relations(&mut self.relation_index, observation);
             Self::index_outcomes(&mut self.outcome_index, &mut self.outcome_count, self.base_neuron_count, observation);
         }
+        self.rebuild_history_seen();
     }
 
     /// Append a newly arrived outside edge or replace a lifted edge in place on an existing
     /// `Observation`, keeping `edge_index` exact.
     fn merge_edge(&mut self, id: ObservationId, snap: EdgeSnapshot) {
+
+        // Record all stack neuron IDs in `history_seen` and capture edge metadata before updating.
+        self.mark_edge_seen(&snap);
         let edge_id = snap.edge_id;
         let new_base = snap.is_base_exact();
         let mut old_entry: Option<(EdgeIndexKey, bool)> = None;
@@ -614,6 +832,7 @@ impl Neuron {
         observation.absorbed.extend_from_slice(new_absorbed);
 
         // Propagate consumed outside edges and updated inner hits to the lookup indexes.
+        self.mark_edge_list_seen(new_absorbed);
         self.remove_indexed_edges(id, removed_edges);
         self.sync_relation_index_updates(id, new_inner);
     }
@@ -807,6 +1026,8 @@ impl Neuron {
             Self::collect_covered_by_moves(observation, old_covered, parent)
         };
 
+        // Mark the covering parent in `history_seen` and move indexed edges into its partition.
+        self.mark_neuron_seen(parent);
         self.apply_covered_by_moves(id, moves);
     }
 
@@ -829,30 +1050,101 @@ impl Neuron {
     }
 
     /// Evaluate a batch of consolidated `Leave` / `Cut-Split` support queries on this neuron,
-    /// returning `(query_id, uncovered_support, has_support)` for each query.
-    pub fn evaluate_update_support_queries(&self, queries: &[UpdateSupportQuery<'_>]) -> Vec<(usize, f32, bool)> {
+    /// returning `(query_id, uncovered_support, has_support, side_support)` for each query.
+    pub fn evaluate_update_support_queries(&self, queries: &[UpdateSupportQuery<'_>]) -> Vec<(usize, f32, bool, f32)> {
 
         // Answer each support query locally, reusing uncovered support to short-circuit owner support checks.
         queries.iter().map(|query| self.evaluate_single_update_support_query(query)).collect()
     }
 
     /// Answer one `UpdateSupportQuery` on this neuron without redundant history scans.
-    fn evaluate_single_update_support_query(&self, query: &UpdateSupportQuery<'_>) -> (usize, f32, bool) {
+    fn evaluate_single_update_support_query(&self, query: &UpdateSupportQuery<'_>) -> (usize, f32, bool, f32) {
 
         // Measure uncovered support when requested (`Cut-Split`) and short-circuit `>= min_support` when already met.
         if query.measure_uncovered {
             let uncovered = self.relation_support(query.relation, None);
-            let has_support = match query.owner_id {
-                None => true,
-                Some(_) if uncovered >= query.min_support - FLOAT_EPS => true,
-                Some(owner_id) => self.has_relation_support(query.relation, Some(owner_id), query.min_support),
+            let (has_support, side_support) = match query.owner_id {
+                None => (true, uncovered),
+                Some(_) if uncovered >= query.min_support - FLOAT_EPS => (true, uncovered),
+                Some(owner_id) => {
+                    let measured = self.sum_relation_support(query.relation, Some(owner_id), Some(query.min_support));
+                    (measured >= query.min_support - FLOAT_EPS, measured)
+                }
             };
-            return (query.query_id, uncovered, has_support);
+            return (query.query_id, uncovered, has_support, side_support);
         }
 
-        // `Leave`-only check: run early-exiting threshold check without scanning full uncovered support.
-        let has_support = self.has_relation_support(query.relation, query.owner_id, query.min_support);
-        (query.query_id, 0.0, has_support)
+        // `Leave`-only check: run early-exiting threshold check and keep the exact sum when it fails.
+        let measured = self.sum_relation_support(query.relation, query.owner_id, Some(query.min_support));
+        let has_support = measured >= query.min_support - FLOAT_EPS;
+        (query.query_id, 0.0, has_support, measured)
+    }
+
+    /// Drop relation `drop_index` from `self.function` (emptying sole relations), match `board_edges`,
+    /// and collect next-round `LeaveRelationCheck`s on the surviving definition in one column call.
+    pub fn apply_leave_drop(
+        &mut self,
+        drop_index: usize,
+        board_edges: &[&Edge],
+    ) -> (Vec<NeuronId>, Option<Function>, Vec<LeaveRelationCheck>, Option<Arc<Function>>, Vec<RelationMatch>) {
+
+        // Capture old referenced neurons and remove `drop_index` (or empty the function if sole relation).
+        let Some(mut function) = self.function.take() else {
+            return (Vec::new(), None, Vec::new(), None, Vec::new());
+        };
+        let old_refs: Vec<NeuronId> = function.referenced_neurons().into_iter().map(|(id, _)| id).collect();
+        Self::remove_function_relation(&mut function, drop_index);
+        if function.is_empty() {
+            return (old_refs, None, Vec::new(), None, Vec::new());
+        }
+
+        // Install the shrunk definition, compute next-round checks, and match `board_edges` while hot in cache.
+        self.function = Some(function.clone());
+        let next_checks = self.collect_leave_checks();
+        let (arc_function, matches) = self.refresh_edge_matches(board_edges);
+        (old_refs, Some(function), next_checks, arc_function, matches)
+    }
+
+    /// Remove `drop_index` from `function` via cycle-opening or front/back popping.
+    fn remove_function_relation(function: &mut Function, drop_index: usize) {
+
+        // Cycles open into linear threads at `drop_index`; open threads pop the matching end.
+        if function.is_cycle {
+            function.open_loop_at(drop_index);
+        }
+        else if drop_index == 0 {
+            function.pop_front_relation();
+        }
+        else {
+            function.pop_back_relation();
+        }
+    }
+
+    /// Evaluate a batch of `(query_id, relation, owner_id, stop_at)` historical support queries on `self`.
+    pub fn measure_owner_supports(
+        &self,
+        queries: &[(usize, &Relation, Option<NeuronId>, Option<f32>)],
+    ) -> Vec<(usize, f32)> {
+
+        // Score each support query locally on `self.edge_index` with optional early-exit threshold.
+        queries
+            .iter()
+            .map(|&(query_id, relation, owner_id, stop_at)| {
+                (query_id, self.sum_relation_support(relation, owner_id, stop_at))
+            })
+            .collect()
+    }
+
+    /// Evaluate which `(check_id, relation)` pairs match any relation currently held in `self.function`.
+    pub fn check_matching_relations(&self, queries: &[(usize, &Relation)]) -> Vec<usize> {
+
+        // Return every `check_id` whose relation matches `self.function` in either orientation.
+        if !self.alive || self.function.is_none() { return Vec::new(); }
+        queries
+            .iter()
+            .filter(|&&(_, relation)| self.holds_matching_relation(relation))
+            .map(|&(check_id, _)| check_id)
+            .collect()
     }
 
     /// Collect all `LeaveRelationCheck`s for this interneuron's owned `Function` locally inside its
@@ -944,13 +1236,14 @@ impl Neuron {
         let k = definition.relations.len();
         if definition.is_cycle || k < 3 { return None; }
 
-        // Precompute interior miss costs locally on `self.history` and clone the thread's relations.
+        // Precompute interior miss costs locally on `self.history` and clone the thread's relations and phases.
         let relations: Vec<Relation> = definition.relations.iter().cloned().collect();
+        let phases: Vec<PhaseId> = definition.phases.iter().copied().collect();
         let interior_misses: Vec<f32> = relations[1..(k - 1)]
             .iter()
             .map(|relation| self.count_cut_misses_paid(relation.relation_id))
             .collect();
-        Some(CutSplitNeuronCheck { candidate_offset, interneuron_id: self.id, relations, interior_misses })
+        Some(CutSplitNeuronCheck { candidate_offset, interneuron_id: self.id, relations, phases, interior_misses })
     }
 
     /// Count total misses paid across `self.history` on rows where `mid_relation_id` missed (`score == 0.0`).
@@ -995,6 +1288,53 @@ impl Neuron {
             .collect();
         if top_parents.len() != 1 || top_parents[0] != first_parent { return None; }
         Some(first_parent)
+    }
+
+    /// Collect the combined `Leave`, `Cut-Split`, and `Inline-Merge` local scan snapshot for this
+    /// interneuron (piggybacked onto recognition Hop 2 so Learn Op 1 already knows support queries).
+    pub fn pre_scan_candidate(&self) -> crate::storage::PreScannedCandidate {
+
+        // Evaluate all three local candidate checks while this neuron is hot in cache during Hop 2.
+        crate::storage::PreScannedCandidate {
+            leave_checks: self.collect_leave_checks(),
+            cut_split_check: self.collect_cut_split_check(0),
+            inline_merge_parent: self.sole_inline_merge_parent(),
+            needs_local_refresh: false,
+        }
+    }
+
+    /// Evaluate a batch of `(query_id, relation, check_stripped_self)` `Create` queries on this neuron,
+    /// returning `(query_id, support, function_index_hits, is_stripped_self_dup)` for each passing query.
+    pub fn measure_create_queries(
+        &self,
+        queries: &[(usize, &Relation, bool)],
+        min_support: f32,
+    ) -> Vec<(usize, f32, Vec<NeuronId>, bool)> {
+
+        // Score each query with O(1) upper-bound pruning and piggyback uniqueness index hits on survivors.
+        let mut passing = Vec::new();
+        for &(query_id, relation, check_stripped_self) in queries {
+            let Some(support) = self.uncovered_relation_support_at_least(relation, min_support) else { continue; };
+            let index_hits = self.lookup_function_index(relation.top_b().neuron_id, &relation.offset);
+            let stripped_dup = check_stripped_self && self.holds_stripped_self_relation(relation);
+            passing.push((query_id, support, index_hits, stripped_dup));
+        }
+        passing
+    }
+
+    /// Whether `self` is an advancing cycle that already holds `relation` stripped of its outer self Calls.
+    fn holds_stripped_self_relation(&self, relation: &Relation) -> bool {
+
+        // Require an advancing cycle on `self` and lifted stacks on both ends of `relation`.
+        if relation.end_a.len() < 2 || relation.end_b.len() < 2 { return false; }
+        let Some(function) = self.function.as_ref() else { return false; };
+        if !function.is_advancing_cycle() { return false; }
+
+        // Strip the outer cycle Call frame from both ends and test exact matching against `self.function`.
+        let mut stripped = relation.clone();
+        stripped.end_a.pop();
+        stripped.end_b.pop();
+        self.holds_matching_relation(&stripped)
     }
 
     /// Evaluate a batch of `(query_id, relation)` uncovered historical-support queries on this
@@ -1935,6 +2275,12 @@ impl Neuron {
             !interneurons.is_empty()
         });
         self.used_by.retain(|(parent_id, _)| !dead_ids.contains(parent_id));
+        self.scrub_history_dead_neurons(dead_ids);
+    }
+
+    /// Scrub `dead_ids` from `self.history` (`covered_by`, `edges`, `absorbed`, `rewards`), rebuilding
+    /// `edge_index` only when edges changed and refreshing `self.history_seen`.
+    fn scrub_history_dead_neurons(&mut self, dead_ids: &FxHashSet<NeuronId>) {
 
         // Scrub all history observations in one pass, tracking edge and reward changes separately.
         let mut edge_changed = false;
@@ -1945,13 +2291,14 @@ impl Neuron {
             removed_rewards += row_removed_rewards;
         }
 
-        // Rebuild only `edge_index` if edges changed; base neurons never die so `outcome_index` stays valid.
+        // Rebuild `edge_index` only if edges changed, subtract dropped rewards, and refresh `history_seen`.
         if edge_changed {
             self.rebuild_edge_index();
         }
         if removed_rewards > 0 {
             self.outcome_count = self.outcome_count.saturating_sub(removed_rewards);
         }
+        self.rebuild_history_seen();
     }
 
     /// Rewrite stack frames across `self.history` for `Cut-Split`:
@@ -2144,7 +2491,11 @@ impl Neuron {
                 .record(outcome.target, outcome.offset.clone(), outcome.reward);
         }
         self.outcome_count += 1;
+        let target_neuron = outcome.target.read_neuron();
         observation.rewards.push(outcome);
+        if let Some(target_id) = target_neuron {
+            self.mark_neuron_seen(target_id);
+        }
     }
 
     /// Add a later-frame reward `share` onto matching outcomes on `observation_id` and update `outcome_index`.

@@ -1,9 +1,11 @@
 /// Plain data held by, or handed to, a neuron.
 
-use rustc_hash::FxHashMap;
+use std::sync::Arc;
+
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::core::{EdgeSnapshot, Offset};
-use crate::dictionary::Relation;
+use crate::dictionary::{Function, Relation};
 use crate::storage::OutcomeTarget;
 use crate::types::*;
 
@@ -57,7 +59,7 @@ pub enum OutcomeWrite {
     },
 }
 
-/// Fixed neuron metadata (`alive` flips to `false` on decommissioning).
+/// Fixed neuron metadata (`alive` flips to `false` on decommissioning; `has_function` tracks non-empty `Function`).
 #[derive(Clone, Debug)]
 pub struct NeuronFacts {
     pub kind: NeuronKind,
@@ -65,6 +67,7 @@ pub struct NeuronFacts {
     pub bucket: u32,
     pub channel: Option<ChannelId>,
     pub alive: bool,
+    pub has_function: bool,
 }
 
 /// One per-neuron observation update produced by frame admission and recognition on `Board`.
@@ -118,6 +121,7 @@ pub struct CutSplitNeuronCheck {
     pub candidate_offset: usize,
     pub interneuron_id: NeuronId,
     pub relations: Vec<Relation>,
+    pub phases: Vec<PhaseId>,
     /// Precomputed `misses_paid` for each interior relation `1..(K - 1)`.
     pub interior_misses: Vec<f32>,
 }
@@ -135,12 +139,21 @@ pub struct UpdateSupportQuery<'a> {
     pub measure_uncovered: bool,
 }
 
+/// Piggybacked board-match refresh payload returned by a neuron write op.
+#[derive(Clone, Debug)]
+pub struct BoardMatchRefresh {
+    pub interneuron_id: NeuronId,
+    pub function: Option<Arc<Function>>,
+    pub matches: Vec<RelationMatch>,
+}
+
 /// Summary of function mutations, new allocations, and retirements from a `Thalamus` learning pass.
 #[derive(Clone, Debug, Default)]
 pub struct UpdatePassEffects {
     pub mutated: Vec<NeuronId>,
     pub retired: Vec<NeuronId>,
     pub added: usize,
+    pub board_refreshes: Vec<BoardMatchRefresh>,
 }
 
 /// Board-facing splice metadata emitted when `Thalamus` completes one `Inline-Merge`.
@@ -152,6 +165,7 @@ pub struct InlineMergeEvent {
     pub child_to_parent_phase: FxHashMap<PhaseId, PhaseId>,
     pub tip_phase: PhaseId,
     pub mutated_higher_parents: Vec<NeuronId>,
+    pub board_refreshes: Vec<BoardMatchRefresh>,
 }
 
 /// Summary of one `Thalamus::decommission_neurons` batch pass.
@@ -160,4 +174,60 @@ pub struct DecommissionOutcome {
     pub deferred: Vec<NeuronId>,
     pub decommissioned: usize,
     pub cascaded_retired: usize,
+    pub index_deltas: Vec<(NeuronId, Vec<IndexDelta>)>,
+}
+
+/// One historical scrub or stack-rewrite entry appended to `Thalamus.history_ledger` so neurons
+/// catch up lazily when next visited instead of broadcasting via `dispatch_living`.
+#[derive(Clone, Debug)]
+pub enum HistoryMutation {
+    /// Scrub decommissioned neuron IDs from `history` (`covered_by`, `edges`, `absorbed`, `rewards`).
+    Forget {
+        dead_ids: FxHashSet<NeuronId>,
+        dead_list: Vec<NeuronId>,
+    },
+    /// Rewrite `Cut-Split` stack frames `(old_neuron_id, old_phase) -> (new_neuron_id, new_phase)`.
+    CutSplit {
+        old_neuron_id: NeuronId,
+        new_neuron_id: NeuronId,
+        phase_map: FxHashMap<PhaseId, PhaseId>,
+    },
+    /// Rewrite `Inline-Merge` stack frames and reward outcomes for `child -> parent`.
+    InlineMerge {
+        child_id: NeuronId,
+        parent_id: NeuronId,
+        parent_child_phase: PhaseId,
+        child_to_parent_phase: FxHashMap<PhaseId, PhaseId>,
+        tip_phase: PhaseId,
+    },
+}
+
+/// One reverse-index (`function_index` / `used_by`) update applied in batch via `Thalamus::dispatch`.
+#[derive(Clone, Debug)]
+pub enum IndexDelta {
+    /// Remove all `function_index` and `used_by` entries referencing `interneuron_id`.
+    RemoveAll(NeuronId),
+    /// Register `(neighbor_id, offset) -> interneuron_id` in `function_index`.
+    AddFunctionIndex {
+        neighbor_id: NeuronId,
+        offset: Offset,
+        interneuron_id: NeuronId,
+    },
+    /// Register `(interneuron_id, depth)` in `used_by`.
+    AddUsedBy {
+        interneuron_id: NeuronId,
+        depth: u32,
+    },
+}
+
+/// Local `Leave`, `Cut-Split`, and `Inline-Merge` scan snapshot pre-collected for one candidate
+/// interneuron during recognition Hop 2 (or synthesized structurally from `Board` before Learn Op 1).
+#[derive(Clone, Debug)]
+pub struct PreScannedCandidate {
+    pub leave_checks: Vec<LeaveRelationCheck>,
+    pub cut_split_check: Option<CutSplitNeuronCheck>,
+    pub inline_merge_parent: Option<NeuronId>,
+    /// True when this snapshot only carries structural relations (e.g. synthesized from `Board`),
+    /// so Learn Op 1 must refresh history-dependent fields (`worth`, `interior_misses`, `inline_merge`).
+    pub needs_local_refresh: bool,
 }

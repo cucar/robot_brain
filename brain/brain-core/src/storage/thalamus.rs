@@ -3,25 +3,38 @@
 /// Owns:
 /// - `Region[R]` tree (all `Neuron`s, each interneuron owning its `Function`s, `function_index`, `used_by`,
 ///   `history` of observations (neighborhoods and rewards), `edge_index`, and `relation_index`)
-/// - `Registry`: fixed `NeuronFacts` (`kind`, `neuron_dimension`, `bucket`, `channel`, `alive`).
+/// - `Registry`: fixed `NeuronFacts` (`kind`, `neuron_dimension`, `bucket`, `channel`, `alive`, `has_function`).
 
+use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::Arc;
 
 use rayon::prelude::*;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 use super::region::Region;
 use crate::core::Offset;
 use crate::dictionary::{Function, Relation};
 use crate::storage::{
-    Neuron, NeuronFacts, OutcomeTally, OutcomeWrite, RecognitionOp, Registry,
+    HistoryMutation, IndexDelta, Neuron, NeuronFacts, OutcomeTally, OutcomeWrite, Registry,
 };
 use crate::types::*;
+
+/// Per-neuron payload executed in exact order inside the single fused `end_of_frame` op:
+/// `sync(pre_forget)` -> `record_outcomes` -> `sync(post_forget)` -> `apply_index_deltas` -> `tally_outcomes`.
+struct EndOfFrameTask {
+    reward_writes: Vec<OutcomeWrite>,
+    index_deltas: Vec<IndexDelta>,
+    infer_queries: Vec<(usize, PhaseId, i32)>,
+}
 
 pub struct Thalamus {
     regions: Vec<Region>,
     pub registry: Registry,
     base_neuron_count: NeuronId,
+    /// Append-only history-mutation ledger (`Forget`, `CutSplit`, `InlineMerge`) replayed lazily by neurons.
+    history_ledger: Vec<HistoryMutation>,
+    /// Maintained count of reward outcomes across all living neurons (updated automatically by `dispatch`).
+    total_outcomes: usize,
 }
 
 impl Thalamus {
@@ -34,9 +47,29 @@ impl Thalamus {
             regions: (0..region_count).map(|_| Region::new(columns, region_count)).collect(),
             registry: Registry::default(),
             base_neuron_count: 0,
+            history_ledger: Vec::new(),
+            total_outcomes: 0,
         }
     }
 
+    /// True when this `Thalamus` runs in single-region, single-column mode (allowed for diagnostics).
+    #[inline]
+    pub fn is_single_worker(&self) -> bool {
+        self.regions.len() == 1 && self.regions[0].column_count() == 1
+    }
+
+    /// Current version of the lazy `history_ledger`.
+    #[inline]
+    pub fn history_ledger_version(&self) -> usize {
+        self.history_ledger.len()
+    }
+
+    /// Append one lazy history mutation (`Forget`, `CutSplit`, `InlineMerge`) to `self.history_ledger`.
+    pub fn push_history_mutation(&mut self, mutation: HistoryMutation) {
+        self.history_ledger.push(mutation);
+    }
+
+    /// Route `neuron_id` to its owning region index.
     #[inline]
     pub fn route_neuron(&self, neuron_id: NeuronId) -> usize {
         (neuron_id as usize) % self.regions.len()
@@ -46,54 +79,164 @@ impl Thalamus {
     pub fn allocate_neuron(&mut self, facts: NeuronFacts, h: usize) -> NeuronId {
 
         // Track the fixed base-neuron range (`0..base_neuron_count`) as base channels are declared.
-        let id = self.registry.facts.len() as NeuronId;
-        if facts.kind != NeuronKind::Inter {
+        let is_base = facts.kind != NeuronKind::Inter;
+        let id = self.registry.push(facts);
+        if is_base {
             self.base_neuron_count = self.base_neuron_count.max(id + 1);
         }
-        self.registry.facts.push(facts);
 
-        // Insert the fresh neuron into its routed region and column.
-        let r = self.route_neuron(id);
+        // Insert the fresh neuron into its routed region and column already synced to the current ledger version.
         let mut neuron = Neuron::new(id, h);
         neuron.set_base_neuron_count(self.base_neuron_count);
-        self.regions[r].insert_neuron(neuron);
+        neuron.set_synced_version(self.history_ledger.len());
+        let region_idx = self.route_neuron(id);
+        self.regions[region_idx].insert_neuron(neuron);
         id
     }
 
-    /// Direct read access to a neuron through Thalamus.
+    /// Insert a pre-populated newly allocated interneuron directly into its owning region and column
+    /// (used by `Create` and `Cut-Split` so new neurons require zero extra dispatch ops).
+    pub fn insert_prepared_neuron(&mut self, facts: NeuronFacts, mut neuron: Neuron) -> NeuronId {
+
+        // Register facts and initialize base-neuron count and ledger cursor before insertion.
+        let id = self.registry.push(facts);
+        neuron.id = id;
+        neuron.set_base_neuron_count(self.base_neuron_count);
+        neuron.set_synced_version(self.history_ledger.len());
+        self.total_outcomes += neuron.outcome_count;
+        let region_idx = self.route_neuron(id);
+        self.regions[region_idx].insert_neuron(neuron);
+        id
+    }
+
+    /// Direct read access to a neuron (diagnostics only — restricted to single-region, single-column mode).
     #[inline]
     pub fn neuron(&self, id: NeuronId) -> Option<&Neuron> {
-        let r = self.route_neuron(id);
-        self.regions[r].get(id)
+        assert!(self.is_single_worker(), "Thalamus::neuron is restricted to single-region, single-column diagnostics");
+        self.regions[0].get(id)
     }
 
-    /// Direct mutable access to a neuron through Thalamus.
+    /// Direct mutable access to a neuron (diagnostics only — restricted to single-region, single-column mode).
     #[inline]
     pub fn neuron_mut(&mut self, id: NeuronId) -> Option<&mut Neuron> {
-        let r = self.route_neuron(id);
-        self.regions[r].get_mut(id)
+        assert!(
+            self.is_single_worker(),
+            "Thalamus::neuron_mut is restricted to single-region, single-column diagnostics"
+        );
+        self.regions[0].get_mut(id)
     }
 
-    /// Collect bidirectional `(src, dst, offset)` entries for `def`'s relations to register in `function_index`.
-    fn collect_function_index_edges(def: &Function) -> Vec<(NeuronId, NeuronId, Offset)> {
+    /// Borrow an interneuron's `Function` for read-only diagnostic inspection (single-worker mode only).
+    pub fn def_of(&self, id: NeuronId) -> Option<&Function> {
+        self.neuron(id).and_then(|neuron| neuron.function.as_ref())
+    }
 
-        // Emit both forward and reversed relation endpoints for each relation in `def`.
-        let mut edges = Vec::with_capacity(def.relations.len() * 2);
-        for relation in &def.relations {
+    /// List all living interneurons (in ascending `NeuronId` order) that hold a `Function`.
+    pub fn living_interneurons(&self) -> Vec<NeuronId> {
+        self.registry.living_interneurons()
+    }
+
+    /// Count the `Function`s across all living interneurons in O(1) via `Registry`.
+    pub fn count_functions(&self) -> usize {
+        self.registry.count_functions()
+    }
+
+    /// Reward outcomes held across every living neuron's observations in O(1).
+    pub fn count_outcomes(&self) -> usize {
+        self.total_outcomes
+    }
+
+    /// Fetch shared `Arc<Function>` handles for all living interneurons in `interneuron_ids` in one parallel op.
+    pub fn get_functions(&mut self, interneuron_ids: &[NeuronId]) -> FxHashMap<NeuronId, Arc<Function>> {
+
+        // Read every requested living interneuron's non-empty `Function` through column dispatch.
+        let tasks: Vec<(NeuronId, ())> = interneuron_ids
+            .iter()
+            .copied()
+            .filter(|&id| self.registry.is_alive(id))
+            .map(|id| (id, ()))
+            .collect();
+        let results = self.dispatch(tasks, |neuron, _| {
+            neuron
+                .function
+                .as_ref()
+                .filter(|function| !function.is_empty())
+                .map(|function| (neuron.id, Arc::new(function.clone())))
+        });
+        results.into_iter().flatten().collect()
+    }
+
+    /// Rebuild derived `function_index` and `used_by` entries for every living interneuron via parallel dispatch.
+    pub fn rebuild_all_interneuron_indexes(&mut self) {
+
+        // Read all living interneurons' functions in one op, emit deltas, and apply them in one op.
+        let tasks: Vec<(NeuronId, ())> = self.living_interneurons().into_iter().map(|id| (id, ())).collect();
+        let definitions = self.dispatch(tasks, |neuron, _| (neuron.id, neuron.function.clone()));
+        let mut raw_deltas = Vec::new();
+        for (interneuron_id, definition) in definitions {
+            if let Some(function) = definition.as_ref() {
+                Self::append_function_index_deltas(interneuron_id, &[], Some(function), &mut raw_deltas);
+            }
+        }
+        let grouped = self.group_index_deltas(raw_deltas);
+        self.apply_index_deltas(grouped);
+    }
+
+    /// Append `RemoveAll`, `AddFunctionIndex`, and `AddUsedBy` index deltas for `interneuron_id`
+    /// transitioning from `old_refs` to `new_def` into `out`.
+    pub fn append_function_index_deltas(
+        interneuron_id: NeuronId,
+        old_refs: &[NeuronId],
+        new_def: Option<&Function>,
+        out: &mut Vec<(NeuronId, IndexDelta)>,
+    ) {
+
+        // Strip stale entries from every previously referenced neuron first.
+        for &old_neuron_id in old_refs {
+            out.push((old_neuron_id, IndexDelta::RemoveAll(interneuron_id)));
+        }
+        let Some(definition) = new_def else { return; };
+
+        // Emit fresh `function_index` and `used_by` registrations for the surviving definition.
+        Self::append_function_edge_deltas(interneuron_id, definition, out);
+        Self::append_used_by_deltas(interneuron_id, definition, out);
+    }
+
+    /// Append bidirectional `AddFunctionIndex` deltas for every relation in `definition`.
+    fn append_function_edge_deltas(
+        interneuron_id: NeuronId,
+        definition: &Function,
+        out: &mut Vec<(NeuronId, IndexDelta)>,
+    ) {
+
+        // Register both forward and reversed orientations on each relation's top neurons.
+        for relation in &definition.relations {
             let a = relation.top_a().neuron_id;
             let b = relation.top_b().neuron_id;
-            edges.push((a, b, relation.offset.clone()));
-            edges.push((b, a, relation.offset.negated()));
+            out.push((a, IndexDelta::AddFunctionIndex { neighbor_id: b, offset: relation.offset.clone(), interneuron_id }));
+            out.push((b, IndexDelta::AddFunctionIndex { neighbor_id: a, offset: relation.offset.negated(), interneuron_id }));
         }
-        edges
     }
 
-    /// Collect the minimum stack depth for each neuron referenced anywhere in `def`.
-    fn collect_used_by_refs(def: &Function) -> Vec<(NeuronId, u32)> {
+    /// Append deduplicated shallowest-depth `AddUsedBy` deltas for every neuron referenced by `definition`.
+    fn append_used_by_deltas(
+        interneuron_id: NeuronId,
+        definition: &Function,
+        out: &mut Vec<(NeuronId, IndexDelta)>,
+    ) {
+
+        // Group minimum stack depths across all referenced neurons and emit one delta per neuron.
+        for (neuron_id, depth) in Self::collect_used_by_refs(definition) {
+            out.push((neuron_id, IndexDelta::AddUsedBy { interneuron_id, depth }));
+        }
+    }
+
+    /// Collect the minimum stack depth for each neuron referenced anywhere in `definition`.
+    fn collect_used_by_refs(definition: &Function) -> Vec<(NeuronId, u32)> {
 
         // Deduplicate referenced neurons, keeping each neuron's shallowest stack depth.
-        let mut map = rustc_hash::FxHashMap::<NeuronId, u32>::default();
-        for (neuron_id, depth) in def.referenced_neurons() {
+        let mut map = FxHashMap::<NeuronId, u32>::default();
+        for (neuron_id, depth) in definition.referenced_neurons() {
             map.entry(neuron_id)
                 .and_modify(|existing| *existing = (*existing).min(depth))
                 .or_insert(depth);
@@ -101,495 +244,543 @@ impl Thalamus {
         map.into_iter().collect()
     }
 
-    /// Register `interneuron_id` in each endpoint neuron's `function_index`.
-    fn apply_function_index_edges(&mut self, interneuron_id: NeuronId, edges: Vec<(NeuronId, NeuronId, Offset)>) {
+    /// Group flat `(target_neuron_id, IndexDelta)` pairs into per-neuron ordered buckets for one `dispatch` op.
+    pub fn group_index_deltas(&self, raw: Vec<(NeuronId, IndexDelta)>) -> Vec<(NeuronId, Vec<IndexDelta>)> {
 
-        // Add each `(dst, offset) -> interneuron_id` entry onto its `src` neuron.
-        for (src, dst, offset) in edges {
-            if let Some(neuron) = self.neuron_mut(src) {
-                neuron.add_function_index(dst, offset, interneuron_id);
+        // Bucket deltas by owning living neuron preserving arrival order (`RemoveAll` before `Add*`).
+        let mut grouped: Vec<(NeuronId, Vec<IndexDelta>)> = Vec::new();
+        let mut index_of: FxHashMap<NeuronId, usize> = FxHashMap::default();
+        for (target_id, delta) in raw {
+            if !self.registry.is_alive(target_id) { continue; }
+            if let Some(&pos) = index_of.get(&target_id) {
+                grouped[pos].1.push(delta);
+                continue;
             }
+            index_of.insert(target_id, grouped.len());
+            grouped.push((target_id, vec![delta]));
+        }
+        grouped
+    }
+
+    /// Apply grouped `(target_neuron_id, Vec<IndexDelta>)` updates across columns in one parallel `dispatch` op.
+    pub fn apply_index_deltas(&mut self, deltas: Vec<(NeuronId, Vec<IndexDelta>)>) {
+        if deltas.is_empty() { return; }
+        self.dispatch(deltas, |neuron, neuron_deltas| neuron.apply_index_deltas(neuron_deltas));
+    }
+
+    /// Measure historical relation support across `top_a` and `top_b` for a batch of
+    /// `(relation, owner_id, stop_at)` queries in one parallel `dispatch` op, returning `max(side_a, side_b)`.
+    pub(crate) fn measure_relations_owner_supports(
+        &mut self,
+        queries: &[(&Relation, Option<NeuronId>, Option<f32>)],
+    ) -> Vec<f32> {
+
+        // Short-circuit empty batches and precompute reversed relations for `top_b`.
+        if queries.is_empty() { return Vec::new(); }
+        let reversed: Vec<Relation> = queries.iter().map(|(relation, _, _)| relation.reversed()).collect();
+        let tasks = self.group_owner_support_tasks(queries, &reversed);
+        let batches = self.dispatch(tasks, |neuron, neuron_queries| neuron.measure_owner_supports(&neuron_queries));
+
+        // Combine `top_a` and `top_b` via `max` for every query.
+        let mut supports = vec![0.0f32; queries.len()];
+        for (query_id, side_support) in batches.into_iter().flatten() {
+            supports[query_id] = supports[query_id].max(side_support);
+        }
+        supports
+    }
+
+    /// Bucket forward and reversed owner-support queries by target `NeuronId`.
+    fn group_owner_support_tasks<'a>(
+        &self,
+        queries: &'a [(&'a Relation, Option<NeuronId>, Option<f32>)],
+        reversed: &'a [Relation],
+    ) -> Vec<(NeuronId, Vec<(usize, &'a Relation, Option<NeuronId>, Option<f32>)>)> {
+
+        // Route both ends of each query to its owning column neuron when allocated.
+        let mut tasks: Vec<(NeuronId, Vec<(usize, &'a Relation, Option<NeuronId>, Option<f32>)>)> = Vec::new();
+        let mut index_of: FxHashMap<NeuronId, usize> = FxHashMap::default();
+        for (query_id, &(relation, owner_id, stop_at)) in queries.iter().enumerate() {
+            self.push_owner_support_query(relation.top_a().neuron_id, (query_id, relation, owner_id, stop_at), &mut tasks, &mut index_of);
+            self.push_owner_support_query(relation.top_b().neuron_id, (query_id, &reversed[query_id], owner_id, stop_at), &mut tasks, &mut index_of);
+        }
+        tasks
+    }
+
+    /// Append one oriented owner-support query into `target_id`'s task bucket.
+    fn push_owner_support_query<'a>(
+        &self,
+        target_id: NeuronId,
+        query: (usize, &'a Relation, Option<NeuronId>, Option<f32>),
+        tasks: &mut Vec<(NeuronId, Vec<(usize, &'a Relation, Option<NeuronId>, Option<f32>)>)>,
+        index_of: &mut FxHashMap<NeuronId, usize>,
+    ) {
+
+        // Skip missing neurons and bucket existing ones by `target_id`.
+        if !self.registry.contains(target_id) { return; }
+        if let Some(&pos) = index_of.get(&target_id) {
+            tasks[pos].1.push(query);
+            return;
+        }
+        index_of.insert(target_id, tasks.len());
+        tasks.push((target_id, vec![query]));
+    }
+
+    /// Verify uniqueness (`holds_matching_relation`) in one parallel `dispatch` op for every
+    /// `(relation, candidate_interneuron_ids)` check that has at least one living indexed candidate.
+    pub(crate) fn verify_uniqueness_candidates(&mut self, checks: &[(&Relation, &[NeuronId])]) -> Vec<bool> {
+
+        // Bucket `(check_index, relation)` by living candidate interneuron ID and dispatch once.
+        let tasks = self.group_uniqueness_tasks(checks);
+        let mut matched = vec![false; checks.len()];
+        if tasks.is_empty() { return matched; }
+        let hits = self.dispatch(tasks, |neuron, queries| neuron.check_matching_relations(&queries));
+        for check_index in hits.into_iter().flatten() {
+            matched[check_index] = true;
+        }
+        matched
+    }
+
+    /// Bucket `(check_index, relation)` uniqueness queries by living candidate interneuron ID.
+    fn group_uniqueness_tasks<'a>(
+        &self,
+        checks: &'a [(&'a Relation, &'a [NeuronId])],
+    ) -> Vec<(NeuronId, Vec<(usize, &'a Relation)>)> {
+
+        // Route each check to every living candidate interneuron in its `function_index` hit list.
+        let mut tasks: Vec<(NeuronId, Vec<(usize, &'a Relation)>)> = Vec::new();
+        let mut index_of: FxHashMap<NeuronId, usize> = FxHashMap::default();
+        for (check_index, &(relation, candidate_ids)) in checks.iter().enumerate() {
+            self.enqueue_uniqueness_targets(check_index, relation, candidate_ids, &mut tasks, &mut index_of);
+        }
+        tasks
+    }
+
+    /// Append `(check_index, relation)` onto every living interneuron bucket in `candidate_ids`.
+    fn enqueue_uniqueness_targets<'a>(
+        &self,
+        check_index: usize,
+        relation: &'a Relation,
+        candidate_ids: &[NeuronId],
+        tasks: &mut Vec<(NeuronId, Vec<(usize, &'a Relation)>)>,
+        index_of: &mut FxHashMap<NeuronId, usize>,
+    ) {
+
+        // Deduplicate per target neuron when a check lists the same interneuron on both sides.
+        for &interneuron_id in candidate_ids {
+            if !self.registry.is_alive(interneuron_id) { continue; }
+            Self::push_unique_uniqueness_query(interneuron_id, check_index, relation, tasks, index_of);
         }
     }
 
-    /// Register `interneuron_id` in each referenced neuron's `used_by` list.
-    fn apply_used_by_refs(&mut self, interneuron_id: NeuronId, used_refs: Vec<(NeuronId, u32)>) {
+    /// Append `(check_index, relation)` into `interneuron_id`'s bucket if not already last.
+    fn push_unique_uniqueness_query<'a>(
+        interneuron_id: NeuronId,
+        check_index: usize,
+        relation: &'a Relation,
+        tasks: &mut Vec<(NeuronId, Vec<(usize, &'a Relation)>)>,
+        index_of: &mut FxHashMap<NeuronId, usize>,
+    ) {
 
-        // Record `(interneuron_id, depth)` on every neuron referenced by `interneuron_id`'s definition.
-        for (neuron_id, depth) in used_refs {
-            if let Some(neuron) = self.neuron_mut(neuron_id) {
-                neuron.add_used_by(interneuron_id, depth);
-            }
-        }
-    }
-
-    /// Register all `function_index` and `used_by` entries for interneuron `interneuron_id`'s current `def`.
-    pub fn register_interneuron_indexes(&mut self, interneuron_id: NeuronId) {
-
-        // Snapshot relation endpoints and referenced neurons before mutating target neurons.
-        let Some(def) = self.neuron(interneuron_id).and_then(|n| n.function.as_ref()) else {
+        // Reuse existing bucket (skipping adjacent duplicates) or open a new bucket for `interneuron_id`.
+        let Some(&pos) = index_of.get(&interneuron_id) else {
+            index_of.insert(interneuron_id, tasks.len());
+            tasks.push((interneuron_id, vec![(check_index, relation)]));
             return;
         };
-        let function_edges = Self::collect_function_index_edges(def);
-        let used_refs = Self::collect_used_by_refs(def);
-
-        // Apply both reverse index updates across participating neurons.
-        self.apply_function_index_edges(interneuron_id, function_edges);
-        self.apply_used_by_refs(interneuron_id, used_refs);
-    }
-
-    /// Remove all `function_index` and `used_by` entries pointing to `interneuron_id` across all living neurons.
-    /// Typically followed by `register_interneuron_indexes(interneuron_id)` when `interneuron_id.function` mutated.
-    pub fn unregister_interneuron_indexes(&mut self, interneuron_id: NeuronId) {
-        self.dispatch_living(|n| {
-            n.remove_function_index(interneuron_id);
-            n.remove_used_by(interneuron_id);
-        });
-    }
-
-    /// Synchronize `function_index` and `used_by` after mutating `interneuron_id.function`.
-    pub fn sync_interneuron_indexes(&mut self, interneuron_id: NeuronId, old_refs: &[NeuronId]) {
-
-        // Strip stale entries from previously referenced neurons, then register current ones.
-        for &old_neuron_id in old_refs {
-            if let Some(neuron) = self.neuron_mut(old_neuron_id) {
-                neuron.remove_function_index(interneuron_id);
-                neuron.remove_used_by(interneuron_id);
-            }
+        if tasks[pos].1.last().map_or(true, |&(last_idx, _)| last_idx != check_index) {
+            tasks[pos].1.push((check_index, relation));
         }
-        self.register_interneuron_indexes(interneuron_id);
     }
 
-    /// List all living interneurons (in ascending `NeuronId` order) that hold a `Function`.
-    pub fn living_interneurons(&self) -> Vec<NeuronId> {
+    // ── Fused end-of-frame op (Rewards + Forget + Decommission deltas + Infer) ──
 
-        // Filter the registry for living interneurons whose `Neuron.function` is present.
-        self.registry
-            .iter()
-            .filter(|(id, f)| {
-                f.alive && f.kind == NeuronKind::Inter && self.neuron(*id).map_or(false, |n| n.function.is_some())
-            })
-            .map(|(id, _)| id)
-            .collect()
+    /// Execute `Rewards` (at `pre_forget_version`), lazy `Forget` catch-up (`post_forget_version`),
+    /// `Decommission` parent `index_deltas`, and `Infer` `tally_outcomes` in one parallel op.
+    pub fn execute_end_of_frame_op(
+        &mut self,
+        reward_tasks: Vec<(NeuronId, Vec<OutcomeWrite>)>,
+        pre_forget_version: usize,
+        decommission_deltas: Vec<(NeuronId, Vec<IndexDelta>)>,
+        infer_reads: Vec<(NeuronId, (PhaseId, i32))>,
+    ) -> Vec<Vec<OutcomeTally>> {
+
+        // Bucket reward writes, decommission deltas, and inference queries per living neuron.
+        let infer_count = infer_reads.len();
+        let tasks = self.group_end_of_frame_tasks(reward_tasks, decommission_deltas, infer_reads);
+        if tasks.is_empty() { return vec![Vec::new(); infer_count]; }
+
+        // Run all four end-of-frame actions per neuron in exact order while tracking `outcome_count` deltas.
+        let ledger = &self.history_ledger;
+        let post_forget_version = ledger.len();
+        let base_neuron_count = self.base_neuron_count;
+        let outcome_delta = AtomicIsize::new(0);
+        let batches = Self::run_regions_dispatch(&mut self.regions, tasks.len(), tasks, &|neuron, task| {
+            Self::run_end_of_frame_neuron_task(
+                neuron,
+                task,
+                ledger,
+                pre_forget_version,
+                post_forget_version,
+                base_neuron_count,
+                &outcome_delta,
+            )
+        });
+        self.adjust_total_outcomes(outcome_delta.into_inner());
+        Self::scatter_infer_tallies(infer_count, batches)
     }
 
-    /// Count the `Function`s across all living interneurons.
-    pub fn count_functions(&self) -> usize {
-        self.registry
-            .iter()
-            .filter(|(_, f)| f.alive && f.kind == NeuronKind::Inter)
-            .filter(|(id, _)| self.neuron(*id).map_or(false, |n| n.function.is_some()))
-            .count()
+    /// Bucket reward writes, decommission parent deltas, and inference reads per living `NeuronId`.
+    fn group_end_of_frame_tasks(
+        &self,
+        reward_tasks: Vec<(NeuronId, Vec<OutcomeWrite>)>,
+        decommission_deltas: Vec<(NeuronId, Vec<IndexDelta>)>,
+        infer_reads: Vec<(NeuronId, (PhaseId, i32))>,
+    ) -> Vec<(NeuronId, EndOfFrameTask)> {
+
+        // Seed buckets from reward tasks, then attach decommission deltas and inference queries.
+        let mut tasks: Vec<(NeuronId, EndOfFrameTask)> = Vec::new();
+        let mut index_of: FxHashMap<NeuronId, usize> = FxHashMap::default();
+        self.attach_end_of_frame_rewards(reward_tasks, &mut tasks, &mut index_of);
+        self.attach_end_of_frame_deltas(decommission_deltas, &mut tasks, &mut index_of);
+        self.attach_end_of_frame_infers(infer_reads, &mut tasks, &mut index_of);
+        tasks
     }
 
-    /// Borrow an interneuron's `Function` for read-only inspection.
-    pub fn def_of(&self, id: NeuronId) -> Option<&Function> {
-        self.neuron(id).and_then(|n| n.function.as_ref())
+    /// Attach reward outcome writes onto living neuron buckets for `execute_end_of_frame_op`.
+    fn attach_end_of_frame_rewards(
+        &self,
+        reward_tasks: Vec<(NeuronId, Vec<OutcomeWrite>)>,
+        tasks: &mut Vec<(NeuronId, EndOfFrameTask)>,
+        index_of: &mut FxHashMap<NeuronId, usize>,
+    ) {
+
+        // Skip neurons retired by this frame's decommissioning and store writes on living holders.
+        for (neuron_id, writes) in reward_tasks {
+            if writes.is_empty() || !self.registry.is_alive(neuron_id) { continue; }
+            let bucket = Self::end_of_frame_bucket(neuron_id, tasks, index_of);
+            bucket.reward_writes.extend(writes);
+        }
     }
 
-    /// Fetch shared `Arc<Function>` handles for all living interneurons in `interneuron_ids` in one batch.
-    pub fn get_functions(&self, interneuron_ids: &[NeuronId]) -> FxHashMap<NeuronId, Arc<Function>> {
+    /// Attach decommission parent index deltas onto living neuron buckets for `execute_end_of_frame_op`.
+    fn attach_end_of_frame_deltas(
+        &self,
+        decommission_deltas: Vec<(NeuronId, Vec<IndexDelta>)>,
+        tasks: &mut Vec<(NeuronId, EndOfFrameTask)>,
+        index_of: &mut FxHashMap<NeuronId, usize>,
+    ) {
 
-        // Wrap each living interneuron's non-empty `Function` once per requested ID.
-        let mut out = FxHashMap::default();
-        for &interneuron_id in interneuron_ids {
-            let Some(function) = self
-                .registry
-                .is_alive(interneuron_id)
-                .then(|| self.neuron(interneuron_id).and_then(|neuron| neuron.function.as_ref()))
-                .flatten()
-            else {
-                continue;
-            };
-            if !function.is_empty() {
-                out.insert(interneuron_id, Arc::new(function.clone()));
+        // Append every surviving parent index delta onto its target neuron's bucket.
+        for (neuron_id, deltas) in decommission_deltas {
+            if deltas.is_empty() || !self.registry.is_alive(neuron_id) { continue; }
+            let bucket = Self::end_of_frame_bucket(neuron_id, tasks, index_of);
+            bucket.index_deltas.extend(deltas);
+        }
+    }
+
+    /// Attach inference tally queries onto living neuron buckets for `execute_end_of_frame_op`.
+    fn attach_end_of_frame_infers(
+        &self,
+        infer_reads: Vec<(NeuronId, (PhaseId, i32))>,
+        tasks: &mut Vec<(NeuronId, EndOfFrameTask)>,
+        index_of: &mut FxHashMap<NeuronId, usize>,
+    ) {
+
+        // Record each `(query_index, phase_id, offset_t)` onto its owning neuron's bucket.
+        for (query_index, (neuron_id, (phase_id, offset_t))) in infer_reads.into_iter().enumerate() {
+            if !self.registry.is_alive(neuron_id) { continue; }
+            let bucket = Self::end_of_frame_bucket(neuron_id, tasks, index_of);
+            bucket.infer_queries.push((query_index, phase_id, offset_t));
+        }
+    }
+
+    /// Return a mutable reference to `neuron_id`'s `EndOfFrameTask`, creating one if absent.
+    fn end_of_frame_bucket<'a>(
+        neuron_id: NeuronId,
+        tasks: &'a mut Vec<(NeuronId, EndOfFrameTask)>,
+        index_of: &mut FxHashMap<NeuronId, usize>,
+    ) -> &'a mut EndOfFrameTask {
+
+        // Reuse the existing bucket or append a fresh empty `EndOfFrameTask`.
+        let pos = match index_of.get(&neuron_id).copied() {
+            Some(existing) => existing,
+            None => {
+                let next = tasks.len();
+                index_of.insert(neuron_id, next);
+                tasks.push((
+                    neuron_id,
+                    EndOfFrameTask { reward_writes: Vec::new(), index_deltas: Vec::new(), infer_queries: Vec::new() },
+                ));
+                next
             }
+        };
+        &mut tasks[pos].1
+    }
+
+    /// Execute one neuron's fused end-of-frame work: sync to `pre_forget_version`, apply reward writes,
+    /// sync to `post_forget_version`, apply decommission index deltas, and evaluate inference tallies.
+    fn run_end_of_frame_neuron_task(
+        neuron: &mut Neuron,
+        task: EndOfFrameTask,
+        ledger: &[HistoryMutation],
+        pre_forget_version: usize,
+        post_forget_version: usize,
+        base_neuron_count: NeuronId,
+        outcome_delta: &AtomicIsize,
+    ) -> Vec<(usize, Vec<OutcomeTally>)> {
+
+        // Apply reward writes before this frame's `Forget`, then replay `Forget` and parent index deltas.
+        let before = neuron.outcome_count;
+        neuron.sync_history_ledger(ledger, pre_forget_version);
+        if !task.reward_writes.is_empty() {
+            neuron.record_outcomes(task.reward_writes, base_neuron_count);
+        }
+        neuron.sync_history_ledger(ledger, post_forget_version);
+        if !task.index_deltas.is_empty() {
+            neuron.apply_index_deltas(task.index_deltas);
+        }
+
+        // Tally inference outcomes on the scrubbed history and report any net `outcome_count` change.
+        let tallies = task
+            .infer_queries
+            .into_iter()
+            .map(|(query_index, phase, offset_t)| (query_index, neuron.tally_outcomes(phase, offset_t)))
+            .collect();
+        let delta = neuron.outcome_count as isize - before as isize;
+        if delta != 0 {
+            outcome_delta.fetch_add(delta, Ordering::Relaxed);
+        }
+        tallies
+    }
+
+    /// Scatter per-neuron `(query_index, tallies)` batches back into `infer_reads` input order.
+    fn scatter_infer_tallies(
+        infer_count: usize,
+        batches: Vec<Vec<(usize, Vec<OutcomeTally>)>>,
+    ) -> Vec<Vec<OutcomeTally>> {
+
+        // Place each query's tally list into its original reader index.
+        let mut out = vec![Vec::new(); infer_count];
+        for (query_index, tallies) in batches.into_iter().flatten() {
+            out[query_index] = tallies;
         }
         out
     }
 
-    /// Return the parent `NeuronId`s recorded in `neuron_id`'s `used_by` index.
-    pub fn used_by_parents(&self, neuron_id: NeuronId) -> Vec<NeuronId> {
-        self.neuron(neuron_id)
-            .map(|neuron| neuron.used_by.iter().map(|&(parent_id, _)| parent_id).collect())
-            .unwrap_or_default()
-    }
-
-    /// Return all `NeuronId`s currently referenced anywhere in `interneuron_id`'s `Function`.
-    pub fn definition_references(&self, interneuron_id: NeuronId) -> Vec<NeuronId> {
-
-        // Flatten all neuron references from the interneuron's definition if present.
-        self.neuron(interneuron_id)
-            .map(|neuron| {
-                neuron
-                    .function
-                    .iter()
-                    .flat_map(|def| def.referenced_neurons().into_iter().map(|(id, _)| id))
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-
     // ── Parallel Rayon batch dispatch ───────────────────────────────────────
 
+    /// Route `(neuron_id, task)` items to their owning `Region -> Column` in parallel, lazily syncing
+    /// each visited neuron against `self.history_ledger` and tracking any `outcome_count` delta automatically.
     pub fn dispatch<T: Send, R: Send>(
         &mut self,
         tasks: Vec<(NeuronId, T)>,
         op: impl Fn(&mut Neuron, T) -> R + Sync,
     ) -> Vec<R> {
-        let count = tasks.len();
-        if count == 0 {
-            return Vec::new();
-        }
-        if self.regions.len() == 1 {
-            if self.regions[0].column_count() == 1 {
-                return tasks
-                    .into_iter()
-                    .map(|(id, task)| {
-                        let neuron = self.regions[0]
-                            .get_mut(id)
-                            .unwrap_or_else(|| panic!("Thalamus.dispatch: neuron {} not found", id));
-                        op(neuron, task)
-                    })
-                    .collect();
-            }
-            let indexed: Vec<(usize, NeuronId, T)> = tasks
-                .into_iter()
-                .enumerate()
-                .map(|(at, (id, task))| (at, id, task))
-                .collect();
-            let results = self.regions[0].run(indexed, &op);
-            let mut slots: Vec<Option<R>> = (0..count).map(|_| None).collect();
-            for (at, r) in results {
-                slots[at] = Some(r);
-            }
-            return slots.into_iter().map(|r| r.expect("every task returns")).collect();
-        }
-        let mut per_region: Vec<Vec<(usize, NeuronId, T)>> =
-            (0..self.regions.len()).map(|_| Vec::new()).collect();
-        for (at, (id, task)) in tasks.into_iter().enumerate() {
-            let r = self.route_neuron(id);
-            per_region[r].push((at, id, task));
-        }
-        let nested: Vec<Vec<(usize, R)>> = self
-            .regions
-            .par_iter_mut()
-            .zip(per_region.into_par_iter())
-            .map(|(region, tasks)| if tasks.is_empty() { Vec::new() } else { region.run(tasks, &op) })
-            .collect();
-        let mut slots: Vec<Option<R>> = (0..count).map(|_| None).collect();
-        for (at, r) in nested.into_iter().flatten() {
-            slots[at] = Some(r);
-        }
-        slots.into_iter().map(|r| r.expect("every task returns")).collect()
+        let target_version = self.history_ledger.len();
+        self.dispatch_until_version(tasks, target_version, op)
     }
 
-    /// Route read-only `(neuron_id, task)` items to their owning `Region -> Column` in parallel,
-    /// preserving the caller's input order in the returned `Vec<R>`.
-    pub fn dispatch_read<T: Send, R: Send>(
-        &self,
+    /// Route `(neuron_id, task)` items to their owning `Region -> Column` in parallel, lazily syncing
+    /// each visited neuron up to `target_version` before executing `op` and tracking `outcome_count` deltas.
+    pub fn dispatch_until_version<T: Send, R: Send>(
+        &mut self,
         tasks: Vec<(NeuronId, T)>,
-        op: impl Fn(&Neuron, T) -> R + Sync,
+        target_version: usize,
+        op: impl Fn(&mut Neuron, T) -> R + Sync,
     ) -> Vec<R> {
 
-        // Short-circuit empty batches and the single-region, single-column fast path.
+        // Short-circuit empty batches immediately.
         let count = tasks.len();
         if count == 0 { return Vec::new(); }
-        if self.regions.len() == 1 && self.regions[0].column_count() == 1 {
-            return self.dispatch_read_local(tasks, &op);
+
+        // Wrap `op` with automatic lazy history-ledger catch-up and relaxed `outcome_count` delta tracking.
+        let ledger = &self.history_ledger;
+        let outcome_delta = AtomicIsize::new(0);
+        let wrapped = |neuron: &mut Neuron, task: T| {
+            Self::run_synced_neuron_op(neuron, task, ledger, target_version, &outcome_delta, &op)
+        };
+
+        // Run sequentially on 1x1, fan out across columns on 1xC, or fan out across regions and columns on RxC.
+        let results = Self::run_regions_dispatch(&mut self.regions, count, tasks, &wrapped);
+        self.adjust_total_outcomes(outcome_delta.into_inner());
+        results
+    }
+
+    /// Sync `neuron` to `target_version`, execute `op`, and accumulate its `outcome_count` delta.
+    fn run_synced_neuron_op<T, R>(
+        neuron: &mut Neuron,
+        task: T,
+        ledger: &[HistoryMutation],
+        target_version: usize,
+        outcome_delta: &AtomicIsize,
+        op: &(impl Fn(&mut Neuron, T) -> R + Sync),
+    ) -> R {
+
+        // Replay pending ledger entries, invoke `op`, and track net outcome count changes atomically.
+        let before = neuron.outcome_count;
+        neuron.sync_history_ledger(ledger, target_version);
+        let result = op(neuron, task);
+        let delta = neuron.outcome_count as isize - before as isize;
+        if delta != 0 {
+            outcome_delta.fetch_add(delta, Ordering::Relaxed);
+        }
+        result
+    }
+
+    /// Execute a mutable batch across `regions`, returning results in original input order.
+    fn run_regions_dispatch<T: Send, R: Send>(
+        regions: &mut [Region],
+        count: usize,
+        tasks: Vec<(NeuronId, T)>,
+        op: &(impl Fn(&mut Neuron, T) -> R + Sync),
+    ) -> Vec<R> {
+
+        // Single-region, single-column fast path: run directly without indexing overhead.
+        if regions.len() == 1 && regions[0].column_count() == 1 {
+            return Self::run_single_region_local(&mut regions[0], tasks, op);
         }
 
-        // Single-region multi-column path: fan out directly over the single region's columns.
-        if self.regions.len() == 1 {
+        // Single-region, multi-column path: fan out directly over columns.
+        if regions.len() == 1 {
             let indexed: Vec<(usize, NeuronId, T)> =
                 tasks.into_iter().enumerate().map(|(at, (id, task))| (at, id, task)).collect();
-            return Self::collect_indexed_results(count, self.regions[0].run_read(indexed, &op));
+            return Self::collect_indexed_results(count, regions[0].run(indexed, op));
         }
 
         // Multi-region path: partition by owning region and run regions and columns in parallel.
-        let per_region = self.partition_tasks_by_region(tasks);
-        let nested: Vec<Vec<(usize, R)>> = self
-            .regions
-            .par_iter()
+        let region_count = regions.len();
+        let per_region = Self::partition_tasks_for_regions(region_count, tasks);
+        let nested: Vec<Vec<(usize, R)>> = regions
+            .par_iter_mut()
             .zip(per_region.into_par_iter())
-            .map(|(region, region_tasks)| {
-                if region_tasks.is_empty() { Vec::new() } else { region.run_read(region_tasks, &op) }
-            })
+            .map(|(region, region_tasks)| if region_tasks.is_empty() { Vec::new() } else { region.run(region_tasks, op) })
             .collect();
         Self::collect_indexed_results(count, nested.into_iter().flatten())
     }
 
-    /// Execute a read-only batch directly on the single local region and column.
-    fn dispatch_read_local<T, R>(
-        &self,
+    /// Execute a mutable batch sequentially on a single-column region.
+    fn run_single_region_local<T, R>(
+        region: &mut Region,
         tasks: Vec<(NeuronId, T)>,
-        op: &(impl Fn(&Neuron, T) -> R + Sync),
+        op: &(impl Fn(&mut Neuron, T) -> R + Sync),
     ) -> Vec<R> {
 
-        // Run each read-only task sequentially against its neuron in region 0.
+        // Apply `op` to each targeted neuron in input order.
         tasks
             .into_iter()
             .map(|(id, task)| {
-                let neuron = self.regions[0]
-                    .get(id)
-                    .unwrap_or_else(|| panic!("Thalamus.dispatch_read: neuron {} not found", id));
+                let neuron = region
+                    .get_mut(id)
+                    .unwrap_or_else(|| panic!("Thalamus.dispatch: neuron {} not found", id));
                 op(neuron, task)
             })
             .collect()
     }
 
-    /// Partition `(neuron_id, task)` items into per-region buckets preserving each item's input slot.
-    fn partition_tasks_by_region<T>(&self, tasks: Vec<(NeuronId, T)>) -> Vec<Vec<(usize, NeuronId, T)>> {
+    /// Partition `(neuron_id, task)` items into `region_count` region buckets preserving each item's index.
+    fn partition_tasks_for_regions<T>(region_count: usize, tasks: Vec<(NeuronId, T)>) -> Vec<Vec<(usize, NeuronId, T)>> {
 
-        // Route each indexed task to its owning region bucket.
-        let mut per_region: Vec<Vec<(usize, NeuronId, T)>> =
-            (0..self.regions.len()).map(|_| Vec::new()).collect();
+        // Route each indexed task to `(id % region_count)`.
+        let mut per_region: Vec<Vec<(usize, NeuronId, T)>> = (0..region_count).map(|_| Vec::new()).collect();
         for (at, (id, task)) in tasks.into_iter().enumerate() {
-            let region_idx = self.route_neuron(id);
-            per_region[region_idx].push((at, id, task));
+            per_region[(id as usize) % region_count].push((at, id, task));
         }
         per_region
     }
 
-    /// Scatter indexed `(slot, result)` items back into a `Vec<R>` ordered by `slot`.
+    /// Scatter indexed `(index, result)` items back into a `Vec<R>` ordered by `index`.
     fn collect_indexed_results<R>(count: usize, results: impl IntoIterator<Item = (usize, R)>) -> Vec<R> {
 
-        // Place each result in its original slot and unwrap in order.
-        let mut slots: Vec<Option<R>> = (0..count).map(|_| None).collect();
+        // Place each result in its original index and unwrap in order.
+        let mut ordered: Vec<Option<R>> = (0..count).map(|_| None).collect();
         for (at, result) in results {
-            slots[at] = Some(result);
+            ordered[at] = Some(result);
         }
-        slots.into_iter().map(|slot| slot.expect("every task returns")).collect()
+        ordered.into_iter().map(|entry| entry.expect("every task returns")).collect()
     }
 
-    pub fn dispatch_living<R: Send>(&mut self, op: impl Fn(&mut Neuron) -> R + Sync) -> Vec<R> {
-        if self.regions.len() == 1 {
-            return self.regions[0].run_living(&op);
+    /// Apply a signed outcome-count delta onto `self.total_outcomes`.
+    #[inline]
+    fn adjust_total_outcomes(&mut self, delta: isize) {
+
+        // Add positive deltas and saturating-subtract negative deltas.
+        if delta >= 0 {
+            self.total_outcomes += delta as usize;
         }
-        let nested: Vec<Vec<R>> = self.regions.par_iter_mut().map(|r| r.run_living(&op)).collect();
-        nested.into_iter().flatten().collect()
+        else {
+            self.total_outcomes = self.total_outcomes.saturating_sub((-delta) as usize);
+        }
     }
 
-    // ── Relation support queries ────────────────────────────────────────────
+    // ── Diagnostics & Backup ────────────────────────────────────────────────
 
-    /// Historical support of `relation`: the larger support across its two endpoint neurons' `H`
-    /// observation histories (each neuron's bounded window can only miss occasions, never invent them).
-    /// Counts uncovered observations (`covered_by == None`) plus observations covered by `owner_id`.
-    pub fn relation_support(&self, relation: &Relation, owner_id: Option<NeuronId>) -> f32 {
-        // Measure support from endpoint A in the forward orientation.
-        let neuron_a_id = relation.top_a().neuron_id;
-        let support_a = self
-            .neuron(neuron_a_id)
-            .map_or(0.0, |neuron| neuron.relation_support(relation, owner_id));
+    /// Inspect observation counts, optional `Function`, and tallies for `ids` via parallel dispatch.
+    pub fn inspect_neurons(&mut self, ids: Vec<NeuronId>) -> Vec<(usize, Option<Function>, Vec<OutcomeTally>)> {
 
-        // Measure support from endpoint B in the reversed orientation and keep the larger count.
-        let neuron_b_id = relation.top_b().neuron_id;
-        let reversed_relation = relation.reversed();
-        let support_b = self
-            .neuron(neuron_b_id)
-            .map_or(0.0, |neuron| neuron.relation_support(&reversed_relation, owner_id));
-
-        support_a.max(support_b)
-    }
-
-    /// True iff either endpoint neuron holds at least `min_support` historical support for `relation`.
-    /// Stops scanning early once `min_support` is reached and skips endpoint B when endpoint A already qualifies.
-    pub fn has_relation_support(&self, relation: &Relation, owner_id: Option<NeuronId>, min_support: f32) -> bool {
-        // Check endpoint A first so we can return immediately without touching endpoint B.
-        let neuron_a_id = relation.top_a().neuron_id;
-
-        if self
-            .neuron(neuron_a_id)
-            .map_or(false, |neuron| neuron.has_relation_support(relation, owner_id, min_support))
-        {
-            return true;
-        }
-
-        // Endpoint A was below `min_support`; check endpoint B in the reversed orientation.
-        let neuron_b_id = relation.top_b().neuron_id;
-        let reversed_relation = relation.reversed();
-
-        self.neuron(neuron_b_id).map_or(false, |neuron| {
-            neuron.has_relation_support(&reversed_relation, owner_id, min_support)
+        // Read each neuron's inspection snapshot and current `Function` inside its owning column.
+        let tasks = ids.into_iter().map(|id| (id, ())).collect();
+        self.dispatch(tasks, |neuron, _| {
+            let (rows, tallies) = neuron.inspect();
+            (rows, neuron.function.clone(), tallies)
         })
     }
 
-    /// Historical support of `relation` across uncovered (`covered_by == None`) observations only.
-    pub fn uncovered_relation_support(&self, relation: &Relation) -> f32 {
-        self.relation_support(relation, None)
-    }
+    /// Count living interneurons holding a `Function` whose `history` is still empty via parallel dispatch.
+    pub fn count_functions_never_called(&mut self) -> usize {
 
-    /// O(1) upper bound on uncovered (`covered_by == None`) support for an edge's top endpoints
-    /// `(neuron_a_id, phase_a, neuron_b_id, phase_b, offset)` without constructing a `Relation`.
-    pub fn uncovered_edge_support_upper_bound(
-        &self,
-        neuron_a_id: NeuronId,
-        phase_a: PhaseId,
-        neuron_b_id: NeuronId,
-        phase_b: PhaseId,
-        offset: &Offset,
-    ) -> usize {
-
-        // Check endpoint A's uncovered `edge_index` upper bound in the forward orientation.
-        let bound_a = self
-            .neuron(neuron_a_id)
-            .map_or(0, |neuron| neuron.uncovered_support_upper_bound(phase_a, neuron_b_id, offset));
-
-        // Check endpoint B's uncovered `edge_index` upper bound in the reversed orientation.
-        let negated_offset = offset.negated();
-        let bound_b = self.neuron(neuron_b_id).map_or(0, |neuron| {
-            neuron.uncovered_support_upper_bound(phase_b, neuron_a_id, &negated_offset)
-        });
-        bound_a.max(bound_b)
-    }
-
-    /// O(1) upper bound on uncovered (`covered_by == None`) support for `relation` across both endpoints.
-    pub fn uncovered_support_upper_bound(&self, relation: &Relation) -> usize {
-
-        // Delegate to the top-endpoint upper bound using both top frames and `relation.offset`.
-        let top_a = relation.top_a();
-        let top_b = relation.top_b();
-        self.uncovered_edge_support_upper_bound(
-            top_a.neuron_id,
-            top_a.phase_id,
-            top_b.neuron_id,
-            top_b.phase_id,
-            &relation.offset,
-        )
-    }
-
-    /// Historical uncovered support of `relation` if either endpoint reaches at least `min_support`,
-    /// using O(1) upper bounds to skip `relation.reversed()` and history scans whenever possible.
-    pub fn uncovered_relation_support_at_least(&self, relation: &Relation, min_support: f32) -> Option<f32> {
-
-        // Score endpoint A first, pruning immediately when its uncovered partition cannot reach `min_support`.
-        let top_a = relation.top_a();
-        let top_b = relation.top_b();
-        let support_a = self
-            .neuron(top_a.neuron_id)
-            .and_then(|neuron| neuron.uncovered_relation_support_at_least(relation, min_support));
-
-        // Check endpoint B's O(1) upper bound before cloning `relation.reversed()`.
-        let negated_offset = relation.offset.negated();
-        let bound_b = self.neuron(top_b.neuron_id).map_or(0, |neuron| {
-            neuron.uncovered_support_upper_bound(top_b.phase_id, top_a.neuron_id, &negated_offset)
-        }) as f32;
-        let b_can_improve = match support_a {
-            Some(found_a) => bound_b > found_a,
-            None => bound_b >= min_support - FLOAT_EPS,
-        };
-        if !b_can_improve {
-            return support_a;
-        }
-
-        // Endpoint B can potentially qualify or beat `support_a`; score it in the reversed orientation.
-        let needed_for_b = support_a.unwrap_or(min_support);
-        let reversed_relation = relation.reversed();
-        let support_b = self
-            .neuron(top_b.neuron_id)
-            .and_then(|neuron| neuron.uncovered_relation_support_at_least(&reversed_relation, needed_for_b));
-        match (support_a, support_b) {
-            (Some(a), Some(b)) => Some(a.max(b)),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
-        }
-    }
-
-    // ── Batch operations ────────────────────────────────────────────────────
-
-    /// Apply a frame's coalesced `(neuron_id, RecognitionOp)` updates in one parallelizable batch,
-    /// preserving exact per-neuron operation order and returning `(ActivationId, ObservationId)` for new observations.
-    pub fn apply_recognition_batch(
-        &mut self,
-        ops: Vec<(NeuronId, RecognitionOp)>,
-    ) -> Vec<(ActivationId, ObservationId)> {
-
-        // Skip immediately when the wave produced no observation updates.
-        if ops.is_empty() {
-            return Vec::new();
-        }
-
-        // Single-region / single-column fast path: execute in order directly without grouping map allocations.
-        if self.regions.len() == 1 && self.regions[0].column_count() == 1 {
-            return self.apply_recognition_batch_sequential(ops);
-        }
-
-        // Multi-worker path: group by owning `NeuronId` preserving order, then dispatch across workers.
-        let grouped = Self::group_recognition_ops(ops);
-        self.dispatch(grouped, |neuron, neuron_ops| neuron.apply_recognition_ops(neuron_ops))
+        // Query every living interneuron's history length across columns and count empty ones.
+        let tasks: Vec<(NeuronId, ())> = self.living_interneurons().into_iter().map(|id| (id, ())).collect();
+        self.dispatch(tasks, |neuron, _| neuron.history.is_empty())
             .into_iter()
-            .flatten()
-            .collect()
+            .filter(|&empty| empty)
+            .count()
     }
 
-    /// Execute a recognition batch directly on the single local column with zero grouping allocations.
-    fn apply_recognition_batch_sequential(
-        &mut self,
-        ops: Vec<(NeuronId, RecognitionOp)>,
-    ) -> Vec<(ActivationId, ObservationId)> {
+    /// Find the first interneuron indexed on `from_neuron_id` for `(to_neuron_id, offset)` via parallel dispatch.
+    pub fn find_holder(&mut self, from_neuron_id: NeuronId, to_neuron_id: NeuronId, offset: &Offset) -> Option<NeuronId> {
 
-        // Apply each operation in exact election order on the single region's column.
-        let mut created = Vec::new();
-        for (neuron_id, op) in ops {
-            let Some(neuron) = self.regions[0].get_mut(neuron_id) else {
-                continue;
-            };
-            if let Some(pair) = neuron.apply_recognition_op(op) {
-                created.push(pair);
-            }
-        }
-        created
+        // Skip missing neurons and look up `(to_neuron_id, offset)` inside `from_neuron_id`'s owning column.
+        if !self.registry.contains(from_neuron_id) { return None; }
+        let mut results = self.dispatch(vec![(from_neuron_id, ())], |neuron, _| {
+            neuron.function_index.get(&(to_neuron_id, offset.clone())).and_then(|list| list.first().copied())
+        });
+        results.pop().flatten()
     }
 
-    /// Group `(neuron_id, RecognitionOp)` pairs by `NeuronId` while preserving exact per-neuron order.
-    fn group_recognition_ops(ops: Vec<(NeuronId, RecognitionOp)>) -> Vec<(NeuronId, Vec<RecognitionOp>)> {
+    /// Replay all pending `history_ledger` mutations onto every living neuron (used before backups).
+    pub fn flush_history_ledger(&mut self) {
 
-        // Bucket operations by first-seen `NeuronId` for parallel worker dispatch.
-        let mut grouped: Vec<(NeuronId, Vec<RecognitionOp>)> = Vec::new();
-        let mut slots: rustc_hash::FxHashMap<NeuronId, usize> = rustc_hash::FxHashMap::default();
-        for (neuron_id, op) in ops {
-            if let Some(&slot) = slots.get(&neuron_id) {
-                grouped[slot].1.push(op);
-            }
-            else {
-                slots.insert(neuron_id, grouped.len());
-                grouped.push((neuron_id, vec![op]));
-            }
-        }
-        grouped
+        // Skip when no lazy history mutations are queued, otherwise sync every living neuron in one op.
+        if self.history_ledger.is_empty() { return; }
+        let tasks: Vec<(NeuronId, ())> = self
+            .registry
+            .iter()
+            .filter(|(_, facts)| facts.alive)
+            .map(|(neuron_id, _)| (neuron_id, ()))
+            .collect();
+        self.dispatch(tasks, |_, _| {});
     }
 
-    /// Hand each neuron the outcome updates of its live observations.
-    pub fn record_outcomes(&mut self, tasks: Vec<(NeuronId, Vec<OutcomeWrite>)>) {
-        let base_neuron_count = self.base_neuron_count;
-        self.dispatch(tasks, |n, writes| n.record_outcomes(writes, base_neuron_count));
-    }
-
-    /// Read, per `(neuron, holder_phase, offset_t)`, what that neuron's `H` observations hold.
-    pub fn tally_outcomes(&mut self, reads: Vec<(NeuronId, (PhaseId, i32))>) -> Vec<Vec<OutcomeTally>> {
-        self.dispatch(reads, |n, (phase, offset_t)| n.tally_outcomes(phase, offset_t))
-    }
-
-    pub fn inspect_neurons(&mut self, ids: Vec<NeuronId>) -> Vec<(usize, Vec<OutcomeTally>)> {
-        self.dispatch(ids.into_iter().map(|id| (id, ())).collect(), |n, _| n.inspect())
-    }
-
-    /// Reward outcomes held across every living neuron's observations (sequential O(living neurons) sum).
-    pub fn count_outcomes(&self) -> usize {
-        self.regions.iter().map(Region::count_outcomes).sum()
-    }
-
+    /// Export a clean snapshot of every allocated neuron for backup, replaying any pending lazy
+    /// history-ledger entries on each cloned neuron across all regions and columns.
     pub fn export_all_neurons(&self) -> Vec<Neuron> {
+
+        // Clone each neuron directly from its routed region and replay pending ledger mutations on the copy.
+        let target_version = self.history_ledger.len();
         (0..self.registry.len() as NeuronId)
-            .filter_map(|id| self.neuron(id).cloned())
+            .filter_map(|id| {
+                let region_index = self.route_neuron(id);
+                let mut cloned = self.regions[region_index].get(id)?.clone();
+                cloned.sync_history_ledger(&self.history_ledger, target_version);
+                Some(cloned)
+            })
             .collect()
     }
 
     /// Restore all neurons and registry facts from a backup, rebuilding every neuron's indexes.
-    pub fn import_all_neurons(&mut self, facts: Vec<NeuronFacts>, neurons: Vec<Neuron>) {
+    pub fn import_all_neurons(&mut self, mut facts: Vec<NeuronFacts>, neurons: Vec<Neuron>) {
 
-        // Derive the fixed base-neuron range from restored facts before rebuilding neuron indexes.
+        // Derive the fixed base-neuron range from restored facts and reset lazy history state.
         self.base_neuron_count = facts
             .iter()
             .enumerate()
@@ -597,75 +788,23 @@ impl Thalamus {
             .map(|(index, _)| index as NeuronId + 1)
             .max()
             .unwrap_or(0);
-        self.registry.facts = facts;
+        self.history_ledger.clear();
+        self.total_outcomes = 0;
 
-        // Rebuild each restored neuron's indexes with `base_neuron_count` and route it to its region.
+        // Rebuild each restored neuron's indexes, sync `has_function` & `total_outcomes`, and route to its region.
         for mut neuron in neurons {
+            if let Some(fact) = facts.get_mut(neuron.id as usize) {
+                fact.has_function = neuron.alive && neuron.function.is_some();
+            }
             neuron.set_base_neuron_count(self.base_neuron_count);
+            neuron.set_synced_version(0);
             neuron.rebuild_indexes();
+            if neuron.alive {
+                self.total_outcomes += neuron.outcome_count;
+            }
             let region_index = self.route_neuron(neuron.id);
             self.regions[region_index].insert_neuron(neuron);
         }
-    }
-
-    // ── Learning candidate & uniqueness queries ─────────────────────────────
-
-    /// Collect the sorted candidate set for `Leave`, `Cut-Split`, and `Inline-Merge`:
-    /// `recognized_interneuron_ids` union `used_by` of `frame_activated_neuron_ids`.
-    pub(crate) fn collect_update_candidates(
-        &self,
-        frame_activated_neuron_ids: &FxHashSet<NeuronId>,
-        recognized_interneuron_ids: &FxHashSet<NeuronId>,
-    ) -> Vec<NeuronId> {
-
-        // Union recognized interneurons with parents referencing neurons active this frame.
-        let mut check_set: FxHashSet<NeuronId> = recognized_interneuron_ids.clone();
-        for &neuron_id in frame_activated_neuron_ids {
-            Self::insert_used_by_parents(self.neuron(neuron_id), &mut check_set);
-        }
-
-        // Return candidates in deterministic ascending `NeuronId` order.
-        let mut candidates: Vec<NeuronId> = check_set.into_iter().collect();
-        candidates.sort_unstable();
-        candidates
-    }
-
-    /// Insert every parent ID from `neuron.used_by` into `check_set`.
-    fn insert_used_by_parents(neuron: Option<&Neuron>, check_set: &mut FxHashSet<NeuronId>) {
-
-        // Add each back-referenced parent ID when the neuron exists.
-        let Some(neuron) = neuron else { return; };
-        for &(parent, _) in &neuron.used_by {
-            check_set.insert(parent);
-        }
-    }
-
-    /// Uniqueness check using `function_index` (true iff any living function holds a matching relation).
-    pub(crate) fn any_function_holds_exact(&self, candidate: &Relation) -> bool {
-
-        // Gather all indexed interneurons watching `(top_a, top_b, +offset)` or `(top_b, top_a, -offset)`.
-        let neuron_a_id = candidate.top_a().neuron_id;
-        let neuron_b_id = candidate.top_b().neuron_id;
-        let mut interneurons = Vec::new();
-        if let Some(list) = self
-            .neuron(neuron_a_id)
-            .and_then(|neuron| neuron.function_index.get(&(neuron_b_id, candidate.offset.clone())))
-        {
-            interneurons.extend(list.iter().copied());
-        }
-        if let Some(list) = self
-            .neuron(neuron_b_id)
-            .and_then(|neuron| neuron.function_index.get(&(neuron_a_id, candidate.offset.negated())))
-        {
-            interneurons.extend(list.iter().copied());
-        }
-
-        // Deduplicate indexed interneurons and test whether any living one holds a matching relation.
-        interneurons.sort_unstable();
-        interneurons.dedup();
-        interneurons.into_iter().any(|id| {
-            self.registry.is_alive(id)
-                && self.neuron(id).map_or(false, |neuron| neuron.holds_matching_relation(candidate))
-        })
+        self.registry.replace_facts(facts);
     }
 }

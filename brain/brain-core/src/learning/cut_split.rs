@@ -3,37 +3,62 @@
 /// or `bare_edges + misses_paid > 2.0`), keeping the stronger half on the existing interneuron and
 /// allocating a new interneuron for the split-off half when alive (`support >= 3.0`) and within budget.
 ///
-/// Parallel 2-hop flow across `Region -> Column`:
-/// - Hop 1 (`collect_cut_split_checks`): living open-thread candidates (`K >= 3`) precompute their
-///   interior `misses_paid` locally inside their owning columns.
-/// - Hop 2 (`measure_cut_split_supports`): `top_a` and `top_b` neurons evaluate uncovered support
-///   and interior `>= 2.0` support together in one parallel dispatch.
-/// - Commit: executes the first failing cut in candidate order and resumes parallel scanning on
-///   remaining candidates (99%+ of frames finish in one 2-hop pass with zero splits).
+/// 100% column-dispatched with zero direct neuron access and zero `dispatch_living`:
+/// - Dead split half commits in **1–2 ops** (support check + combined install/match/`index_deltas`).
+/// - Alive split half commits in **3 ops** (support check → install kept + project `f2` history →
+///   combined higher-parent rewrite/match + `interneuron`/`f2` `index_deltas`, appending
+///   `HistoryMutation::CutSplit` to `history_ledger`).
 
 use std::collections::VecDeque;
 
 use rustc_hash::FxHashMap;
 
 use super::types::UpdateScanPlan;
+use crate::board::Edge;
 use crate::core::NeuronStack;
 use crate::dictionary::{Function, Relation};
-use crate::storage::{CutSplitNeuronCheck, Neuron, Observation, Thalamus, UpdatePassEffects, UpdateSupportQuery};
+use crate::storage::{
+    BoardMatchRefresh, CutSplitNeuronCheck, HistoryMutation, IndexDelta, Neuron, NeuronFacts, Observation, Thalamus,
+    UpdatePassEffects, UpdateSupportQuery,
+};
 use crate::types::*;
 
+/// Per-neuron task payload for committing a dead-half `Cut-Split` in 1 op.
+struct DeadCutCommitTask {
+    kept_def: Option<Function>,
+    index_deltas: Vec<IndexDelta>,
+}
+
+/// Per-neuron task payload for the combined higher-parent rewrite + `index_deltas` op on an alive `Cut-Split`.
+struct AliveCutPropagateTask {
+    is_higher_parent: bool,
+    index_deltas: Vec<IndexDelta>,
+}
+
+/// Per-parent output from rewriting higher parents after an alive `Cut-Split`.
+struct CutParentRewriteOutput {
+    parent_id: NeuronId,
+    changed: bool,
+    became_empty: bool,
+    old_refs: Vec<NeuronId>,
+    surviving_def: Option<Function>,
+    board_refresh: Option<BoardMatchRefresh>,
+}
+
 impl Thalamus {
-    /// Commit Symmetric `Cut-Split` directly from the consolidated Hop 1 + Hop 2 `plan` when `Leave`
-    /// made no mutations (zero extra hops when no cut fires; rescans remaining candidates after any cut).
+    /// Commit Symmetric `Cut-Split` directly from the consolidated Op 1 + Op 2 `plan` when `Leave`
+    /// made no mutations (0 ops when no cut fires; rescans remaining tail after any cut).
     pub(crate) fn commit_cut_split_from_plan(
         &mut self,
         plan: &UpdateScanPlan,
         candidates: &[NeuronId],
         h: usize,
         mut remaining_budget: usize,
+        board_edges: &[&Edge],
     ) -> UpdatePassEffects {
 
-        // Pick the first failing cut from precomputed Hop 1 + Hop 2 slices; return immediately if none.
-        let Some((offset, interneuron_id, cut_idx)) = Self::pick_first_failing_cut_split(
+        // Pick the first failing cut from precomputed Op 1 + Op 2 slices; return immediately if none.
+        let Some((offset, interneuron_id, old_def, cut_idx)) = Self::pick_first_failing_cut_split(
             &plan.cut_split_checks,
             &plan.cut_split_uncovered,
             &plan.cut_split_has_support,
@@ -43,8 +68,8 @@ impl Thalamus {
 
         // Execute the first split, then resume fresh parallel scanning on any remaining candidates.
         let mut effects = UpdatePassEffects::default();
-        self.execute_cut_split(interneuron_id, cut_idx, h, &mut remaining_budget, &mut effects);
-        self.run_cut_split_from_cursor(candidates, offset + 1, h, &mut remaining_budget, &mut effects);
+        self.execute_cut_split(interneuron_id, &old_def, cut_idx, h, &mut remaining_budget, board_edges, &mut effects);
+        self.run_cut_split_from_cursor(candidates, offset + 1, h, &mut remaining_budget, board_edges, &mut effects);
         effects
     }
 
@@ -54,11 +79,12 @@ impl Thalamus {
         candidates: &[NeuronId],
         h: usize,
         mut remaining_budget: usize,
+        board_edges: &[&Edge],
     ) -> UpdatePassEffects {
 
         // Scan candidates in parallel starting from index 0.
         let mut effects = UpdatePassEffects::default();
-        self.run_cut_split_from_cursor(candidates, 0, h, &mut remaining_budget, &mut effects);
+        self.run_cut_split_from_cursor(candidates, 0, h, &mut remaining_budget, board_edges, &mut effects);
         effects
     }
 
@@ -69,49 +95,50 @@ impl Thalamus {
         mut cursor: usize,
         h: usize,
         remaining_budget: &mut usize,
+        board_edges: &[&Edge],
         effects: &mut UpdatePassEffects,
     ) {
 
         // Execute each failing cut and resume fresh scanning on the remaining tail.
-        while let Some((offset, interneuron_id, cut_idx)) = self.find_next_cut_split(&candidates[cursor..]) {
-            self.execute_cut_split(interneuron_id, cut_idx, h, remaining_budget, effects);
+        while let Some((offset, interneuron_id, old_def, cut_idx)) = self.find_next_cut_split(&candidates[cursor..]) {
+            self.execute_cut_split(interneuron_id, &old_def, cut_idx, h, remaining_budget, board_edges, effects);
             cursor += offset + 1;
         }
     }
 
-    /// Find the first candidate in `candidates` that qualifies for `Cut-Split` via 2 parallel column hops.
-    fn find_next_cut_split(&self, candidates: &[NeuronId]) -> Option<(usize, NeuronId, usize)> {
+    /// Find the first candidate in `candidates` that qualifies for `Cut-Split` via 2 parallel column ops.
+    fn find_next_cut_split(&mut self, candidates: &[NeuronId]) -> Option<(usize, NeuronId, Function, usize)> {
 
-        // Hop 1: collect local interior miss counts from living open threads of length `>= 3`.
+        // Op 1: collect local interior miss counts from living open threads of length `>= 3`.
         let checks = self.collect_cut_split_checks(candidates);
         if checks.is_empty() { return None; }
 
-        // Hop 2: measure uncovered and interior relation supports across `top_a` and `top_b` in one batch.
+        // Op 2: measure uncovered and interior relation supports across `top_a` and `top_b` in one batch.
         let (uncovered_supports, interior_has_support) = self.measure_cut_split_supports(&checks);
 
         // Return the first candidate in ascending order with a failing interior relation.
         Self::pick_first_failing_cut_split(&checks, &uncovered_supports, &interior_has_support)
     }
 
-    /// Hop 1: dispatch `neuron.collect_cut_split_check(offset)` across living `candidates`.
-    fn collect_cut_split_checks(&self, candidates: &[NeuronId]) -> Vec<CutSplitNeuronCheck> {
+    /// Op 1: dispatch `neuron.collect_cut_split_check(offset)` across living `candidates`.
+    fn collect_cut_split_checks(&mut self, candidates: &[NeuronId]) -> Vec<CutSplitNeuronCheck> {
 
-        // Build one read-only task per living candidate preserving its slice offset.
+        // Build one task per living candidate preserving its slice offset.
         let tasks: Vec<(NeuronId, usize)> = candidates
             .iter()
             .enumerate()
-            .filter(|&(_, &interneuron_id)| self.registry.is_alive(interneuron_id) && self.neuron(interneuron_id).is_some())
+            .filter(|&(_, &interneuron_id)| self.registry.is_alive(interneuron_id))
             .map(|(offset, &interneuron_id)| (interneuron_id, offset))
             .collect();
-        self.dispatch_read(tasks, |neuron, offset| neuron.collect_cut_split_check(offset))
+        self.dispatch(tasks, |neuron, offset| neuron.collect_cut_split_check(offset))
             .into_iter()
             .flatten()
             .collect()
     }
 
-    /// Hop 2: measure uncovered support and interior `>= 2.0` owner support for every relation across
-    /// `checks` in one parallel `dispatch_read` covering both `top_a` and `top_b`.
-    fn measure_cut_split_supports(&self, checks: &[CutSplitNeuronCheck]) -> (Vec<f32>, Vec<bool>) {
+    /// Op 2: measure uncovered support and interior `>= 2.0` owner support for every relation across
+    /// `checks` in one parallel `dispatch` covering both `top_a` and `top_b`.
+    fn measure_cut_split_supports(&mut self, checks: &[CutSplitNeuronCheck]) -> (Vec<f32>, Vec<bool>) {
 
         // Flatten every relation across `checks` along with its reversed copy for `top_b`.
         let flat = Self::flatten_cut_split_relations(checks);
@@ -121,7 +148,7 @@ impl Thalamus {
 
         // Group both `top_a` (forward) and `top_b` (reversed) queries per target neuron and dispatch once.
         let tasks = self.group_cut_split_support_queries(&flat);
-        let batches = self.dispatch_read(tasks, |neuron, queries| neuron.evaluate_update_support_queries(&queries));
+        let batches = self.dispatch(tasks, |neuron, queries| neuron.evaluate_update_support_queries(&queries));
         Self::merge_cut_split_measurements(batches, &mut uncovered, &mut has_support);
         (uncovered, has_support)
     }
@@ -161,19 +188,19 @@ impl Thalamus {
 
         // Bucket both sides per target neuron so each column evaluates its neuron once.
         let mut tasks: Vec<(NeuronId, Vec<UpdateSupportQuery<'a>>)> = Vec::new();
-        let mut slots: FxHashMap<NeuronId, usize> = FxHashMap::default();
+        let mut index_of: FxHashMap<NeuronId, usize> = FxHashMap::default();
         for (flat_index, (forward, reversed, interior_owner)) in flat.iter().enumerate() {
-            self.enqueue_cut_split_query(&mut tasks, &mut slots, flat_index, forward, *interior_owner);
-            self.enqueue_cut_split_query(&mut tasks, &mut slots, flat_index, reversed, *interior_owner);
+            self.enqueue_cut_split_query(&mut tasks, &mut index_of, flat_index, forward, *interior_owner);
+            self.enqueue_cut_split_query(&mut tasks, &mut index_of, flat_index, reversed, *interior_owner);
         }
         tasks
     }
 
-    /// Append one oriented `Cut-Split` support query into `relation.top_a`'s task bucket when that neuron exists.
+    /// Append one oriented `Cut-Split` support query into `relation.top_a`'s task bucket when allocated.
     fn enqueue_cut_split_query<'a>(
         &self,
         tasks: &mut Vec<(NeuronId, Vec<UpdateSupportQuery<'a>>)>,
-        slots: &mut FxHashMap<NeuronId, usize>,
+        index_of: &mut FxHashMap<NeuronId, usize>,
         flat_index: usize,
         relation: &'a Relation,
         interior_owner: Option<NeuronId>,
@@ -181,7 +208,7 @@ impl Thalamus {
 
         // Skip missing neurons (their support is implicitly zero) and bucket existing ones by `NeuronId`.
         let target_id = relation.top_a().neuron_id;
-        if self.neuron(target_id).is_none() { return; }
+        if !self.registry.contains(target_id) { return; }
         let query = UpdateSupportQuery {
             query_id: flat_index,
             relation,
@@ -189,34 +216,34 @@ impl Thalamus {
             min_support: 2.0,
             measure_uncovered: true,
         };
-        if let Some(&slot) = slots.get(&target_id) {
-            tasks[slot].1.push(query);
+        if let Some(&pos) = index_of.get(&target_id) {
+            tasks[pos].1.push(query);
             return;
         }
-        slots.insert(target_id, tasks.len());
+        index_of.insert(target_id, tasks.len());
         tasks.push((target_id, vec![query]));
     }
 
     /// Combine `top_a` and `top_b` measurements (`max` uncovered support, `||` interior `>= 2.0` support).
     fn merge_cut_split_measurements(
-        batches: Vec<Vec<(usize, f32, bool)>>,
+        batches: Vec<Vec<(usize, f32, bool, f32)>>,
         uncovered: &mut [f32],
         has_support: &mut [bool],
     ) {
 
         // Keep the larger uncovered support and logical OR of interior support across both sides.
-        for (flat_index, side_uncovered, side_has_support) in batches.into_iter().flatten() {
+        for (flat_index, side_uncovered, side_has_support, _) in batches.into_iter().flatten() {
             uncovered[flat_index] = uncovered[flat_index].max(side_uncovered);
             has_support[flat_index] |= side_has_support;
         }
     }
 
-    /// Scan `checks` in ascending candidate order and return the first failing `(offset, interneuron_id, cut_idx)`.
+    /// Scan `checks` in ascending candidate order and return the first failing `(offset, interneuron_id, old_def, cut_idx)`.
     fn pick_first_failing_cut_split(
         checks: &[CutSplitNeuronCheck],
         uncovered_supports: &[f32],
         interior_has_support: &[bool],
-    ) -> Option<(usize, NeuronId, usize)> {
+    ) -> Option<(usize, NeuronId, Function, usize)> {
 
         // Walk each check's contiguous relation slice and return immediately on the first failing thread.
         let mut start = 0usize;
@@ -229,14 +256,20 @@ impl Thalamus {
                 &check.interior_misses,
             );
             if let Some(cut_idx) = cut {
-                return Some((check.candidate_offset, check.interneuron_id, cut_idx));
+                let old_def = Function {
+                    relations: check.relations.iter().cloned().collect(),
+                    phases: check.phases.iter().copied().collect(),
+                    is_cycle: false,
+                    is_closed_shape: false,
+                };
+                return Some((check.candidate_offset, check.interneuron_id, old_def, cut_idx));
             }
             start = end;
         }
         None
     }
 
-    /// Pick the worst failing interior relation index `1..(k - 1)` from precomputed Hop 1 + Hop 2 slices.
+    /// Pick the worst failing interior relation index `1..(k - 1)` from precomputed Op 1 + Op 2 slices.
     fn find_worst_cut_in_check(
         uncovered_supports: &[f32],
         interior_has_support: &[bool],
@@ -272,52 +305,55 @@ impl Thalamus {
         total
     }
 
-    /// Execute `Cut-Split` on `interneuron_id.function` at interior relation `cut_idx`:
-    /// - Keeps the longer half on `interneuron_id` (tie-break: higher total support, then left).
-    /// - For the split-off half: if alive (`support >= 3.0` for all relations) and budget remains, allocates `f2`,
-    ///   carries over real `inner` records, and rewrites higher `used_by` functions & `H` histories.
+    /// Execute `Cut-Split` on `interneuron_id` at `cut_idx` using only parallel column ops (zero
+    /// direct neuron access, zero `dispatch_living`, piggybacked `board_edges` matching).
+    #[allow(clippy::too_many_arguments)]
     fn execute_cut_split(
         &mut self,
         interneuron_id: NeuronId,
+        old_def: &Function,
         cut_idx: usize,
         h: usize,
         remaining_budget: &mut usize,
+        board_edges: &[&Edge],
         effects: &mut UpdatePassEffects,
     ) {
 
-        // Partition relations and phases around `cut_idx` and keep the longer/stronger half on `interneuron_id`.
-        let old_def = self.neuron(interneuron_id).unwrap().function.clone().unwrap();
+        // Op 1: partition around `cut_idx` and determine whether the split-off half is alive (`>= 3.0`).
         let old_refs: Vec<NeuronId> = old_def.referenced_neurons().into_iter().map(|(id, _)| id).collect();
-        let (kept_relations, kept_phases, split_relations, split_phases) =
-            self.partition_cut_split_halves(interneuron_id, &old_def, cut_idx);
-        self.install_kept_cut_half(interneuron_id, kept_relations, kept_phases, &old_refs);
+        let (kept_def, split_relations, split_phases, split_alive) =
+            self.partition_and_check_cut_halves(interneuron_id, old_def, cut_idx, *remaining_budget > 0);
         effects.mutated.push(interneuron_id);
 
-        // Release the split-off half if dead (`support < 3.0`) or if the neuron budget is exhausted.
-        let split_alive = !split_relations.is_empty()
-            && split_relations
-                .iter()
-                .all(|relation| self.has_relation_support(relation, Some(interneuron_id), 3.0));
-        if !split_alive || *remaining_budget == 0 { return; }
+        // Dead split half or exhausted budget: commit kept half + match + `index_deltas` in 1 op.
+        if !split_alive || *remaining_budget == 0 {
+            self.commit_dead_cut_split(interneuron_id, kept_def, &old_refs, board_edges, effects);
+            return;
+        }
 
-        // Allocate `f2`, carry over real `inner` records, and rewrite higher parents and living histories.
+        // Alive split half: install kept + carry history, build `f2` locally, append lazy ledger, rewrite parents.
         *remaining_budget -= 1;
-        let f2 = self.allocate_interneuron_slot(h);
-        let (phase_map, relation_map) = self.install_split_off_function(f2, &split_relations, &split_phases);
-        self.carry_over_cut_split_history(interneuron_id, f2, &phase_map, &relation_map);
-        self.register_interneuron_indexes(f2);
-        effects.mutated.push(f2);
-        effects.added += 1;
-        self.propagate_cut_split_rewrites(interneuron_id, f2, &phase_map, effects);
+        self.commit_alive_cut_split(
+            interneuron_id,
+            kept_def,
+            &old_refs,
+            &split_relations,
+            &split_phases,
+            h,
+            board_edges,
+            effects,
+        );
     }
 
-    /// Split `old_def` around `cut_idx` into `(kept_relations, kept_phases, split_relations, split_phases)`.
-    fn partition_cut_split_halves(
-        &self,
+    /// Partition `old_def` around `cut_idx`, using 1 batched support op on `top_a`/`top_b` to resolve
+    /// equal-length tie-breaks and `split_alive >= 3.0`.
+    fn partition_and_check_cut_halves(
+        &mut self,
         interneuron_id: NeuronId,
         old_def: &Function,
         cut_idx: usize,
-    ) -> (VecDeque<Relation>, VecDeque<PhaseId>, VecDeque<Relation>, VecDeque<PhaseId>) {
+        has_budget: bool,
+    ) -> (Function, VecDeque<Relation>, VecDeque<PhaseId>, bool) {
 
         // Slice left and right segments around the removed interior relation.
         let left_relations: VecDeque<Relation> = old_def.relations.iter().take(cut_idx).cloned().collect();
@@ -325,64 +361,201 @@ impl Thalamus {
         let right_relations: VecDeque<Relation> = old_def.relations.iter().skip(cut_idx + 1).cloned().collect();
         let right_phases: VecDeque<PhaseId> = old_def.phases.iter().skip(cut_idx + 1).copied().collect();
 
-        // Keep the longer half, breaking length ties by higher total support (then left half).
-        let left_support: f32 = left_relations
-            .iter()
-            .map(|relation| self.relation_support(relation, Some(interneuron_id)))
-            .sum();
-        let right_support: f32 = right_relations
-            .iter()
-            .map(|relation| self.relation_support(relation, Some(interneuron_id)))
-            .sum();
-        let keep_left = left_relations.len() > right_relations.len()
-            || (left_relations.len() == right_relations.len() && left_support >= right_support - FLOAT_EPS);
-        if keep_left {
+        // Measure exact supports for both halves when lengths tie, or only split-half `>= 3.0` when asymmetric.
+        if left_relations.len() == right_relations.len() {
+            return self.resolve_equal_length_cut_halves(
+                interneuron_id,
+                left_relations,
+                left_phases,
+                right_relations,
+                right_phases,
+            );
+        }
+        let keep_left = left_relations.len() > right_relations.len();
+        let (kept_relations, kept_phases, split_relations, split_phases) = if keep_left {
             (left_relations, left_phases, right_relations, right_phases)
         }
         else {
             (right_relations, right_phases, left_relations, left_phases)
-        }
-    }
-
-    /// Replace `interneuron_id.function` with the kept half and synchronize its reverse indexes.
-    fn install_kept_cut_half(
-        &mut self,
-        interneuron_id: NeuronId,
-        kept_relations: VecDeque<Relation>,
-        kept_phases: VecDeque<PhaseId>,
-        old_refs: &[NeuronId],
-    ) {
-
-        // Install the surviving half on `interneuron_id` and sync `function_index` / `used_by`.
-        let neuron = self.neuron_mut(interneuron_id).unwrap();
-        neuron.function = Some(Function {
+        };
+        let split_alive = has_budget && self.check_split_half_alive(interneuron_id, &split_relations);
+        let kept_def = Function {
             relations: kept_relations,
             phases: kept_phases,
             is_cycle: false,
             is_closed_shape: false,
-        });
-        self.sync_interneuron_indexes(interneuron_id, old_refs);
+        };
+        (kept_def, split_relations, split_phases, split_alive)
     }
 
-    /// Allocate fresh monotonic phase/relation IDs on `f2` and install the split-off `Function`.
-    fn install_split_off_function(
+    /// Resolve an equal-length split in 1 support op (choosing the stronger half and checking `>= 3.0`).
+    fn resolve_equal_length_cut_halves(
         &mut self,
-        f2: NeuronId,
+        interneuron_id: NeuronId,
+        left_relations: VecDeque<Relation>,
+        left_phases: VecDeque<PhaseId>,
+        right_relations: VecDeque<Relation>,
+        right_phases: VecDeque<PhaseId>,
+    ) -> (Function, VecDeque<Relation>, VecDeque<PhaseId>, bool) {
+
+        // Measure exact owner support for every relation in both halves in one parallel op.
+        let left_len = left_relations.len();
+        let queries: Vec<(&Relation, Option<NeuronId>, Option<f32>)> = left_relations
+            .iter()
+            .chain(right_relations.iter())
+            .map(|relation| (relation, Some(interneuron_id), None))
+            .collect();
+        let supports = self.measure_relations_owner_supports(&queries);
+        let left_support: f32 = supports[..left_len].iter().sum();
+        let right_support: f32 = supports[left_len..].iter().sum();
+        let keep_left = left_support >= right_support - FLOAT_EPS;
+
+        // Keep the stronger half (tie-break: left) and check whether every split-off relation reached `3.0`.
+        let split_supports = if keep_left { &supports[left_len..] } else { &supports[..left_len] };
+        let split_alive = !split_supports.is_empty() && split_supports.iter().all(|&s| s >= 3.0 - FLOAT_EPS);
+        let (kept_relations, kept_phases, split_relations, split_phases) = if keep_left {
+            (left_relations, left_phases, right_relations, right_phases)
+        }
+        else {
+            (right_relations, right_phases, left_relations, left_phases)
+        };
+        let kept_def = Function {
+            relations: kept_relations,
+            phases: kept_phases,
+            is_cycle: false,
+            is_closed_shape: false,
+        };
+        (kept_def, split_relations, split_phases, split_alive)
+    }
+
+    /// Check in 1 parallel op whether every relation in `split_relations` has owner support `>= 3.0`.
+    fn check_split_half_alive(&mut self, interneuron_id: NeuronId, split_relations: &VecDeque<Relation>) -> bool {
+
+        // Early-exiting `>= 3.0` owner support check across all split-off relations in one op.
+        if split_relations.is_empty() { return false; }
+        let queries: Vec<(&Relation, Option<NeuronId>, Option<f32>)> = split_relations
+            .iter()
+            .map(|relation| (relation, Some(interneuron_id), Some(3.0)))
+            .collect();
+        let supports = self.measure_relations_owner_supports(&queries);
+        supports.iter().all(|&support| support >= 3.0 - FLOAT_EPS)
+    }
+
+    /// Commit a dead-half `Cut-Split` in 1 combined op: install `kept_def` + match `board_edges` on
+    /// `interneuron_id` AND apply `index_deltas` on `old_refs ∪ kept_refs` simultaneously.
+    fn commit_dead_cut_split(
+        &mut self,
+        interneuron_id: NeuronId,
+        kept_def: Function,
+        old_refs: &[NeuronId],
+        board_edges: &[&Edge],
+        effects: &mut UpdatePassEffects,
+    ) {
+
+        // Build `index_deltas` upfront and merge `interneuron_id`'s install into the same task list.
+        let mut raw_deltas = Vec::new();
+        Self::append_function_index_deltas(interneuron_id, old_refs, Some(&kept_def), &mut raw_deltas);
+        let tasks = self.build_dead_cut_tasks(interneuron_id, kept_def, raw_deltas);
+        let outputs = self.dispatch(tasks, |neuron, task| {
+            if !task.index_deltas.is_empty() {
+                neuron.apply_index_deltas(task.index_deltas);
+            }
+            let new_def = task.kept_def?;
+            neuron.function = Some(new_def);
+            let (function, matches) = neuron.refresh_edge_matches(board_edges);
+            Some(BoardMatchRefresh { interneuron_id: neuron.id, function, matches })
+        });
+        effects.board_refreshes.extend(outputs.into_iter().flatten());
+    }
+
+    /// Combine `interneuron_id`'s `kept_def` install and grouped `index_deltas` into one task list.
+    fn build_dead_cut_tasks(
+        &self,
+        interneuron_id: NeuronId,
+        kept_def: Function,
+        raw_deltas: Vec<(NeuronId, IndexDelta)>,
+    ) -> Vec<(NeuronId, DeadCutCommitTask)> {
+
+        // Group index deltas first, then attach `kept_def` onto `interneuron_id`'s bucket.
+        let grouped = self.group_index_deltas(raw_deltas);
+        let mut tasks: Vec<(NeuronId, DeadCutCommitTask)> = grouped
+            .into_iter()
+            .map(|(target_id, index_deltas)| (target_id, DeadCutCommitTask { kept_def: None, index_deltas }))
+            .collect();
+        if let Some((_, task)) = tasks.iter_mut().find(|(id, _)| *id == interneuron_id) {
+            task.kept_def = Some(kept_def);
+        }
+        else {
+            tasks.push((interneuron_id, DeadCutCommitTask { kept_def: Some(kept_def), index_deltas: Vec::new() }));
+        }
+        tasks
+    }
+
+    /// Commit an alive-half `Cut-Split`: install `kept_def` + project `f2` history (Op 2), construct
+    /// and insert `f2` locally (0 ops), append `HistoryMutation::CutSplit` (0 `dispatch_living`),
+    /// and rewrite higher parents + apply `interneuron`/`f2` `index_deltas` in one op (Op 3).
+    #[allow(clippy::too_many_arguments)]
+    fn commit_alive_cut_split(
+        &mut self,
+        interneuron_id: NeuronId,
+        kept_def: Function,
+        old_refs: &[NeuronId],
         split_relations: &VecDeque<Relation>,
         split_phases: &VecDeque<PhaseId>,
-    ) -> (FxHashMap<PhaseId, PhaseId>, FxHashMap<RelationId, RelationId>) {
+        h: usize,
+        board_edges: &[&Edge],
+        effects: &mut UpdatePassEffects,
+    ) {
 
-        // Allocate fresh monotonic phases and relations on `f2` and build both remap tables.
-        let neuron = self.neuron_mut(f2).unwrap();
-        let (new_phases, phase_map) = Self::alloc_cut_split_phases(neuron, split_phases);
-        let (new_relations, relation_map) = Self::alloc_cut_split_relations(neuron, split_relations);
+        // Prepare fresh monotonic IDs and remap tables for `f2` before dispatching Op 2.
+        let (mut f2_neuron, phase_map, relation_map) = Self::prepare_split_off_neuron(split_relations, split_phases, h);
+        let tip_phase = *phase_map.values().next().unwrap_or(&0);
+        let mut raw_deltas = Vec::new();
+        Self::append_function_index_deltas(interneuron_id, old_refs, Some(&kept_def), &mut raw_deltas);
+
+        // Op 2: install `kept_def` on `interneuron_id`, match `board_edges`, and project `f2`'s history.
+        let mut op2_results = self.dispatch(vec![(interneuron_id, kept_def)], |neuron, new_def| {
+            let parents = neuron.used_by_parent_ids();
+            let carried = Self::project_cut_split_history(neuron, tip_phase, &relation_map);
+            neuron.function = Some(new_def);
+            let (function, matches) = neuron.refresh_edge_matches(board_edges);
+            let refresh = BoardMatchRefresh { interneuron_id: neuron.id, function, matches };
+            (parents, carried, refresh)
+        });
+        let (parents, carried_rows, kept_refresh) = op2_results.pop().expect("cut_split interneuron exists");
+        effects.board_refreshes.push(kept_refresh);
+
+        // Finish constructing `f2` locally, match `board_edges`, and insert into its owning `Region` (0 ops).
+        let f2 = self.finalize_and_insert_split_neuron(&mut f2_neuron, carried_rows, board_edges, effects);
+        Self::append_function_index_deltas(f2, &[], f2_neuron.function.as_ref(), &mut raw_deltas);
+
+        // Record `HistoryMutation::CutSplit` on the lazy ledger (zero `dispatch_living`) and update parents + indexes.
+        self.push_history_mutation(HistoryMutation::CutSplit {
+            old_neuron_id: interneuron_id,
+            new_neuron_id: f2,
+            phase_map: phase_map.clone(),
+        });
+        self.propagate_alive_cut_split(interneuron_id, f2, &phase_map, parents, raw_deltas, board_edges, effects);
+    }
+
+    /// Build a fresh `Neuron` holding the split-off `Function` with fresh monotonic phase/relation IDs.
+    fn prepare_split_off_neuron(
+        split_relations: &VecDeque<Relation>,
+        split_phases: &VecDeque<PhaseId>,
+        h: usize,
+    ) -> (Neuron, FxHashMap<PhaseId, PhaseId>, FxHashMap<RelationId, RelationId>) {
+
+        // Allocate fresh monotonic phases and relations on the new neuron and build both remap tables.
+        let mut neuron = Neuron::new(0, h);
+        let (new_phases, phase_map) = Self::alloc_cut_split_phases(&mut neuron, split_phases);
+        let (new_relations, relation_map) = Self::alloc_cut_split_relations(&mut neuron, split_relations);
         neuron.function = Some(Function {
             relations: new_relations,
             phases: new_phases,
             is_cycle: false,
             is_closed_shape: false,
         });
-        (phase_map, relation_map)
+        (neuron, phase_map, relation_map)
     }
 
     /// Allocate fresh phase IDs on `neuron` for every phase in `split_phases`.
@@ -421,34 +594,14 @@ impl Thalamus {
         (new_relations, relation_map)
     }
 
-    /// Carry over real `inner` records from `interneuron_id.history` into `f2.history`.
-    fn carry_over_cut_split_history(
-        &mut self,
-        interneuron_id: NeuronId,
-        f2: NeuronId,
-        phase_map: &FxHashMap<PhaseId, PhaseId>,
-        relation_map: &FxHashMap<RelationId, RelationId>,
-    ) {
-
-        // Project `interneuron_id`'s history into `f2` keeping only mapped split-half inner records.
-        let tip_phase = *phase_map.values().next().unwrap_or(&0);
-        let carried_rows = self.build_carried_cut_observations(interneuron_id, tip_phase, relation_map);
-        let neuron = self.neuron_mut(f2).unwrap();
-        neuron.next_observation_id = (carried_rows.len() + 1) as ObservationId;
-        neuron.history = carried_rows.into_iter().collect();
-        neuron.rebuild_indexes();
-    }
-
-    /// Build projected `Observation`s carrying mapped `inner` scores from `interneuron_id.history`.
-    fn build_carried_cut_observations(
-        &self,
-        interneuron_id: NeuronId,
+    /// Project mapped split-half `inner` records out of `source.history` inside `source`'s column.
+    fn project_cut_split_history(
+        source: &Neuron,
         tip_phase: PhaseId,
         relation_map: &FxHashMap<RelationId, RelationId>,
     ) -> Vec<Observation> {
 
         // Copy each source observation's activation ID and mapped inner scores into a fresh observation.
-        let Some(source) = self.neuron(interneuron_id) else { return Vec::new(); };
         source
             .history
             .iter()
@@ -473,49 +626,162 @@ impl Thalamus {
             .collect()
     }
 
-    /// Rewrite living neuron histories and higher `used_by` parent functions after a `Cut-Split`.
-    fn propagate_cut_split_rewrites(
+    /// Populate `f2_neuron`'s carried history, match `board_edges`, and insert it into `Region` (0 ops).
+    fn finalize_and_insert_split_neuron(
         &mut self,
-        interneuron_id: NeuronId,
-        f2: NeuronId,
-        phase_map: &FxHashMap<PhaseId, PhaseId>,
+        f2_neuron: &mut Neuron,
+        carried_rows: Vec<Observation>,
+        board_edges: &[&Edge],
         effects: &mut UpdatePassEffects,
-    ) {
+    ) -> NeuronId {
 
-        // Rewrite all living histories in parallel, then update every `used_by` parent function.
-        let parents = self.used_by_parents(interneuron_id);
-        self.dispatch_living(|neuron| {
-            neuron.rewrite_cut_split(interneuron_id, f2, phase_map);
-        });
-        for parent in parents {
-            self.rewrite_parent_defs_for_cut_split(parent, interneuron_id, f2, phase_map, effects);
-        }
+        // Populate history and indexes locally, match `board_edges`, and insert the prepared neuron.
+        f2_neuron.next_observation_id = (carried_rows.len() + 1) as ObservationId;
+        f2_neuron.history = carried_rows.into_iter().collect();
+        f2_neuron.rebuild_indexes();
+        let (function, matches) = f2_neuron.refresh_edge_matches(board_edges);
+        let facts = NeuronFacts {
+            kind: NeuronKind::Inter,
+            neuron_dimension: None,
+            bucket: 0,
+            channel: None,
+            alive: true,
+            has_function: true,
+        };
+        let f2 = self.insert_prepared_neuron(facts, f2_neuron.clone());
+        effects.mutated.push(f2);
+        effects.added += 1;
+        effects.board_refreshes.push(BoardMatchRefresh { interneuron_id: f2, function, matches });
+        f2
     }
 
-    /// Rewrite higher parent `Function`s after `Cut-Split` (`[…, old_n@p_i, …] -> […, new_n@new_p, …]`).
-    /// Bridge-seam safety check: if a parent thread bridges across both `old_n` and `new_n`, cut the
-    /// parent cleanly at that seam keeping the longer surviving segment so thread continuity holds.
-    fn rewrite_parent_defs_for_cut_split(
+    /// Op 3: combine `interneuron`/`f2` `index_deltas` with higher-parent `Function` rewrites and
+    /// `board_edges` matching in one targeted parallel op, then sync mutated higher-parent indexes if any.
+    #[allow(clippy::too_many_arguments)]
+    fn propagate_alive_cut_split(
         &mut self,
-        parent: NeuronId,
         old_n: NeuronId,
         new_n: NeuronId,
         phase_map: &FxHashMap<PhaseId, PhaseId>,
+        parents: Vec<NeuronId>,
+        raw_deltas: Vec<(NeuronId, IndexDelta)>,
+        board_edges: &[&Edge],
         effects: &mut UpdatePassEffects,
     ) {
 
-        // Snapshot previous referenced neurons before mutating `parent.function`.
-        let old_refs = self.definition_references(parent);
-        let Some(parent_neuron) = self.neuron_mut(parent) else { return; };
-        let (changed, became_empty) = Self::apply_cut_split_to_parent(parent_neuron, old_n, new_n, phase_map);
-        if !changed { return; }
+        // Merge `interneuron`/`f2` index deltas and living `parents` into one targeted parallel op.
+        let tasks = self.build_alive_cut_propagate_tasks(&parents, raw_deltas);
+        if tasks.is_empty() { return; }
+        let outputs = self.dispatch(tasks, |neuron, task| {
+            Self::run_alive_cut_propagate_task(neuron, task, old_n, new_n, phase_map, board_edges)
+        });
 
-        // Sync reverse indexes and record board refresh + optional retirement on `effects`.
-        self.sync_interneuron_indexes(parent, &old_refs);
-        effects.mutated.push(parent);
-        if became_empty {
-            effects.retired.push(parent);
+        // Apply any index deltas produced by higher parents whose `Function` changed.
+        let parent_deltas = self.collect_cut_parent_outputs(outputs, effects);
+        if !parent_deltas.is_empty() {
+            let grouped = self.group_index_deltas(parent_deltas);
+            self.apply_index_deltas(grouped);
         }
+    }
+
+    /// Merge grouped `raw_deltas` and living `parents` into one per-neuron `AliveCutPropagateTask` list.
+    fn build_alive_cut_propagate_tasks(
+        &self,
+        parents: &[NeuronId],
+        raw_deltas: Vec<(NeuronId, IndexDelta)>,
+    ) -> Vec<(NeuronId, AliveCutPropagateTask)> {
+
+        // Seed buckets with grouped `index_deltas`, then flag every living higher parent.
+        let (mut tasks, mut index_of) = self.seed_alive_cut_delta_buckets(raw_deltas);
+        for &parent_id in parents {
+            if !self.registry.is_alive(parent_id) { continue; }
+            if let Some(&pos) = index_of.get(&parent_id) {
+                tasks[pos].1.is_higher_parent = true;
+                continue;
+            }
+            index_of.insert(parent_id, tasks.len());
+            tasks.push((parent_id, AliveCutPropagateTask { is_higher_parent: true, index_deltas: Vec::new() }));
+        }
+        tasks
+    }
+
+    /// Seed `AliveCutPropagateTask` buckets from grouped `raw_deltas`.
+    fn seed_alive_cut_delta_buckets(
+        &self,
+        raw_deltas: Vec<(NeuronId, IndexDelta)>,
+    ) -> (Vec<(NeuronId, AliveCutPropagateTask)>, FxHashMap<NeuronId, usize>) {
+
+        // Convert grouped deltas into initial per-neuron tasks indexed by `NeuronId`.
+        let grouped = self.group_index_deltas(raw_deltas);
+        let mut tasks = Vec::with_capacity(grouped.len());
+        let mut index_of = FxHashMap::default();
+        for (target_id, index_deltas) in grouped {
+            index_of.insert(target_id, tasks.len());
+            tasks.push((target_id, AliveCutPropagateTask { is_higher_parent: false, index_deltas }));
+        }
+        (tasks, index_of)
+    }
+
+    /// Execute one neuron's `AliveCutPropagateTask` inside its owning column.
+    fn run_alive_cut_propagate_task(
+        neuron: &mut Neuron,
+        task: AliveCutPropagateTask,
+        old_n: NeuronId,
+        new_n: NeuronId,
+        phase_map: &FxHashMap<PhaseId, PhaseId>,
+        board_edges: &[&Edge],
+    ) -> Option<CutParentRewriteOutput> {
+
+        // Apply `index_deltas` first, then rewrite `neuron.function` if it is a higher parent.
+        if !task.index_deltas.is_empty() {
+            neuron.apply_index_deltas(task.index_deltas);
+        }
+        if !task.is_higher_parent { return None; }
+        let old_refs: Vec<NeuronId> = neuron
+            .function
+            .iter()
+            .flat_map(|def| def.referenced_neurons().into_iter().map(|(id, _)| id))
+            .collect();
+        let (changed, became_empty) = Self::apply_cut_split_to_parent(neuron, old_n, new_n, phase_map);
+        if !changed { return None; }
+        let (function, matches) = neuron.refresh_edge_matches(board_edges);
+        Some(CutParentRewriteOutput {
+            parent_id: neuron.id,
+            changed,
+            became_empty,
+            old_refs,
+            surviving_def: neuron.function.clone(),
+            board_refresh: Some(BoardMatchRefresh { interneuron_id: neuron.id, function, matches }),
+        })
+    }
+
+    /// Record mutated/retired higher parents onto `effects` and collect their `index_deltas`.
+    fn collect_cut_parent_outputs(
+        &mut self,
+        outputs: Vec<Option<CutParentRewriteOutput>>,
+        effects: &mut UpdatePassEffects,
+    ) -> Vec<(NeuronId, IndexDelta)> {
+
+        // Update `Registry`, `effects`, and emit index deltas for every parent whose `Function` changed.
+        let mut parent_deltas = Vec::new();
+        for output in outputs.into_iter().flatten() {
+            if !output.changed { continue; }
+            if output.became_empty {
+                self.registry.set_has_function(output.parent_id, false);
+                effects.retired.push(output.parent_id);
+            }
+            effects.mutated.push(output.parent_id);
+            if let Some(refresh) = output.board_refresh {
+                effects.board_refreshes.push(refresh);
+            }
+            Self::append_function_index_deltas(
+                output.parent_id,
+                &output.old_refs,
+                output.surviving_def.as_ref(),
+                &mut parent_deltas,
+            );
+        }
+        parent_deltas
     }
 
     /// Rewrite `old_n` frames onto `new_n` inside `parent_neuron.function` and repair any broken seam.

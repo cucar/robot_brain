@@ -1,38 +1,145 @@
-/// Learning `Create` waves (`Thalamus` side): scores all candidate groups in one parallel column
-/// hop (`O(1)` upper-bound bailout + exact uncovered support `>= 3.0`), disqualifies every failing
-/// group in one shot, picks the strongest survivor, and allocates new single-relation interneurons.
+/// Learning `Create` waves (`Thalamus` side):
+/// - Zero direct neuron access: scores groups via `Neuron::measure_create_queries` (piggybacking
+///   `function_index` hits and `holds_stripped_self_relation`), verifies uniqueness in 1 batched op
+///   only when `function_index` returned hits, constructs & matches new interneurons locally (0 ops),
+///   and fuses post-election `match_edge_relations` with the next wave-step's `Create` support read.
 
 use std::cmp::Ordering;
 
 use rustc_hash::FxHashMap;
 
-use super::types::Group;
+use super::types::{CreateGroupReadResult, Group};
+use crate::board::Edge;
 use crate::dictionary::{Function, Relation};
-use crate::storage::{NeuronFacts, Thalamus};
+use crate::storage::{BoardMatchRefresh, IndexDelta, Neuron, NeuronFacts, Thalamus};
 use crate::types::*;
 
+/// Per-neuron payload for the fused Op 2 (`match_edge_relations` + next `measure_create_queries`).
+struct MatchAndCreateTask<'a> {
+    edge_indices: Vec<usize>,
+    create_queries: Vec<(usize, &'a Relation, bool)>,
+}
+
 impl Thalamus {
-    /// Pick the single best surviving group whose uncovered historical support is `>= 3.0` in one
-    /// parallel support hop across `top_a` and `top_b`, pruning all permanently disqualified groups
-    /// (and the chosen winner) from `groups` for the rest of the wave.
-    ///
-    /// Ranked by: (1) highest `standing_count` on the current board, (2) same-channel preference,
-    /// (3) highest uncovered `relation_support` across `H` observations, and
-    /// (4) deterministic older-neuron tie-break.
-    pub(crate) fn pick_create_winner(&self, groups: &mut Vec<Group>) -> Option<Relation> {
-
-        // Sort descending by `(standing_count, same_channel, older_relation)` and score all groups in 1 hop.
+    /// Sort `groups` in descending creation priority order before Op 2 or standalone scoring.
+    pub(crate) fn sort_create_groups(groups: &mut [Group]) {
         groups.sort_by(Self::compare_group_priority);
-        let supports = self.measure_create_groups_supports(groups);
+    }
 
-        // Select the strongest valid group in the highest qualifying tier while disqualifying `< 3.0` groups.
-        let (winner_index, mut disqualified) = self.select_create_winner(groups, &supports);
+    /// Measure uncovered `>= 3.0` supports + `function_index` hits + `holds_stripped_self_relation`
+    /// for every group in `groups` in one parallel `dispatch` op (after sorting by priority).
+    pub(crate) fn measure_create_wave_groups(&mut self, groups: &mut [Group]) -> Vec<CreateGroupReadResult> {
+
+        // Sort descending by creation priority and score all groups in 1 op.
+        Self::sort_create_groups(groups);
+        if groups.is_empty() { return Vec::new(); }
+        let reversed: Vec<Relation> = groups.iter().map(|group| group.relation.reversed()).collect();
+        let tasks = self.group_create_read_tasks(groups, &reversed);
+        let batches = self.dispatch(tasks, |neuron, queries| neuron.measure_create_queries(&queries, 3.0));
+        let mut results = vec![CreateGroupReadResult::default(); groups.len()];
+        Self::merge_create_read_results(batches.into_iter().flatten().collect(), &mut results);
+        results
+    }
+
+    /// Select the strongest unique group from `groups` + precomputed `results` (running 1 batched
+    /// uniqueness op ONLY when passing groups have `function_index` hits), pruning permanently
+    /// disqualified groups and the chosen winner from `groups` in place.
+    pub(crate) fn pick_create_winner_from_results(
+        &mut self,
+        groups: &mut Vec<Group>,
+        results: &[CreateGroupReadResult],
+    ) -> Option<Relation> {
+
+        // Verify `holds_matching_relation` in 1 op only for passing non-stripped groups with `index_hits`.
+        let duplicates = self.verify_create_duplicates(groups, results);
+        let (winner_index, mut disqualified) = Self::select_create_winner(groups, results, &duplicates);
         let winner = winner_index.map(|index| {
             disqualified[index] = true;
             groups[index].relation.clone()
         });
         Self::retain_surviving_groups(groups, &disqualified);
         winner
+    }
+
+    /// Construct a brand-new 1-relation interneuron locally, match `matching_edges` on it (0 ops),
+    /// insert it into its owning `Region`, and return `(new_id, board_refresh, raw_index_deltas)`.
+    pub(crate) fn create_and_match_single_relation_function(
+        &mut self,
+        mut relation: Relation,
+        h: usize,
+        matching_edges: &[&Edge],
+    ) -> (NeuronId, BoardMatchRefresh, Vec<(NeuronId, IndexDelta)>) {
+
+        // Build the new neuron and its 1-relation `Function` locally, then match `matching_edges` (0 ops).
+        let is_self_cycle = relation.end_a == relation.end_b && !relation.offset.is_zero();
+        let mut neuron = Neuron::new(0, h);
+        relation.relation_id = neuron.alloc_relation_id();
+        let p0 = neuron.alloc_phase_id();
+        let p1 = if is_self_cycle { None } else { Some(neuron.alloc_phase_id()) };
+        let definition = Function::new_single(relation, p0, p1);
+        neuron.function = Some(definition.clone());
+        let (arc_function, matches) = neuron.refresh_edge_matches(matching_edges);
+
+        // Insert the pre-populated neuron into `Region` and prepare its reverse `index_deltas`.
+        let facts = NeuronFacts {
+            kind: NeuronKind::Inter,
+            neuron_dimension: None,
+            bucket: 0,
+            channel: None,
+            alive: true,
+            has_function: true,
+        };
+        let new_id = self.insert_prepared_neuron(facts, neuron);
+        let mut raw_deltas = Vec::new();
+        Self::append_function_index_deltas(new_id, &[], Some(&definition), &mut raw_deltas);
+        let refresh = BoardMatchRefresh { interneuron_id: new_id, function: arc_function, matches };
+        (new_id, refresh, raw_deltas)
+    }
+
+    /// Fused Op 2 for `Create`: match `lifted_edges` against Hop-1 `edge_functions` AND score the
+    /// remaining `next_groups` for the next winner in the wave in **one** parallel `dispatch` op.
+    pub(crate) fn match_lifted_and_measure_create(
+        &mut self,
+        lifted_edges: &[&Edge],
+        edge_functions: Vec<(usize, Vec<NeuronId>)>,
+        next_groups: &mut [Group],
+    ) -> (Vec<FunctionMatches>, Vec<CreateGroupReadResult>) {
+
+        // Sort surviving wave groups by priority and build reversed relations for `top_b`.
+        Self::sort_create_groups(next_groups);
+        let reversed: Vec<Relation> = next_groups.iter().map(|group| group.relation.reversed()).collect();
+        let interneuron_queries = self.get_interneuron_queries(edge_functions);
+        let tasks = self.group_match_and_create_tasks(interneuron_queries, next_groups, &reversed);
+        let mut create_results = vec![CreateGroupReadResult::default(); next_groups.len()];
+        if tasks.is_empty() { return (Vec::new(), create_results); }
+
+        // Execute lifted-edge relation matching and next-winner `Create` queries in one parallel op.
+        let outputs = self.dispatch(tasks, |neuron, task| {
+            let matched = if task.edge_indices.is_empty() {
+                None
+            }
+            else {
+                neuron.match_edge_relations(lifted_edges, &task.edge_indices)
+            };
+            let create_hits = if task.create_queries.is_empty() {
+                Vec::new()
+            }
+            else {
+                neuron.measure_create_queries(&task.create_queries, 3.0)
+            };
+            (matched, create_hits)
+        });
+
+        // Preserve deterministic `interneuron_id` order on `FunctionMatches` and merge `Create` results.
+        let mut lifted_matches = Vec::new();
+        for (matched, create_hits) in outputs {
+            if let Some(function_matches) = matched {
+                lifted_matches.push(function_matches);
+            }
+            Self::merge_create_read_results(create_hits, &mut create_results);
+        }
+        lifted_matches.sort_unstable_by_key(|fm| fm.interneuron_id);
+        (lifted_matches, create_results)
     }
 
     /// Compare two standing edge groups in descending creation priority order:
@@ -60,76 +167,146 @@ impl Thalamus {
             .cmp(&(pair_b, other_a, other_b, &b.end_a, &b.end_b, &b.offset))
     }
 
-    /// Dispatch uncovered `>= 3.0` support queries for every group in `groups` across `top_a` and `top_b`
-    /// in one parallel `dispatch_read`, returning `max(support_a, support_b)` per group.
-    fn measure_create_groups_supports(&self, groups: &[Group]) -> Vec<Option<f32>> {
-
-        // Build reversed relations once for `top_b` and dispatch both sides in one parallel hop.
-        let reversed: Vec<Relation> = groups.iter().map(|group| group.relation.reversed()).collect();
-        let tasks = self.group_create_support_queries(groups, &reversed);
-        let batches = self.dispatch_read(tasks, |neuron, queries| neuron.measure_uncovered_relations(&queries, 3.0));
-
-        // Combine side A and side B passing supports via `max`.
-        let mut supports: Vec<Option<f32>> = vec![None; groups.len()];
-        for (group_index, side_support) in batches.into_iter().flatten() {
-            let merged = supports[group_index].map_or(side_support, |existing| existing.max(side_support));
-            supports[group_index] = Some(merged);
-        }
-        supports
-    }
-
-    /// Group forward (`top_a`) and reversed (`top_b`) uncovered-support queries for `groups` by target neuron.
-    fn group_create_support_queries<'a>(
+    /// Group forward (`top_a`) and reversed (`top_b`) `Create` read queries by target neuron.
+    fn group_create_read_tasks<'a>(
         &self,
         groups: &'a [Group],
         reversed: &'a [Relation],
-    ) -> Vec<(NeuronId, Vec<(usize, &'a Relation)>)> {
+    ) -> Vec<(NeuronId, Vec<(usize, &'a Relation, bool)>)> {
 
-        // Bucket both sides per target neuron so each owning column evaluates its neuron once.
-        let mut tasks: Vec<(NeuronId, Vec<(usize, &'a Relation)>)> = Vec::new();
-        let mut slots: FxHashMap<NeuronId, usize> = FxHashMap::default();
+        // Check `holds_stripped_self_relation` only on the forward side when `top_a == top_b`.
+        let mut tasks: Vec<(NeuronId, Vec<(usize, &'a Relation, bool)>)> = Vec::new();
+        let mut index_of: FxHashMap<NeuronId, usize> = FxHashMap::default();
         for (group_index, group) in groups.iter().enumerate() {
-            self.enqueue_create_support_query(&mut tasks, &mut slots, group_index, &group.relation);
-            self.enqueue_create_support_query(&mut tasks, &mut slots, group_index, &reversed[group_index]);
+            let top_a = group.relation.top_a().neuron_id;
+            let top_b = group.relation.top_b().neuron_id;
+            self.enqueue_create_read_query(top_a, (group_index, &group.relation, top_a == top_b), &mut tasks, &mut index_of);
+            self.enqueue_create_read_query(top_b, (group_index, &reversed[group_index], false), &mut tasks, &mut index_of);
         }
         tasks
     }
 
-    /// Append one uncovered-support query into `relation.top_a`'s task bucket when that neuron exists.
-    fn enqueue_create_support_query<'a>(
+    /// Append one oriented `Create` query into `target_id`'s task bucket when allocated.
+    fn enqueue_create_read_query<'a>(
         &self,
-        tasks: &mut Vec<(NeuronId, Vec<(usize, &'a Relation)>)>,
-        slots: &mut FxHashMap<NeuronId, usize>,
-        group_index: usize,
-        relation: &'a Relation,
+        target_id: NeuronId,
+        query: (usize, &'a Relation, bool),
+        tasks: &mut Vec<(NeuronId, Vec<(usize, &'a Relation, bool)>)>,
+        index_of: &mut FxHashMap<NeuronId, usize>,
     ) {
 
-        // Skip missing neurons (their support is zero) and bucket existing ones by `NeuronId`.
-        let target_id = relation.top_a().neuron_id;
-        if self.neuron(target_id).is_none() { return; }
-        let query = (group_index, relation);
-        if let Some(&slot) = slots.get(&target_id) {
-            tasks[slot].1.push(query);
+        // Skip missing neurons and bucket existing ones by `target_id`.
+        if !self.registry.contains(target_id) { return; }
+        if let Some(&pos) = index_of.get(&target_id) {
+            tasks[pos].1.push(query);
             return;
         }
-        slots.insert(target_id, tasks.len());
+        index_of.insert(target_id, tasks.len());
         tasks.push((target_id, vec![query]));
     }
 
-    /// Scan sorted `groups` and precomputed `supports` to pick the highest-priority valid winner
-    /// while marking all permanently disqualified groups (`support < 3.0` or already in a function).
-    fn select_create_winner(&self, groups: &[Group], supports: &[Option<f32>]) -> (Option<usize>, Vec<bool>) {
+    /// Merge `interneuron_queries` (for lifted edges) and `next_groups` `Create` queries into one task list.
+    fn group_match_and_create_tasks<'a>(
+        &self,
+        interneuron_queries: Vec<(NeuronId, Vec<usize>)>,
+        next_groups: &'a [Group],
+        reversed: &'a [Relation],
+    ) -> Vec<(NeuronId, MatchAndCreateTask<'a>)> {
 
-        // Disqualify every `< 3.0` group across all tiers and pick the strongest unique group in the top qualifying tier.
+        // Seed buckets with lifted-edge `interneuron_queries`, then attach `next_groups` queries.
+        let (mut tasks, mut index_of) = Self::seed_match_and_create_buckets(interneuron_queries);
+        for (group_index, group) in next_groups.iter().enumerate() {
+            let top_a = group.relation.top_a().neuron_id;
+            let top_b = group.relation.top_b().neuron_id;
+            self.push_match_and_create_query(top_a, (group_index, &group.relation, top_a == top_b), &mut tasks, &mut index_of);
+            self.push_match_and_create_query(top_b, (group_index, &reversed[group_index], false), &mut tasks, &mut index_of);
+        }
+        tasks
+    }
+
+    /// Seed `MatchAndCreateTask` buckets from lifted-edge `interneuron_queries`.
+    fn seed_match_and_create_buckets<'a>(
+        interneuron_queries: Vec<(NeuronId, Vec<usize>)>,
+    ) -> (Vec<(NeuronId, MatchAndCreateTask<'a>)>, FxHashMap<NeuronId, usize>) {
+
+        // Create one bucket per matched interneuron indexed by `NeuronId`.
+        let mut tasks = Vec::with_capacity(interneuron_queries.len());
+        let mut index_of = FxHashMap::default();
+        for (interneuron_id, edge_indices) in interneuron_queries {
+            index_of.insert(interneuron_id, tasks.len());
+            tasks.push((interneuron_id, MatchAndCreateTask { edge_indices, create_queries: Vec::new() }));
+        }
+        (tasks, index_of)
+    }
+
+    /// Append one `Create` query onto `target_id`'s `MatchAndCreateTask` bucket.
+    fn push_match_and_create_query<'a>(
+        &self,
+        target_id: NeuronId,
+        query: (usize, &'a Relation, bool),
+        tasks: &mut Vec<(NeuronId, MatchAndCreateTask<'a>)>,
+        index_of: &mut FxHashMap<NeuronId, usize>,
+    ) {
+
+        // Skip missing neurons and append onto `target_id`'s bucket.
+        if !self.registry.contains(target_id) { return; }
+        if let Some(&pos) = index_of.get(&target_id) {
+            tasks[pos].1.create_queries.push(query);
+            return;
+        }
+        index_of.insert(target_id, tasks.len());
+        tasks.push((target_id, MatchAndCreateTask { edge_indices: Vec::new(), create_queries: vec![query] }));
+    }
+
+    /// Verify `holds_matching_relation` in 1 batched op only for passing groups with `function_index` hits.
+    fn verify_create_duplicates(&mut self, groups: &[Group], results: &[CreateGroupReadResult]) -> Vec<bool> {
+
+        // Collect only passing, non-stripped groups whose `function_index` returned at least one hit.
+        let (group_indices, checks) = Self::collect_create_duplicate_checks(groups, results);
+        let mut duplicates = vec![false; groups.len()];
+        if checks.is_empty() { return duplicates; }
+        let matched = self.verify_uniqueness_candidates(&checks);
+        for (group_index, is_dup) in group_indices.into_iter().zip(matched) {
+            duplicates[group_index] = is_dup;
+        }
+        duplicates
+    }
+
+    /// Collect `(group_indices, uniqueness_checks)` for passing `Create` groups with `function_index` hits.
+    fn collect_create_duplicate_checks<'a>(
+        groups: &'a [Group],
+        results: &'a [CreateGroupReadResult],
+    ) -> (Vec<usize>, Vec<(&'a Relation, &'a [NeuronId])>) {
+
+        // Keep only non-stripped groups that passed support and returned at least one candidate hit.
+        let mut group_indices = Vec::new();
+        let mut checks: Vec<(&Relation, &[NeuronId])> = Vec::new();
+        for (index, result) in results.iter().enumerate() {
+            if result.support.is_none() || result.stripped_self_dup || result.index_hits.is_empty() { continue; }
+            group_indices.push(index);
+            checks.push((&groups[index].relation, result.index_hits.as_slice()));
+        }
+        (group_indices, checks)
+    }
+
+    /// Scan sorted `groups` and precomputed `results` to pick the highest-priority valid winner
+    /// while marking all permanently disqualified groups (`support < 3.0`, stripped self-dup, or duplicate).
+    fn select_create_winner(
+        groups: &[Group],
+        results: &[CreateGroupReadResult],
+        duplicates: &[bool],
+    ) -> (Option<usize>, Vec<bool>) {
+
+        // Disqualify every `< 3.0`, stripped-self, or duplicate group and pick the strongest unique winner.
         let mut disqualified = vec![false; groups.len()];
         let mut best: Option<(usize, usize, f32, bool)> = None;
         for (index, group) in groups.iter().enumerate() {
-            let Some(support) = supports[index] else {
+            let Some(support) = results[index].support else {
                 disqualified[index] = true;
                 continue;
             };
             if Self::is_beaten_by_best(&best, group, support) { continue; }
-            if self.any_function_holds_exact(&group.relation) || self.holds_stripped_self_relation(&group.relation) {
+            if results[index].stripped_self_dup || duplicates[index] {
                 disqualified[index] = true;
                 continue;
             }
@@ -148,25 +325,6 @@ impl Thalamus {
         lower_tier || support <= best_support + FLOAT_EPS
     }
 
-    /// Whether `relation` joins two Calls of one advancing cycle that already holds `relation` stripped of those Calls.
-    fn holds_stripped_self_relation(&self, relation: &Relation) -> bool {
-
-        // Require both top ends to be lifted Calls of the same advancing-cycle interneuron.
-        let interneuron_id = relation.top_a().neuron_id;
-        if interneuron_id != relation.top_b().neuron_id || relation.end_a.len() < 2 || relation.end_b.len() < 2 {
-            return false;
-        }
-        let is_cycle = self.def_of(interneuron_id).map_or(false, |function| function.is_advancing_cycle());
-        if !is_cycle { return false; }
-
-        // Strip the outer cycle Call frame from both ends and check whether the cycle already holds it.
-        let mut stripped = relation.clone();
-        stripped.end_a.pop();
-        stripped.end_b.pop();
-        self.neuron(interneuron_id)
-            .map_or(false, |neuron| neuron.holds_matching_relation(&stripped))
-    }
-
     /// Drop every group whose index is flagged in `disqualified` while keeping survivor order.
     fn retain_surviving_groups(groups: &mut Vec<Group>, disqualified: &[bool]) {
 
@@ -177,38 +335,5 @@ impl Thalamus {
             index += 1;
             keep
         });
-    }
-
-    /// Allocate a brand-new interneuron holding a single-relation `Function` for `relation`
-    /// and register its `function_index` and `used_by` indexes inside `Thalamus`.
-    pub(crate) fn create_single_relation_function(&mut self, mut relation: Relation, h: usize) -> NeuronId {
-
-        // Allocate the neuron and detect whether a non-zero offset between identical stacks forms a 1-phase self-cycle.
-        let new_interneuron_id = self.allocate_interneuron_slot(h);
-        let is_self_cycle = relation.end_a == relation.end_b && !relation.offset.is_zero();
-
-        // Install the single-relation function on the new neuron and register its reverse indexes.
-        if let Some(neuron) = self.neuron_mut(new_interneuron_id) {
-            relation.relation_id = neuron.alloc_relation_id();
-            let p0 = neuron.alloc_phase_id();
-            let p1 = if is_self_cycle { None } else { Some(neuron.alloc_phase_id()) };
-            neuron.function = Some(Function::new_single(relation, p0, p1));
-        }
-        self.register_interneuron_indexes(new_interneuron_id);
-        new_interneuron_id
-    }
-
-    /// Allocate one living interneuron in `Thalamus`.
-    pub(crate) fn allocate_interneuron_slot(&mut self, h: usize) -> NeuronId {
-
-        // Register a fresh living interneuron with empty dimension/channel metadata and history depth `h`.
-        let facts = NeuronFacts {
-            kind: NeuronKind::Inter,
-            neuron_dimension: None,
-            bucket: 0,
-            channel: None,
-            alive: true,
-        };
-        self.allocate_neuron(facts, h)
     }
 }

@@ -4,6 +4,7 @@
 use rustc_hash::FxHashSet;
 
 use crate::brain::Brain;
+use crate::storage::IndexDelta;
 use crate::types::*;
 
 impl Brain {
@@ -20,22 +21,22 @@ impl Brain {
     }
 
     /// Decommission every interneuron on `self.ledger` that has no remaining `Function` and no
-    /// standing activation on the board via one coarse `Thalamus` batch call.
-    pub(crate) fn decommission_neurons(&mut self) {
+    /// standing activation on the board via one coarse `Thalamus` batch call, returning grouped
+    /// `IndexDelta`s for surviving scrubbed parents to apply inside the fused end-of-frame op.
+    pub(crate) fn decommission_neurons(&mut self) -> Vec<(NeuronId, Vec<IndexDelta>)> {
 
         // Skip immediately when no interneurons are waiting for decommissioning.
-        if self.ledger.is_empty() {
-            return;
-        }
+        if self.ledger.is_empty() { return Vec::new(); }
 
         // Hand the pending ledger and standing board neuron IDs to `Thalamus` in one batch call.
         let active_neuron_ids = self.collect_board_neuron_ids();
         let pending = std::mem::take(&mut self.ledger);
         let outcome = self.thalamus.decommission_neurons(pending, &active_neuron_ids);
 
-        // Apply deferred ledger entries and living/retired counters returned by `Thalamus`.
+        // Apply deferred ledger entries and living/retired counters, returning parent index deltas for end-of-frame.
         self.ledger = outcome.deferred;
         self.alive = self.alive.saturating_sub(outcome.decommissioned);
         self.last_stats.retired += outcome.cascaded_retired;
+        outcome.index_deltas
     }
 }
