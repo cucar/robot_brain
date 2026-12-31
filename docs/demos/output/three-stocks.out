@@ -427,7 +427,7 @@ NEVERCALLED 0 of 17
   function f25 | level 2 | nodes call(f14), call(f20) | relations call(f14) → call(f20) at t1; call(f20) → call(f14) at t1 | a cycle
   function f27 | level 2 | nodes call(f14), call(f20) | relations call(f14) → call(f20) at t1 | a call in the last cycle
   function f24 | level 3 | nodes GLD↑, call(f21), call(f25) | relations GLD↑ → call(f21) at t1; call(f21) → call(f25) at t0
-  function f26 | level 3 | nodes call(f23), call(f21), call(f20) | relations call(f23) → call(f21) at t-1; call(f21) → call(f20) at t1; call(f20) → call(f23) at t-1 | a cycle | a call in the last cycle
+  function f26 | level 3 | nodes call(f23), call(f21), call(f20) | relations call(f23) → call(f21) at t-1; call(f21) → call(f20) at t1 | a call in the last cycle
   function f30 | level 3 | nodes call(f27), call(f21), GLD↑ | relations call(f27) → call(f21) at t1; call(f21) → GLD↑ at t0; GLD↑ → call(f27) at t-1 | a cycle | a call in the last cycle
   function f29 | level 4 | nodes call(f18), call(f26) | relations call(f18) → call(f26) at t1 | a call in the last cycle
   function f28 | level 5 | nodes GLD↑, call(f21), call(f29) | relations GLD↑ → call(f21) at t1; call(f21) → call(f29) at t1

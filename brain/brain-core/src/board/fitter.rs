@@ -337,12 +337,13 @@ impl Board {
         fit_index: &mut FitIndex,
     ) {
 
-        // Skip in O(1) when the function is empty, has no seeds, or cannot reach strict majority.
-        let k = function_matches.function.relations.len();
+        // Skip in O(1) when the function is missing, empty, has no seeds, or cannot reach strict majority.
+        let Some(function) = function_matches.function.as_ref() else { return; };
+        let k = function.relations.len();
         if k == 0 || seed_matches.is_empty() || function_matches.matches.len() <= k / 2 { return; }
 
         // A 1-relation open thread cannot walk beyond its anchor edge: build 1-edge fits directly.
-        if k == 1 && !function_matches.function.is_cycle {
+        if k == 1 && !function.is_cycle {
             self.find_single_relation_fits(function_matches, seed_matches, fit_index);
             return;
         }
@@ -360,13 +361,14 @@ impl Board {
     ) {
 
         // Emit one 2-cover, 1-edge `Fit` for each seed match without scanning older matches.
-        let (phase_a, phase_b) = function_matches.function.relation_phases(0);
+        let Some(function) = function_matches.function.as_ref() else { return; };
+        let (phase_a, phase_b) = function.relation_phases(0);
         for relation_match in seed_matches {
             let covers = vec![(relation_match.from_id, phase_a, 0), (relation_match.to_id, phase_b, 0)];
             let matched_edges = vec![(relation_match.edge_id, relation_match.relation_id, relation_match.error)];
             if let Some(fit) = self.build_fit(
                 function_matches.interneuron_id,
-                Arc::clone(&function_matches.function),
+                Arc::clone(function),
                 covers,
                 matched_edges,
             ) {
@@ -413,7 +415,7 @@ impl Board {
     ) -> Option<Fit> {
 
         // Seed the walk with `anchor`'s two activations and matched edge, then extend outward in both directions.
-        let function = &function_matches.function;
+        let function = function_matches.function.as_ref()?;
         let mut walk = FitWalk::from_anchor(function, lookup, anchor, visited_anchors);
         walk.extend_forward();
         walk.extend_backward();

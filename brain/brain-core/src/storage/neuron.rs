@@ -15,11 +15,11 @@ use crate::board::Edge;
 use crate::core::{EdgeSnapshot, Offset};
 use crate::dictionary::{Function, Relation};
 use crate::storage::edge_index_data::{EdgeIndexData, EdgeIndexKey};
-use crate::storage::outcome_index_data::{OutcomeIndexData, OutcomeIndexKey};
+use crate::storage::outcome_index_data::{ConsequenceIndexData, ConsequenceIndexKey};
 use crate::storage::relation_index_data::RelationIndexData;
 use crate::storage::{
-    CutSplitNeuronCheck, HistoryMutation, IndexDelta, LeaveRelationCheck, Observation, OutcomeTally, OutcomeTarget,
-    OutcomeWrite, RecognitionOp, RewardOutcome, UpdateSupportQuery,
+    Consequence, ConsequenceSummary, ConsequenceTarget, ConsequenceWrite, FunctionIndexUpdate, HistoryRewrite,
+    LeaveCandidate, Observation, RecognitionOp, SplitCandidate, UpdateSupportQuery,
 };
 use crate::types::*;
 
@@ -46,9 +46,9 @@ pub struct Neuron {
     pub edge_index: FxHashMap<EdgeIndexKey, EdgeIndexData>,
     /// Calls only: inside relation hit/miss summary index `RelationId -> RelationIndexData`.
     pub relation_index: FxHashMap<RelationId, RelationIndexData>,
-    /// Reward outcome tally index `(holder_phase, offset_t) -> OutcomeIndexData` (votable base/silent targets only).
-    pub outcome_index: FxHashMap<OutcomeIndexKey, OutcomeIndexData>,
-    /// Total number of `RewardOutcome` entries held across `self.history` (including interneuron targets).
+    /// Consequence summary index `(holder_phase, offset_t) -> ConsequenceIndexData` (votable base/silent targets only).
+    pub outcome_index: FxHashMap<ConsequenceIndexKey, ConsequenceIndexData>,
+    /// Total number of `Consequence` entries held across `self.history` (including interneuron targets).
     pub outcome_count: usize,
     /// Upper bound (`< base_neuron_count`) distinguishing votable base neurons from interneurons.
     base_neuron_count: NeuronId,
@@ -144,7 +144,7 @@ impl Neuron {
     }
 
     /// Record every target `NeuronId` present in `rewards` into `history_seen`.
-    fn mark_rewards_seen_into(history_seen: &mut Vec<u64>, rewards: &[RewardOutcome]) {
+    fn mark_rewards_seen_into(history_seen: &mut Vec<u64>, rewards: &[Consequence]) {
         for outcome in rewards {
             if let Some(target_id) = outcome.target.read_neuron() {
                 Self::set_seen_bit(history_seen, target_id);
@@ -185,10 +185,10 @@ impl Neuron {
 
     /// Whether `target` is votable during inference (a silent action dimension or a base neuron `< base_neuron_count`).
     #[inline]
-    fn is_votable_target(target: OutcomeTarget, base_neuron_count: NeuronId) -> bool {
+    fn is_votable_target(target: ConsequenceTarget, base_neuron_count: NeuronId) -> bool {
         match target {
-            OutcomeTarget::Silent(_) => true,
-            OutcomeTarget::Neuron(neuron_id, _) => neuron_id < base_neuron_count,
+            ConsequenceTarget::Silent(_) => true,
+            ConsequenceTarget::Neuron(neuron_id, _) => neuron_id < base_neuron_count,
         }
     }
 
@@ -255,29 +255,29 @@ impl Neuron {
         (true, became_empty, old_refs, surviving)
     }
 
-    /// Apply a batch of reverse-index (`function_index` / `used_by`) updates to this neuron.
-    pub fn apply_index_deltas(&mut self, deltas: Vec<IndexDelta>) {
+    /// Apply a batch of lookup-index (`function_index` / `used_by`) updates to this neuron.
+    pub fn apply_function_index_updates(&mut self, updates: Vec<FunctionIndexUpdate>) {
 
-        // Apply each delta in order so removes precede re-registrations on the same interneuron.
-        for delta in deltas {
-            match delta {
-                IndexDelta::RemoveAll(interneuron_id) => {
+        // Apply each update in order so removals precede re-registrations on the same interneuron.
+        for update in updates {
+            match update {
+                FunctionIndexUpdate::ClearFor(interneuron_id) => {
                     self.remove_function_index(interneuron_id);
                     self.remove_used_by(interneuron_id);
                 }
-                IndexDelta::AddFunctionIndex { neighbor_id, offset, interneuron_id } => {
+                FunctionIndexUpdate::AddFunctionIndex { neighbor_id, offset, interneuron_id } => {
                     self.add_function_index(neighbor_id, offset, interneuron_id);
                 }
-                IndexDelta::AddUsedBy { interneuron_id, depth } => {
+                FunctionIndexUpdate::AddUsedBy { interneuron_id, depth } => {
                     self.add_used_by(interneuron_id, depth);
                 }
             }
         }
     }
 
-    /// Lazily replay missed `HistoryMutation` entries from `ledger[self.synced_version..target_version]`
+    /// Lazily replay missed `HistoryRewrite` entries from `ledger[self.synced_version..target_version]`
     /// onto `self.history`, using `self.history_seen` to skip untouched neurons in O(1).
-    pub fn sync_history_ledger(&mut self, ledger: &[HistoryMutation], target_version: usize) {
+    pub fn sync_history_ledger(&mut self, ledger: &[HistoryRewrite], target_version: usize) {
 
         // Fast path: skip immediately when already caught up or dead.
         if !self.alive || self.synced_version >= target_version {
@@ -287,26 +287,26 @@ impl Neuron {
 
         // Replay only entries targeting a neuron present in `self.history_seen`.
         for entry in &ledger[self.synced_version..target_version] {
-            self.apply_history_mutation(entry);
+            self.apply_history_rewrite(entry);
         }
         self.synced_version = target_version;
     }
 
-    /// Apply one lazy `HistoryMutation` entry to `self.history` if its target ID appears in `self.history_seen`.
-    fn apply_history_mutation(&mut self, entry: &HistoryMutation) {
+    /// Apply one lazy `HistoryRewrite` entry to `self.history` if its target ID appears in `self.history_seen`.
+    fn apply_history_rewrite(&mut self, entry: &HistoryRewrite) {
 
         // Check `self.history_seen` first so ~95-99% of entries skip with zero history scan.
         match entry {
-            HistoryMutation::Forget { dead_ids, dead_list } => {
+            HistoryRewrite::DropDeadNeurons { dead_ids, dead_list } => {
                 if !dead_list.iter().any(|&id| self.seen_in_history(id)) { return; }
                 self.scrub_history_dead_neurons(dead_ids);
             }
-            HistoryMutation::CutSplit { old_neuron_id, new_neuron_id, phase_map } => {
-                if !self.seen_in_history(*old_neuron_id) { return; }
-                self.rewrite_cut_split(*old_neuron_id, *new_neuron_id, phase_map);
-                self.mark_neuron_seen(*new_neuron_id);
+            HistoryRewrite::ReassignPhases { from_neuron, to_neuron, phase_map } => {
+                if !self.seen_in_history(*from_neuron) { return; }
+                self.rewrite_cut_split(*from_neuron, *to_neuron, phase_map);
+                self.mark_neuron_seen(*to_neuron);
             }
-            HistoryMutation::InlineMerge {
+            HistoryRewrite::SpliceChildIntoParent {
                 child_id,
                 parent_id,
                 parent_child_phase,
@@ -398,7 +398,7 @@ impl Neuron {
             self.match_edge(edges[edge_idx], &mut matches);
         }
         if matches.is_empty() { return None; }
-        Some(FunctionMatches { interneuron_id: self.id, function: Arc::new(function.clone()), matches })
+        Some(FunctionMatches { interneuron_id: self.id, function: Some(Arc::new(function.clone())), matches })
     }
 
     /// Filter active `edges` against `self.function`'s top neurons and match qualifying edges locally,
@@ -580,9 +580,9 @@ impl Neuron {
         }
     }
 
-    /// Insert votable reward outcomes of `observation` into `outcome_index` and bump `outcome_count` for all outcomes.
+    /// Insert votable consequences of `observation` into `outcome_index` and bump `outcome_count` for all entries.
     fn index_outcomes(
-        outcome_index: &mut FxHashMap<OutcomeIndexKey, OutcomeIndexData>,
+        outcome_index: &mut FxHashMap<ConsequenceIndexKey, ConsequenceIndexData>,
         outcome_count: &mut usize,
         base_neuron_count: NeuronId,
         observation: &Observation,
@@ -1080,29 +1080,29 @@ impl Neuron {
         (query.query_id, 0.0, has_support, measured)
     }
 
-    /// Drop relation `drop_index` from `self.function` (emptying sole relations), match `board_edges`,
-    /// and collect next-round `LeaveRelationCheck`s on the surviving definition in one column call.
+    /// Drop relation `drop_index` from `self.function` (emptying sole relations) and match `board_edges`
+    /// in one column call, returning `(old_refs, surviving_def, function_matches)`.
     pub fn apply_leave_drop(
         &mut self,
         drop_index: usize,
         board_edges: &[&Edge],
-    ) -> (Vec<NeuronId>, Option<Function>, Vec<LeaveRelationCheck>, Option<Arc<Function>>, Vec<RelationMatch>) {
+    ) -> (Vec<NeuronId>, Option<Function>, FunctionMatches) {
 
         // Capture old referenced neurons and remove `drop_index` (or empty the function if sole relation).
         let Some(mut function) = self.function.take() else {
-            return (Vec::new(), None, Vec::new(), None, Vec::new());
+            return (Vec::new(), None, FunctionMatches { interneuron_id: self.id, function: None, matches: Vec::new() });
         };
         let old_refs: Vec<NeuronId> = function.referenced_neurons().into_iter().map(|(id, _)| id).collect();
         Self::remove_function_relation(&mut function, drop_index);
         if function.is_empty() {
-            return (old_refs, None, Vec::new(), None, Vec::new());
+            return (old_refs, None, FunctionMatches { interneuron_id: self.id, function: None, matches: Vec::new() });
         }
 
-        // Install the shrunk definition, compute next-round checks, and match `board_edges` while hot in cache.
+        // Install the shrunk definition and match `board_edges` while hot in cache.
         self.function = Some(function.clone());
-        let next_checks = self.collect_leave_checks();
         let (arc_function, matches) = self.refresh_edge_matches(board_edges);
-        (old_refs, Some(function), next_checks, arc_function, matches)
+        let board_matches = FunctionMatches { interneuron_id: self.id, function: arc_function, matches };
+        (old_refs, Some(function), board_matches)
     }
 
     /// Remove `drop_index` from `function` via cycle-opening or front/back popping.
@@ -1147,9 +1147,9 @@ impl Neuron {
             .collect()
     }
 
-    /// Collect all `LeaveRelationCheck`s for this interneuron's owned `Function` locally inside its
+    /// Collect all `LeaveCandidate`s for this interneuron's owned `Function` locally inside its
     /// column, computing `inside + beside` worth for multi-relation functions in parallel.
-    pub fn collect_leave_checks(&self) -> Vec<LeaveRelationCheck> {
+    pub fn collect_leave_candidates(&self) -> Vec<LeaveCandidate> {
 
         // Skip base neurons or interneurons whose function is already empty.
         let Some(definition) = self.function.as_ref() else { return Vec::new(); };
@@ -1158,7 +1158,7 @@ impl Neuron {
         // Sole relation (`k == 1`) needs only a `>= 3.0` historical support check.
         let k = definition.relations.len();
         if k == 1 {
-            return vec![LeaveRelationCheck {
+            return vec![LeaveCandidate {
                 interneuron_id: self.id,
                 relation_no: 0,
                 relation: definition.relations[0].clone(),
@@ -1174,7 +1174,7 @@ impl Neuron {
         for step in 0..step_count {
             let relation_no = Self::leave_relation_index(definition.is_cycle, step, k);
             let (worth, fails_worth) = self.evaluate_leave_worth(definition, relation_no);
-            checks.push(LeaveRelationCheck {
+            checks.push(LeaveCandidate {
                 interneuron_id: self.id,
                 relation_no,
                 relation: definition.relations[relation_no].clone(),
@@ -1229,7 +1229,7 @@ impl Neuron {
 
     /// Collect local `Cut-Split` data for this interneuron when it is an open thread of length `>= 3`,
     /// precomputing `misses_paid` for every interior relation inside its owning column.
-    pub fn collect_cut_split_check(&self, candidate_offset: usize) -> Option<CutSplitNeuronCheck> {
+    pub fn collect_split_candidate(&self) -> Option<SplitCandidate> {
 
         // Require an open thread holding at least 3 relations so an interior relation exists.
         let definition = self.function.as_ref()?;
@@ -1243,7 +1243,7 @@ impl Neuron {
             .iter()
             .map(|relation| self.count_cut_misses_paid(relation.relation_id))
             .collect();
-        Some(CutSplitNeuronCheck { candidate_offset, interneuron_id: self.id, relations, phases, interior_misses })
+        Some(SplitCandidate { interneuron_id: self.id, relations, phases, interior_misses })
     }
 
     /// Count total misses paid across `self.history` on rows where `mid_relation_id` missed (`score == 0.0`).
@@ -1288,19 +1288,6 @@ impl Neuron {
             .collect();
         if top_parents.len() != 1 || top_parents[0] != first_parent { return None; }
         Some(first_parent)
-    }
-
-    /// Collect the combined `Leave`, `Cut-Split`, and `Inline-Merge` local scan snapshot for this
-    /// interneuron (piggybacked onto recognition Hop 2 so Learn Op 1 already knows support queries).
-    pub fn pre_scan_candidate(&self) -> crate::storage::PreScannedCandidate {
-
-        // Evaluate all three local candidate checks while this neuron is hot in cache during Hop 2.
-        crate::storage::PreScannedCandidate {
-            leave_checks: self.collect_leave_checks(),
-            cut_split_check: self.collect_cut_split_check(0),
-            inline_merge_parent: self.sole_inline_merge_parent(),
-            needs_local_refresh: false,
-        }
     }
 
     /// Evaluate a batch of `(query_id, relation, check_stripped_self)` `Create` queries on this neuron,
@@ -2354,10 +2341,10 @@ impl Neuron {
         changed
     }
 
-    /// Rewrite reward outcome holder phases and targets in `rewards` for an `Inline-Merge`,
-    /// returning `true` if any outcome changed.
+    /// Rewrite consequence holder phases and targets in `rewards` for an `Inline-Merge`,
+    /// returning `true` if any entry changed.
     fn rewrite_rewards_inline(
-        rewards: &mut [RewardOutcome],
+        rewards: &mut [Consequence],
         is_parent: bool,
         child: NeuronId,
         parent: NeuronId,
@@ -2366,26 +2353,25 @@ impl Neuron {
         tip_phase: PhaseId,
     ) -> bool {
 
-        // Migrate each reward outcome's holder phase (on `parent`) and neuron target (everywhere).
+        // Migrate each consequence's holder phase (on `parent`) and neuron target (everywhere).
         let mut changed = false;
         for outcome in rewards {
 
-            // Relabel holder phase when this observation stood on the spliced child bead of `parent`.
+            // Relabel holder phase when this observation stood on the spliced child phase of `parent`.
             if is_parent && outcome.holder_phase == parent_child_phase {
                 outcome.holder_phase = tip_phase;
                 changed = true;
             }
 
-            // Skip silent targets; relabel neuron targets naming `child` or `parent`'s child bead.
-            let OutcomeTarget::Neuron(target, phase) = outcome.target else {
-                continue;
-            };
+            // Skip silent targets; relabel neuron targets naming `child` or `parent`'s child phase.
+            let ConsequenceTarget::Neuron(target, phase) = outcome.target else { continue; };
             if target == child {
                 let mapped = child_to_parent_phase.get(&phase).copied().unwrap_or(tip_phase);
-                outcome.target = OutcomeTarget::Neuron(parent, mapped);
+                outcome.target = ConsequenceTarget::Neuron(parent, mapped);
                 changed = true;
-            } else if target == parent && phase == parent_child_phase {
-                outcome.target = OutcomeTarget::Neuron(parent, tip_phase);
+            }
+            else if target == parent && phase == parent_child_phase {
+                outcome.target = ConsequenceTarget::Neuron(parent, tip_phase);
                 changed = true;
             }
         }
@@ -2471,11 +2457,11 @@ impl Neuron {
         }
     }
 
-    // ── Observation rewards ─────────────────────────────────────────────────
+    // ── Observation consequences ────────────────────────────────────────────
 
-    /// Append one newly recorded `RewardOutcome` to `observation_id` and update `outcome_count`
+    /// Append one newly recorded `Consequence` to `observation_id` and update `outcome_count`
     /// (indexing into `outcome_index` only for votable base and silent targets).
-    fn record_single_outcome(&mut self, observation_id: ObservationId, outcome: RewardOutcome) {
+    fn record_single_consequence(&mut self, observation_id: ObservationId, consequence: Consequence) {
 
         // Look up the live observation; drop the write if it has already been evicted from `H`.
         let Some(observation) = Self::find_observation_in_history_mut(&mut self.history, observation_id) else {
@@ -2483,23 +2469,23 @@ impl Neuron {
         };
 
         // Index votable targets under `(holder_phase, offset_t)`, bump `outcome_count`, and store on `observation`.
-        if Self::is_votable_target(outcome.target, self.base_neuron_count) {
-            let key = (outcome.holder_phase, outcome.offset[0]);
+        if Self::is_votable_target(consequence.target, self.base_neuron_count) {
+            let key = (consequence.holder_phase, consequence.offset[0]);
             self.outcome_index
                 .entry(key)
                 .or_default()
-                .record(outcome.target, outcome.offset.clone(), outcome.reward);
+                .record(consequence.target, consequence.offset.clone(), consequence.reward);
         }
         self.outcome_count += 1;
-        let target_neuron = outcome.target.read_neuron();
-        observation.rewards.push(outcome);
+        let target_neuron = consequence.target.read_neuron();
+        observation.rewards.push(consequence);
         if let Some(target_id) = target_neuron {
             self.mark_neuron_seen(target_id);
         }
     }
 
-    /// Add a later-frame reward `share` onto matching outcomes on `observation_id` and update `outcome_index`.
-    fn share_outcome_reward(
+    /// Add a later-frame reward `share` onto matching consequences on `observation_id` and update `outcome_index`.
+    fn share_consequence_reward(
         &mut self,
         observation_id: ObservationId,
         holder_phase: PhaseId,
@@ -2516,99 +2502,106 @@ impl Neuron {
         let key = (holder_phase, offset_t);
         let base_neuron_count = self.base_neuron_count;
 
-        // Add `reward` to each matching recorded outcome and update `outcome_index` for votable targets.
-        for outcome in observation.rewards.iter_mut() {
+        // Add `reward` to each matching recorded consequence and update `outcome_index` for votable targets.
+        for consequence in observation.rewards.iter_mut() {
 
-            // Skip outcomes that do not match this frame, stance, offset, and optional target neuron.
-            let recorded = outcome.frame == frame && outcome.holder_phase == holder_phase && outcome.offset[0] == offset_t;
-            let Some(named) = outcome.target.read_neuron() else {
-                continue;
-            };
-            if !recorded || !target.map_or(true, |expected| expected == named) {
-                continue;
-            }
+            // Skip entries that do not match this frame, stance, offset, and optional target neuron.
+            let recorded =
+                consequence.frame == frame && consequence.holder_phase == holder_phase && consequence.offset[0] == offset_t;
+            let Some(named) = consequence.target.read_neuron() else { continue; };
+            if !recorded || !target.map_or(true, |expected| expected == named) { continue; }
 
             // Update the stored reward and keep `self.outcome_index` synchronized for votable targets.
-            let old_reward = outcome.reward;
+            let old_reward = consequence.reward;
             let new_reward = old_reward + reward;
-            outcome.reward = new_reward;
-            if named >= base_neuron_count {
-                continue;
-            }
+            consequence.reward = new_reward;
+            if named >= base_neuron_count { continue; }
             if let Some(index_data) = self.outcome_index.get_mut(&key) {
-                index_data.update_reward(outcome.target, &outcome.offset, old_reward, new_reward);
+                index_data.update_reward(consequence.target, &consequence.offset, old_reward, new_reward);
             }
         }
     }
 
-    /// Apply one `OutcomeWrite` (`Record` or `Share`) onto `self.history` and `self.outcome_index`.
-    fn apply_outcome_write(&mut self, write: OutcomeWrite) {
+    /// Apply one `ConsequenceWrite` (`Record` or `Share`) onto `self.history` and `self.outcome_index`.
+    fn apply_consequence_write(&mut self, write: ConsequenceWrite) {
 
         // Dispatch record vs. reward-share updates through dedicated helpers.
         match write {
-            OutcomeWrite::Record { observation_id, outcome } => {
-                self.record_single_outcome(observation_id, outcome);
+            ConsequenceWrite::Record { observation_id, consequence } => {
+                self.record_single_consequence(observation_id, consequence);
             }
-            OutcomeWrite::Share { observation_id, holder_phase, offset_t, frame, target, reward } => {
-                self.share_outcome_reward(observation_id, holder_phase, offset_t, frame, target, reward);
+            ConsequenceWrite::Share { observation_id, holder_phase, offset_t, frame, target, reward } => {
+                self.share_consequence_reward(observation_id, holder_phase, offset_t, frame, target, reward);
             }
         }
     }
 
-    /// Record apex outcomes and reward shares onto this neuron's live observations.
+    /// Record apex consequences and reward shares onto this neuron's live observations.
     /// A write whose observation has left `H` is dropped.
-    pub fn record_outcomes(&mut self, writes: Vec<OutcomeWrite>, base_neuron_count: NeuronId) {
+    pub fn record_consequences(&mut self, writes: Vec<ConsequenceWrite>, base_neuron_count: NeuronId) {
 
         // Record `base_neuron_count` and apply every queued write in arrival order.
         self.base_neuron_count = base_neuron_count;
         for write in writes {
-            self.apply_outcome_write(write);
+            self.apply_consequence_write(write);
         }
     }
 
-    /// Tally the outcomes recorded across the `H` observations at `holder_phase` and temporal offset
-    /// `offset_t`, one entry per target and full offset, directly from `self.outcome_index`.
-    pub fn tally_outcomes(&self, holder_phase: PhaseId, offset_t: i32) -> Vec<OutcomeTally> {
+    /// Summarize the consequences recorded across the `H` observations at `holder_phase` and temporal
+    /// offset `offset_t`, one entry per target and full offset, directly from `self.outcome_index`.
+    pub fn summarize_consequences(&self, holder_phase: PhaseId, offset_t: i32) -> Vec<ConsequenceSummary> {
         self.outcome_index
             .get(&(holder_phase, offset_t))
-            .map_or_else(Vec::new, |index_data| index_data.to_tallies(holder_phase))
+            .map_or_else(Vec::new, |index_data| index_data.to_summaries(holder_phase))
     }
 
-    /// Number of reward outcomes held across the `H` observations in O(1).
+    /// Number of recorded consequences held across the `H` observations in O(1).
     #[inline]
     pub fn count_outcomes(&self) -> usize {
         self.outcome_count
     }
 
-    /// Inspect helper for `describe_neurons` / debugging: observation count and every outcome tally.
-    pub fn inspect(&self) -> (usize, Vec<OutcomeTally>) {
+    /// Inspect helper for `describe_neurons` / debugging: observation count and every consequence summary.
+    pub fn inspect(&self) -> (usize, Vec<ConsequenceSummary>) {
 
-        let mut tallies: Vec<OutcomeTally> = Vec::new();
-        let mut slot_of: FxHashMap<(PhaseId, OutcomeTarget, Offset), usize> = FxHashMap::default();
+        // Aggregate all recorded consequences across `self.history` in deterministic order.
+        let mut summaries: Vec<ConsequenceSummary> = Vec::new();
+        let mut index_of: FxHashMap<(PhaseId, ConsequenceTarget, Offset), usize> = FxHashMap::default();
         for row in &self.history {
-            for o in &row.rewards {
-                let key = (o.holder_phase, o.target, o.offset.clone());
-                let at = *slot_of.entry(key).or_insert_with(|| {
-                    tallies.push(OutcomeTally {
-                        holder_phase: o.holder_phase,
-                        target: o.target,
-                        offset: o.offset.clone(),
-                        count: 0,
-                        total: 0.0,
-                        abs_total: 0.0,
-                    });
-                    tallies.len() - 1
-                });
-                let tally = &mut tallies[at];
-                tally.count += 1;
-                tally.total += o.reward;
-                tally.abs_total += o.reward.abs();
-            }
+            Self::accumulate_row_consequences(&row.rewards, &mut summaries, &mut index_of);
         }
-        tallies.sort_by(|a, b| {
+        summaries.sort_by(|a, b| {
             (a.holder_phase, a.target, &a.offset).cmp(&(b.holder_phase, b.target, &b.offset))
         });
-        (self.history.len(), tallies)
+        (self.history.len(), summaries)
+    }
+
+    /// Accumulate one observation row's recorded consequences into `summaries`.
+    fn accumulate_row_consequences(
+        rewards: &[Consequence],
+        summaries: &mut Vec<ConsequenceSummary>,
+        index_of: &mut FxHashMap<(PhaseId, ConsequenceTarget, Offset), usize>,
+    ) {
+
+        // Merge each consequence into its `(holder_phase, target, offset)` summary bucket.
+        for consequence in rewards {
+            let key = (consequence.holder_phase, consequence.target, consequence.offset.clone());
+            let at = *index_of.entry(key).or_insert_with(|| {
+                summaries.push(ConsequenceSummary {
+                    holder_phase: consequence.holder_phase,
+                    target: consequence.target,
+                    offset: consequence.offset.clone(),
+                    count: 0,
+                    total: 0.0,
+                    abs_total: 0.0,
+                });
+                summaries.len() - 1
+            });
+            let summary = &mut summaries[at];
+            summary.count += 1;
+            summary.total += consequence.reward;
+            summary.abs_total += consequence.reward.abs();
+        }
     }
 
     /// Check if any `Function` on this neuron already holds a relation matching `candidate` in either

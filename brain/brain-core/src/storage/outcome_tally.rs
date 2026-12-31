@@ -1,14 +1,14 @@
-/// Aggregated reward tally held by a neuron's `H` observations for one `(holder_phase, target, offset)`.
+/// Aggregated consequence summary held by a neuron's `H` observations for one `(holder_phase, target, offset)`.
 
 use crate::core::Offset;
-use crate::storage::OutcomeTarget;
+use crate::storage::ConsequenceTarget;
 use crate::types::PhaseId;
 
 /// What a neuron's `H` observations hold for one target at one `(holder_phase, offset)`.
 #[derive(Clone, Debug)]
-pub struct OutcomeTally {
+pub struct ConsequenceSummary {
     pub holder_phase: PhaseId,
-    pub target: OutcomeTarget,
+    pub target: ConsequenceTarget,
     pub offset: Offset,
     /// Number of recorded occurrences.
     pub count: u32,
@@ -18,7 +18,7 @@ pub struct OutcomeTally {
     pub abs_total: f64,
 }
 
-impl OutcomeTally {
+impl ConsequenceSummary {
     /// Mean reward across the recorded occurrences.
     #[inline]
     pub fn mean(&self) -> f64 {

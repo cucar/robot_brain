@@ -4,18 +4,15 @@ use rustc_hash::FxHashMap;
 
 use super::observation_batch::ObservationBatch;
 use crate::core::EdgeSnapshot;
-use crate::storage::PreScannedCandidate;
 use crate::types::*;
 
-/// Everything `recognize_frame` returns to `learn_frame`:
-/// - `observations`: coalesced `ObservationBatch` to flush in Learn Op 1
-/// - `used_by`: parent lists piggybacked from recognition Hop 1 (`get_edge_functions`)
-/// - `pre_scans`: `Leave`/`Cut-Split`/`Inline-Merge` local scans piggybacked from recognition Hop 2
+/// Pure perception output returned by `recognize_frame` to `remember_frame`:
+/// - `observations`: coalesced `ObservationBatch` to record into neuron histories
+/// - `used_by`: raw parent topology piggybacked from recognition Hop 1 (`get_edge_functions`)
 #[derive(Default)]
-pub(crate) struct RecognitionResult {
+pub(crate) struct RecognitionOutput {
     pub(crate) observations: ObservationBatch,
     pub(crate) used_by: FxHashMap<NeuronId, Vec<NeuronId>>,
-    pub(crate) pre_scans: FxHashMap<NeuronId, PreScannedCandidate>,
 }
 
 /// One brand-new base or Call observation staged in `ObservationBatch` until recognition finishes.

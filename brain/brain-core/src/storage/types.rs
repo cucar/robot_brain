@@ -1,20 +1,18 @@
 /// Plain data held by, or handed to, a neuron.
 
-use std::sync::Arc;
-
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::core::{EdgeSnapshot, Offset};
-use crate::dictionary::{Function, Relation};
-use crate::storage::OutcomeTarget;
+use crate::dictionary::Relation;
+use crate::storage::ConsequenceTarget;
 use crate::types::*;
 
-/// One apex outcome recorded on an `Observation` within the board window.
+/// One apex consequence recorded on an `Observation` within the board window.
 #[derive(Clone, Debug, PartialEq)]
-pub struct RewardOutcome {
+pub struct Consequence {
     /// Phase of the recording neuron at the stance point (`0` for base).
     pub holder_phase: PhaseId,
-    pub target: OutcomeTarget,
+    pub target: ConsequenceTarget,
     /// Signed offset from the stance position to the target (`1 <= offset_t <= T`).
     pub offset: Offset,
     /// Frame the target stood in, so a later reward share finds the occurrence it pays.
@@ -38,17 +36,17 @@ pub struct Observation {
     /// Calls only: inside relations of this neuron keyed by permanent local `RelationId` -> hit score (`1-err` / `0.0`).
     /// Multi-lap Calls append additional hit entries for the same `RelationId` as laps accumulate.
     pub inner: Vec<(RelationId, f32)>,
-    /// Apex outcomes observed on the frames after this activation, gated by the `future` policy.
-    pub rewards: Vec<RewardOutcome>,
+    /// Apex consequences observed on the frames after this activation, permitted by the `future` policy.
+    pub rewards: Vec<Consequence>,
 }
 
-/// One update to the reward outcomes of a live observation.
+/// One update to the recorded consequences of a live observation.
 #[derive(Clone, Debug)]
-pub enum OutcomeWrite {
+pub enum ConsequenceWrite {
     /// A new occurrence, carrying the reward share of the frame the target stood in.
-    Record { observation_id: ObservationId, outcome: RewardOutcome },
+    Record { observation_id: ObservationId, consequence: Consequence },
     /// An earlier-frame reward share, added into what the stance already recorded for `frame`.
-    /// `target` of `None` pays every outcome recorded there that names a neuron.
+    /// `target` of `None` pays every consequence recorded there that names a neuron.
     Share {
         observation_id: ObservationId,
         holder_phase: PhaseId,
@@ -104,9 +102,9 @@ pub enum RecognitionOp {
     },
 }
 
-/// One relation evaluated locally on its owning interneuron during Pass 1 (`Leave`) Hop 1.
+/// One relation evaluated locally on its owning interneuron as a `Leave` candidate during `Remember`.
 #[derive(Clone, Debug)]
-pub struct LeaveRelationCheck {
+pub struct LeaveCandidate {
     pub interneuron_id: NeuronId,
     pub relation_no: usize,
     pub relation: Relation,
@@ -115,10 +113,9 @@ pub struct LeaveRelationCheck {
     pub min_support: f32,
 }
 
-/// One open-thread interneuron (`K >= 3`) collected locally during Pass 2 (`Cut-Split`) Hop 1.
+/// One open-thread interneuron (`K >= 3`) collected locally as a `Cut-Split` candidate during `Remember`.
 #[derive(Clone, Debug)]
-pub struct CutSplitNeuronCheck {
-    pub candidate_offset: usize,
+pub struct SplitCandidate {
     pub interneuron_id: NeuronId,
     pub relations: Vec<Relation>,
     pub phases: Vec<PhaseId>,
@@ -126,7 +123,7 @@ pub struct CutSplitNeuronCheck {
     pub interior_misses: Vec<f32>,
 }
 
-/// One oriented support query routed to `relation.top_a` during consolidated `update_functions` Hop 2.
+/// One oriented co-occurrence query routed to `relation.top_a` during `Update::gather_evidence`.
 #[derive(Clone, Copy, Debug)]
 pub struct UpdateSupportQuery<'a> {
     pub query_id: usize,
@@ -139,24 +136,18 @@ pub struct UpdateSupportQuery<'a> {
     pub measure_uncovered: bool,
 }
 
-/// Piggybacked board-match refresh payload returned by a neuron write op.
-#[derive(Clone, Debug)]
-pub struct BoardMatchRefresh {
-    pub interneuron_id: NeuronId,
-    pub function: Option<Arc<Function>>,
-    pub matches: Vec<RelationMatch>,
-}
-
-/// Summary of function mutations, new allocations, and retirements from a `Thalamus` learning pass.
+/// Summary of function edits, new allocations, board matches, and retirements from `Update`.
 #[derive(Clone, Debug, Default)]
-pub struct UpdatePassEffects {
+pub struct FunctionEditEffects {
     pub mutated: Vec<NeuronId>,
     pub retired: Vec<NeuronId>,
     pub added: usize,
-    pub board_refreshes: Vec<BoardMatchRefresh>,
+    pub function_matches: Vec<FunctionMatches>,
+    pub inline_merges: Vec<InlineMergeEvent>,
+    pub extended_interneurons: Vec<NeuronId>,
 }
 
-/// Board-facing splice metadata emitted when `Thalamus` completes one `Inline-Merge`.
+/// Board-facing splice metadata emitted when `Update` completes one `Inline-Merge`.
 #[derive(Clone, Debug)]
 pub struct InlineMergeEvent {
     pub child_id: NeuronId,
@@ -165,7 +156,7 @@ pub struct InlineMergeEvent {
     pub child_to_parent_phase: FxHashMap<PhaseId, PhaseId>,
     pub tip_phase: PhaseId,
     pub mutated_higher_parents: Vec<NeuronId>,
-    pub board_refreshes: Vec<BoardMatchRefresh>,
+    pub function_matches: Vec<FunctionMatches>,
 }
 
 /// Summary of one `Thalamus::decommission_neurons` batch pass.
@@ -174,26 +165,26 @@ pub struct DecommissionOutcome {
     pub deferred: Vec<NeuronId>,
     pub decommissioned: usize,
     pub cascaded_retired: usize,
-    pub index_deltas: Vec<(NeuronId, Vec<IndexDelta>)>,
+    pub index_updates: Vec<(NeuronId, Vec<FunctionIndexUpdate>)>,
 }
 
-/// One historical scrub or stack-rewrite entry appended to `Thalamus.history_ledger` so neurons
-/// catch up lazily when next visited instead of broadcasting via `dispatch_living`.
+/// One lazy history rewrite entry appended to `Thalamus.history_ledger` so neurons catch up
+/// on their next visit without global broadcasts.
 #[derive(Clone, Debug)]
-pub enum HistoryMutation {
+pub enum HistoryRewrite {
     /// Scrub decommissioned neuron IDs from `history` (`covered_by`, `edges`, `absorbed`, `rewards`).
-    Forget {
+    DropDeadNeurons {
         dead_ids: FxHashSet<NeuronId>,
         dead_list: Vec<NeuronId>,
     },
-    /// Rewrite `Cut-Split` stack frames `(old_neuron_id, old_phase) -> (new_neuron_id, new_phase)`.
-    CutSplit {
-        old_neuron_id: NeuronId,
-        new_neuron_id: NeuronId,
+    /// Rewrite `Cut-Split` stack frames `(from_neuron, old_phase) -> (to_neuron, new_phase)`.
+    ReassignPhases {
+        from_neuron: NeuronId,
+        to_neuron: NeuronId,
         phase_map: FxHashMap<PhaseId, PhaseId>,
     },
-    /// Rewrite `Inline-Merge` stack frames and reward outcomes for `child -> parent`.
-    InlineMerge {
+    /// Rewrite `Inline-Merge` stack frames and consequence entries for `child_id -> parent_id`.
+    SpliceChildIntoParent {
         child_id: NeuronId,
         parent_id: NeuronId,
         parent_child_phase: PhaseId,
@@ -202,11 +193,11 @@ pub enum HistoryMutation {
     },
 }
 
-/// One reverse-index (`function_index` / `used_by`) update applied in batch via `Thalamus::dispatch`.
+/// One lookup-index (`function_index` / `used_by`) update applied in batch via `Thalamus::dispatch`.
 #[derive(Clone, Debug)]
-pub enum IndexDelta {
+pub enum FunctionIndexUpdate {
     /// Remove all `function_index` and `used_by` entries referencing `interneuron_id`.
-    RemoveAll(NeuronId),
+    ClearFor(NeuronId),
     /// Register `(neighbor_id, offset) -> interneuron_id` in `function_index`.
     AddFunctionIndex {
         neighbor_id: NeuronId,
@@ -218,16 +209,4 @@ pub enum IndexDelta {
         interneuron_id: NeuronId,
         depth: u32,
     },
-}
-
-/// Local `Leave`, `Cut-Split`, and `Inline-Merge` scan snapshot pre-collected for one candidate
-/// interneuron during recognition Hop 2 (or synthesized structurally from `Board` before Learn Op 1).
-#[derive(Clone, Debug)]
-pub struct PreScannedCandidate {
-    pub leave_checks: Vec<LeaveRelationCheck>,
-    pub cut_split_check: Option<CutSplitNeuronCheck>,
-    pub inline_merge_parent: Option<NeuronId>,
-    /// True when this snapshot only carries structural relations (e.g. synthesized from `Board`),
-    /// so Learn Op 1 must refresh history-dependent fields (`worth`, `interior_misses`, `inline_merge`).
-    pub needs_local_refresh: bool,
 }

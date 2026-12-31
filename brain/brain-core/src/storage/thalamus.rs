@@ -2,7 +2,7 @@
 ///
 /// Owns:
 /// - `Region[R]` tree (all `Neuron`s, each interneuron owning its `Function`s, `function_index`, `used_by`,
-///   `history` of observations (neighborhoods and rewards), `edge_index`, and `relation_index`)
+///   `history` of observations (neighborhoods and consequences), `edge_index`, and `relation_index`)
 /// - `Registry`: fixed `NeuronFacts` (`kind`, `neuron_dimension`, `bucket`, `channel`, `alive`, `has_function`).
 
 use std::sync::atomic::{AtomicIsize, Ordering};
@@ -15,15 +15,16 @@ use super::region::Region;
 use crate::core::Offset;
 use crate::dictionary::{Function, Relation};
 use crate::storage::{
-    HistoryMutation, IndexDelta, Neuron, NeuronFacts, OutcomeTally, OutcomeWrite, Registry,
+    ConsequenceSummary, ConsequenceWrite, FunctionIndexUpdate, HistoryRewrite, Neuron, NeuronFacts, Registry,
 };
 use crate::types::*;
 
-/// Per-neuron payload executed in exact order inside the single fused `end_of_frame` op:
-/// `sync(pre_forget)` -> `record_outcomes` -> `sync(post_forget)` -> `apply_index_deltas` -> `tally_outcomes`.
+/// Per-neuron payload executed in exact order inside the single fused end-of-frame op:
+/// `sync(pre_decommission)` -> `record_consequences` -> `sync(post_decommission)` ->
+/// `apply_function_index_updates` -> `summarize_consequences`.
 struct EndOfFrameTask {
-    reward_writes: Vec<OutcomeWrite>,
-    index_deltas: Vec<IndexDelta>,
+    consequence_writes: Vec<ConsequenceWrite>,
+    index_updates: Vec<FunctionIndexUpdate>,
     infer_queries: Vec<(usize, PhaseId, i32)>,
 }
 
@@ -31,10 +32,10 @@ pub struct Thalamus {
     regions: Vec<Region>,
     pub registry: Registry,
     base_neuron_count: NeuronId,
-    /// Append-only history-mutation ledger (`Forget`, `CutSplit`, `InlineMerge`) replayed lazily by neurons.
-    history_ledger: Vec<HistoryMutation>,
-    /// Maintained count of reward outcomes across all living neurons (updated automatically by `dispatch`).
-    total_outcomes: usize,
+    /// Append-only lazy history-rewrite ledger (`DropDeadNeurons`, `ReassignPhases`, `SpliceChildIntoParent`).
+    history_ledger: Vec<HistoryRewrite>,
+    /// Maintained count of recorded consequences across all living neurons (updated automatically by `dispatch`).
+    total_consequences: usize,
 }
 
 impl Thalamus {
@@ -48,7 +49,7 @@ impl Thalamus {
             registry: Registry::default(),
             base_neuron_count: 0,
             history_ledger: Vec::new(),
-            total_outcomes: 0,
+            total_consequences: 0,
         }
     }
 
@@ -64,9 +65,9 @@ impl Thalamus {
         self.history_ledger.len()
     }
 
-    /// Append one lazy history mutation (`Forget`, `CutSplit`, `InlineMerge`) to `self.history_ledger`.
-    pub fn push_history_mutation(&mut self, mutation: HistoryMutation) {
-        self.history_ledger.push(mutation);
+    /// Append one lazy `HistoryRewrite` entry to `self.history_ledger`.
+    pub fn push_history_rewrite(&mut self, rewrite: HistoryRewrite) {
+        self.history_ledger.push(rewrite);
     }
 
     /// Route `neuron_id` to its owning region index.
@@ -103,7 +104,7 @@ impl Thalamus {
         neuron.id = id;
         neuron.set_base_neuron_count(self.base_neuron_count);
         neuron.set_synced_version(self.history_ledger.len());
-        self.total_outcomes += neuron.outcome_count;
+        self.total_consequences += neuron.outcome_count;
         let region_idx = self.route_neuron(id);
         self.regions[region_idx].insert_neuron(neuron);
         id
@@ -141,9 +142,9 @@ impl Thalamus {
         self.registry.count_functions()
     }
 
-    /// Reward outcomes held across every living neuron's observations in O(1).
+    /// Recorded consequences held across every living neuron's observations in O(1).
     pub fn count_outcomes(&self) -> usize {
-        self.total_outcomes
+        self.total_consequences
     }
 
     /// Fetch shared `Arc<Function>` handles for all living interneurons in `interneuron_ids` in one parallel op.
@@ -169,65 +170,79 @@ impl Thalamus {
     /// Rebuild derived `function_index` and `used_by` entries for every living interneuron via parallel dispatch.
     pub fn rebuild_all_interneuron_indexes(&mut self) {
 
-        // Read all living interneurons' functions in one op, emit deltas, and apply them in one op.
+        // Read all living interneurons' functions in one op, emit updates, and apply them in one op.
         let tasks: Vec<(NeuronId, ())> = self.living_interneurons().into_iter().map(|id| (id, ())).collect();
         let definitions = self.dispatch(tasks, |neuron, _| (neuron.id, neuron.function.clone()));
-        let mut raw_deltas = Vec::new();
+        let mut raw_updates = Vec::new();
         for (interneuron_id, definition) in definitions {
             if let Some(function) = definition.as_ref() {
-                Self::append_function_index_deltas(interneuron_id, &[], Some(function), &mut raw_deltas);
+                Self::append_function_index_updates(interneuron_id, &[], Some(function), &mut raw_updates);
             }
         }
-        let grouped = self.group_index_deltas(raw_deltas);
-        self.apply_index_deltas(grouped);
+        let grouped = self.group_function_index_updates(raw_updates);
+        self.apply_function_index_updates(grouped);
     }
 
-    /// Append `RemoveAll`, `AddFunctionIndex`, and `AddUsedBy` index deltas for `interneuron_id`
+    /// Append `ClearFor`, `AddFunctionIndex`, and `AddUsedBy` updates for `interneuron_id`
     /// transitioning from `old_refs` to `new_def` into `out`.
-    pub fn append_function_index_deltas(
+    pub fn append_function_index_updates(
         interneuron_id: NeuronId,
         old_refs: &[NeuronId],
         new_def: Option<&Function>,
-        out: &mut Vec<(NeuronId, IndexDelta)>,
+        out: &mut Vec<(NeuronId, FunctionIndexUpdate)>,
     ) {
 
         // Strip stale entries from every previously referenced neuron first.
         for &old_neuron_id in old_refs {
-            out.push((old_neuron_id, IndexDelta::RemoveAll(interneuron_id)));
+            out.push((old_neuron_id, FunctionIndexUpdate::ClearFor(interneuron_id)));
         }
         let Some(definition) = new_def else { return; };
 
         // Emit fresh `function_index` and `used_by` registrations for the surviving definition.
-        Self::append_function_edge_deltas(interneuron_id, definition, out);
-        Self::append_used_by_deltas(interneuron_id, definition, out);
+        Self::append_function_edge_updates(interneuron_id, definition, out);
+        Self::append_used_by_updates(interneuron_id, definition, out);
     }
 
-    /// Append bidirectional `AddFunctionIndex` deltas for every relation in `definition`.
-    fn append_function_edge_deltas(
+    /// Append bidirectional `AddFunctionIndex` updates for every relation in `definition`.
+    fn append_function_edge_updates(
         interneuron_id: NeuronId,
         definition: &Function,
-        out: &mut Vec<(NeuronId, IndexDelta)>,
+        out: &mut Vec<(NeuronId, FunctionIndexUpdate)>,
     ) {
 
         // Register both forward and reversed orientations on each relation's top neurons.
         for relation in &definition.relations {
             let a = relation.top_a().neuron_id;
             let b = relation.top_b().neuron_id;
-            out.push((a, IndexDelta::AddFunctionIndex { neighbor_id: b, offset: relation.offset.clone(), interneuron_id }));
-            out.push((b, IndexDelta::AddFunctionIndex { neighbor_id: a, offset: relation.offset.negated(), interneuron_id }));
+            out.push((
+                a,
+                FunctionIndexUpdate::AddFunctionIndex {
+                    neighbor_id: b,
+                    offset: relation.offset.clone(),
+                    interneuron_id,
+                },
+            ));
+            out.push((
+                b,
+                FunctionIndexUpdate::AddFunctionIndex {
+                    neighbor_id: a,
+                    offset: relation.offset.negated(),
+                    interneuron_id,
+                },
+            ));
         }
     }
 
-    /// Append deduplicated shallowest-depth `AddUsedBy` deltas for every neuron referenced by `definition`.
-    fn append_used_by_deltas(
+    /// Append deduplicated shallowest-depth `AddUsedBy` updates for every neuron referenced by `definition`.
+    fn append_used_by_updates(
         interneuron_id: NeuronId,
         definition: &Function,
-        out: &mut Vec<(NeuronId, IndexDelta)>,
+        out: &mut Vec<(NeuronId, FunctionIndexUpdate)>,
     ) {
 
-        // Group minimum stack depths across all referenced neurons and emit one delta per neuron.
+        // Group minimum stack depths across all referenced neurons and emit one update per neuron.
         for (neuron_id, depth) in Self::collect_used_by_refs(definition) {
-            out.push((neuron_id, IndexDelta::AddUsedBy { interneuron_id, depth }));
+            out.push((neuron_id, FunctionIndexUpdate::AddUsedBy { interneuron_id, depth }));
         }
     }
 
@@ -244,28 +259,31 @@ impl Thalamus {
         map.into_iter().collect()
     }
 
-    /// Group flat `(target_neuron_id, IndexDelta)` pairs into per-neuron ordered buckets for one `dispatch` op.
-    pub fn group_index_deltas(&self, raw: Vec<(NeuronId, IndexDelta)>) -> Vec<(NeuronId, Vec<IndexDelta>)> {
+    /// Group flat `(target_neuron_id, FunctionIndexUpdate)` pairs into per-neuron ordered buckets for one op.
+    pub fn group_function_index_updates(
+        &self,
+        raw: Vec<(NeuronId, FunctionIndexUpdate)>,
+    ) -> Vec<(NeuronId, Vec<FunctionIndexUpdate>)> {
 
-        // Bucket deltas by owning living neuron preserving arrival order (`RemoveAll` before `Add*`).
-        let mut grouped: Vec<(NeuronId, Vec<IndexDelta>)> = Vec::new();
+        // Bucket updates by owning living neuron preserving arrival order (`ClearFor` before `Add*`).
+        let mut grouped: Vec<(NeuronId, Vec<FunctionIndexUpdate>)> = Vec::new();
         let mut index_of: FxHashMap<NeuronId, usize> = FxHashMap::default();
-        for (target_id, delta) in raw {
+        for (target_id, update) in raw {
             if !self.registry.is_alive(target_id) { continue; }
             if let Some(&pos) = index_of.get(&target_id) {
-                grouped[pos].1.push(delta);
+                grouped[pos].1.push(update);
                 continue;
             }
             index_of.insert(target_id, grouped.len());
-            grouped.push((target_id, vec![delta]));
+            grouped.push((target_id, vec![update]));
         }
         grouped
     }
 
-    /// Apply grouped `(target_neuron_id, Vec<IndexDelta>)` updates across columns in one parallel `dispatch` op.
-    pub fn apply_index_deltas(&mut self, deltas: Vec<(NeuronId, Vec<IndexDelta>)>) {
-        if deltas.is_empty() { return; }
-        self.dispatch(deltas, |neuron, neuron_deltas| neuron.apply_index_deltas(neuron_deltas));
+    /// Apply grouped `(target_neuron_id, Vec<FunctionIndexUpdate>)` updates across columns in one parallel op.
+    pub fn apply_function_index_updates(&mut self, updates: Vec<(NeuronId, Vec<FunctionIndexUpdate>)>) {
+        if updates.is_empty() { return; }
+        self.dispatch(updates, |neuron, neuron_updates| neuron.apply_function_index_updates(neuron_updates));
     }
 
     /// Measure historical relation support across `top_a` and `top_b` for a batch of
@@ -300,8 +318,18 @@ impl Thalamus {
         let mut tasks: Vec<(NeuronId, Vec<(usize, &'a Relation, Option<NeuronId>, Option<f32>)>)> = Vec::new();
         let mut index_of: FxHashMap<NeuronId, usize> = FxHashMap::default();
         for (query_id, &(relation, owner_id, stop_at)) in queries.iter().enumerate() {
-            self.push_owner_support_query(relation.top_a().neuron_id, (query_id, relation, owner_id, stop_at), &mut tasks, &mut index_of);
-            self.push_owner_support_query(relation.top_b().neuron_id, (query_id, &reversed[query_id], owner_id, stop_at), &mut tasks, &mut index_of);
+            self.push_owner_support_query(
+                relation.top_a().neuron_id,
+                (query_id, relation, owner_id, stop_at),
+                &mut tasks,
+                &mut index_of,
+            );
+            self.push_owner_support_query(
+                relation.top_b().neuron_id,
+                (query_id, &reversed[query_id], owner_id, stop_at),
+                &mut tasks,
+                &mut index_of,
+            );
         }
         tasks
     }
@@ -392,93 +420,93 @@ impl Thalamus {
         }
     }
 
-    // ── Fused end-of-frame op (Rewards + Forget + Decommission deltas + Infer) ──
+    // ── Fused end-of-frame op (Credit + Decommission rewrites/updates + Infer) ──
 
-    /// Execute `Rewards` (at `pre_forget_version`), lazy `Forget` catch-up (`post_forget_version`),
-    /// `Decommission` parent `index_deltas`, and `Infer` `tally_outcomes` in one parallel op.
+    /// Execute Credit (`pre_decommission_version`), lazy `DropDeadNeurons` catch-up (`post_decommission_version`),
+    /// Decommission `FunctionIndexUpdate`s, and Infer `summarize_consequences` in one parallel op.
     pub fn execute_end_of_frame_op(
         &mut self,
-        reward_tasks: Vec<(NeuronId, Vec<OutcomeWrite>)>,
-        pre_forget_version: usize,
-        decommission_deltas: Vec<(NeuronId, Vec<IndexDelta>)>,
+        consequence_tasks: Vec<(NeuronId, Vec<ConsequenceWrite>)>,
+        pre_decommission_version: usize,
+        decommission_updates: Vec<(NeuronId, Vec<FunctionIndexUpdate>)>,
         infer_reads: Vec<(NeuronId, (PhaseId, i32))>,
-    ) -> Vec<Vec<OutcomeTally>> {
+    ) -> Vec<Vec<ConsequenceSummary>> {
 
-        // Bucket reward writes, decommission deltas, and inference queries per living neuron.
+        // Bucket consequence writes, decommission index updates, and inference queries per living neuron.
         let infer_count = infer_reads.len();
-        let tasks = self.group_end_of_frame_tasks(reward_tasks, decommission_deltas, infer_reads);
+        let tasks = self.group_end_of_frame_tasks(consequence_tasks, decommission_updates, infer_reads);
         if tasks.is_empty() { return vec![Vec::new(); infer_count]; }
 
-        // Run all four end-of-frame actions per neuron in exact order while tracking `outcome_count` deltas.
+        // Run all four end-of-frame actions per neuron in exact order while tracking consequence-count deltas.
         let ledger = &self.history_ledger;
-        let post_forget_version = ledger.len();
+        let post_decommission_version = ledger.len();
         let base_neuron_count = self.base_neuron_count;
-        let outcome_delta = AtomicIsize::new(0);
+        let count_delta = AtomicIsize::new(0);
         let batches = Self::run_regions_dispatch(&mut self.regions, tasks.len(), tasks, &|neuron, task| {
             Self::run_end_of_frame_neuron_task(
                 neuron,
                 task,
                 ledger,
-                pre_forget_version,
-                post_forget_version,
+                pre_decommission_version,
+                post_decommission_version,
                 base_neuron_count,
-                &outcome_delta,
+                &count_delta,
             )
         });
-        self.adjust_total_outcomes(outcome_delta.into_inner());
-        Self::scatter_infer_tallies(infer_count, batches)
+        self.adjust_total_consequences(count_delta.into_inner());
+        Self::scatter_infer_summaries(infer_count, batches)
     }
 
-    /// Bucket reward writes, decommission parent deltas, and inference reads per living `NeuronId`.
+    /// Bucket consequence writes, decommission index updates, and inference reads per living `NeuronId`.
     fn group_end_of_frame_tasks(
         &self,
-        reward_tasks: Vec<(NeuronId, Vec<OutcomeWrite>)>,
-        decommission_deltas: Vec<(NeuronId, Vec<IndexDelta>)>,
+        consequence_tasks: Vec<(NeuronId, Vec<ConsequenceWrite>)>,
+        decommission_updates: Vec<(NeuronId, Vec<FunctionIndexUpdate>)>,
         infer_reads: Vec<(NeuronId, (PhaseId, i32))>,
     ) -> Vec<(NeuronId, EndOfFrameTask)> {
 
-        // Seed buckets from reward tasks, then attach decommission deltas and inference queries.
+        // Seed buckets from consequence tasks, then attach decommission index updates and inference queries.
         let mut tasks: Vec<(NeuronId, EndOfFrameTask)> = Vec::new();
         let mut index_of: FxHashMap<NeuronId, usize> = FxHashMap::default();
-        self.attach_end_of_frame_rewards(reward_tasks, &mut tasks, &mut index_of);
-        self.attach_end_of_frame_deltas(decommission_deltas, &mut tasks, &mut index_of);
+        self.attach_end_of_frame_consequences(consequence_tasks, &mut tasks, &mut index_of);
+        self.attach_end_of_frame_index_updates(decommission_updates, &mut tasks, &mut index_of);
         self.attach_end_of_frame_infers(infer_reads, &mut tasks, &mut index_of);
         tasks
     }
 
-    /// Attach reward outcome writes onto living neuron buckets for `execute_end_of_frame_op`.
-    fn attach_end_of_frame_rewards(
+    /// Attach consequence writes onto living neuron buckets for `execute_end_of_frame_op`.
+    fn attach_end_of_frame_consequences(
         &self,
-        reward_tasks: Vec<(NeuronId, Vec<OutcomeWrite>)>,
+        consequence_tasks: Vec<(NeuronId, Vec<ConsequenceWrite>)>,
         tasks: &mut Vec<(NeuronId, EndOfFrameTask)>,
         index_of: &mut FxHashMap<NeuronId, usize>,
     ) {
 
         // Skip neurons retired by this frame's decommissioning and store writes on living holders.
-        for (neuron_id, writes) in reward_tasks {
+        for (neuron_id, writes) in consequence_tasks {
             if writes.is_empty() || !self.registry.is_alive(neuron_id) { continue; }
             let bucket = Self::end_of_frame_bucket(neuron_id, tasks, index_of);
-            bucket.reward_writes.extend(writes);
+            bucket.consequence_writes.extend(writes);
         }
     }
 
-    /// Attach decommission parent index deltas onto living neuron buckets for `execute_end_of_frame_op`.
-    fn attach_end_of_frame_deltas(
+    /// Attach decommission parent index updates onto living neuron buckets for `execute_end_of_frame_op`.
+    fn attach_end_of_frame_index_updates(
         &self,
-        decommission_deltas: Vec<(NeuronId, Vec<IndexDelta>)>,
+        decommission_updates: Vec<(NeuronId, Vec<FunctionIndexUpdate>)>,
         tasks: &mut Vec<(NeuronId, EndOfFrameTask)>,
         index_of: &mut FxHashMap<NeuronId, usize>,
     ) {
 
-        // Append every surviving parent index delta onto its target neuron's bucket.
-        for (neuron_id, deltas) in decommission_deltas {
-            if deltas.is_empty() || !self.registry.is_alive(neuron_id) { continue; }
+        // Append every surviving parent index update onto its target neuron's bucket.
+        for (neuron_id, updates) in decommission_updates {
+            if updates.is_empty() || !self.registry.is_alive(neuron_id) { continue; }
             let bucket = Self::end_of_frame_bucket(neuron_id, tasks, index_of);
-            bucket.index_deltas.extend(deltas);
+            bucket.index_updates.extend(updates);
         }
     }
 
-    /// Attach inference tally queries onto living neuron buckets for `execute_end_of_frame_op`.
+    /// Attach inference consequence queries onto living neuron buckets for `execute_end_of_frame_op`.
     fn attach_end_of_frame_infers(
         &self,
         infer_reads: Vec<(NeuronId, (PhaseId, i32))>,
@@ -509,7 +537,11 @@ impl Thalamus {
                 index_of.insert(neuron_id, next);
                 tasks.push((
                     neuron_id,
-                    EndOfFrameTask { reward_writes: Vec::new(), index_deltas: Vec::new(), infer_queries: Vec::new() },
+                    EndOfFrameTask {
+                        consequence_writes: Vec::new(),
+                        index_updates: Vec::new(),
+                        infer_queries: Vec::new(),
+                    },
                 ));
                 next
             }
@@ -517,52 +549,53 @@ impl Thalamus {
         &mut tasks[pos].1
     }
 
-    /// Execute one neuron's fused end-of-frame work: sync to `pre_forget_version`, apply reward writes,
-    /// sync to `post_forget_version`, apply decommission index deltas, and evaluate inference tallies.
+    /// Execute one neuron's fused end-of-frame work: sync to `pre_decommission_version`, apply
+    /// consequence writes, sync to `post_decommission_version`, apply decommission index updates,
+    /// and read inference consequence summaries.
     fn run_end_of_frame_neuron_task(
         neuron: &mut Neuron,
         task: EndOfFrameTask,
-        ledger: &[HistoryMutation],
-        pre_forget_version: usize,
-        post_forget_version: usize,
+        ledger: &[HistoryRewrite],
+        pre_decommission_version: usize,
+        post_decommission_version: usize,
         base_neuron_count: NeuronId,
-        outcome_delta: &AtomicIsize,
-    ) -> Vec<(usize, Vec<OutcomeTally>)> {
+        count_delta: &AtomicIsize,
+    ) -> Vec<(usize, Vec<ConsequenceSummary>)> {
 
-        // Apply reward writes before this frame's `Forget`, then replay `Forget` and parent index deltas.
+        // Apply consequence writes before this frame's `DropDeadNeurons`, then replay rewrites and index updates.
         let before = neuron.outcome_count;
-        neuron.sync_history_ledger(ledger, pre_forget_version);
-        if !task.reward_writes.is_empty() {
-            neuron.record_outcomes(task.reward_writes, base_neuron_count);
+        neuron.sync_history_ledger(ledger, pre_decommission_version);
+        if !task.consequence_writes.is_empty() {
+            neuron.record_consequences(task.consequence_writes, base_neuron_count);
         }
-        neuron.sync_history_ledger(ledger, post_forget_version);
-        if !task.index_deltas.is_empty() {
-            neuron.apply_index_deltas(task.index_deltas);
+        neuron.sync_history_ledger(ledger, post_decommission_version);
+        if !task.index_updates.is_empty() {
+            neuron.apply_function_index_updates(task.index_updates);
         }
 
-        // Tally inference outcomes on the scrubbed history and report any net `outcome_count` change.
-        let tallies = task
+        // Read inference consequence summaries on the scrubbed history and report any net count change.
+        let summaries = task
             .infer_queries
             .into_iter()
-            .map(|(query_index, phase, offset_t)| (query_index, neuron.tally_outcomes(phase, offset_t)))
+            .map(|(query_index, phase, offset_t)| (query_index, neuron.summarize_consequences(phase, offset_t)))
             .collect();
         let delta = neuron.outcome_count as isize - before as isize;
         if delta != 0 {
-            outcome_delta.fetch_add(delta, Ordering::Relaxed);
+            count_delta.fetch_add(delta, Ordering::Relaxed);
         }
-        tallies
+        summaries
     }
 
-    /// Scatter per-neuron `(query_index, tallies)` batches back into `infer_reads` input order.
-    fn scatter_infer_tallies(
+    /// Scatter per-neuron `(query_index, summaries)` batches back into `infer_reads` input order.
+    fn scatter_infer_summaries(
         infer_count: usize,
-        batches: Vec<Vec<(usize, Vec<OutcomeTally>)>>,
-    ) -> Vec<Vec<OutcomeTally>> {
+        batches: Vec<Vec<(usize, Vec<ConsequenceSummary>)>>,
+    ) -> Vec<Vec<ConsequenceSummary>> {
 
-        // Place each query's tally list into its original reader index.
+        // Place each query's consequence summaries into its original reader index.
         let mut out = vec![Vec::new(); infer_count];
-        for (query_index, tallies) in batches.into_iter().flatten() {
-            out[query_index] = tallies;
+        for (query_index, summaries) in batches.into_iter().flatten() {
+            out[query_index] = summaries;
         }
         out
     }
@@ -570,7 +603,7 @@ impl Thalamus {
     // ── Parallel Rayon batch dispatch ───────────────────────────────────────
 
     /// Route `(neuron_id, task)` items to their owning `Region -> Column` in parallel, lazily syncing
-    /// each visited neuron against `self.history_ledger` and tracking any `outcome_count` delta automatically.
+    /// each visited neuron against `self.history_ledger` and tracking any consequence-count delta automatically.
     pub fn dispatch<T: Send, R: Send>(
         &mut self,
         tasks: Vec<(NeuronId, T)>,
@@ -581,7 +614,7 @@ impl Thalamus {
     }
 
     /// Route `(neuron_id, task)` items to their owning `Region -> Column` in parallel, lazily syncing
-    /// each visited neuron up to `target_version` before executing `op` and tracking `outcome_count` deltas.
+    /// each visited neuron up to `target_version` before executing `op` and tracking count deltas.
     pub fn dispatch_until_version<T: Send, R: Send>(
         &mut self,
         tasks: Vec<(NeuronId, T)>,
@@ -593,36 +626,36 @@ impl Thalamus {
         let count = tasks.len();
         if count == 0 { return Vec::new(); }
 
-        // Wrap `op` with automatic lazy history-ledger catch-up and relaxed `outcome_count` delta tracking.
+        // Wrap `op` with automatic lazy history-ledger catch-up and relaxed count delta tracking.
         let ledger = &self.history_ledger;
-        let outcome_delta = AtomicIsize::new(0);
+        let count_delta = AtomicIsize::new(0);
         let wrapped = |neuron: &mut Neuron, task: T| {
-            Self::run_synced_neuron_op(neuron, task, ledger, target_version, &outcome_delta, &op)
+            Self::run_synced_neuron_op(neuron, task, ledger, target_version, &count_delta, &op)
         };
 
         // Run sequentially on 1x1, fan out across columns on 1xC, or fan out across regions and columns on RxC.
         let results = Self::run_regions_dispatch(&mut self.regions, count, tasks, &wrapped);
-        self.adjust_total_outcomes(outcome_delta.into_inner());
+        self.adjust_total_consequences(count_delta.into_inner());
         results
     }
 
-    /// Sync `neuron` to `target_version`, execute `op`, and accumulate its `outcome_count` delta.
+    /// Sync `neuron` to `target_version`, execute `op`, and accumulate its consequence-count delta.
     fn run_synced_neuron_op<T, R>(
         neuron: &mut Neuron,
         task: T,
-        ledger: &[HistoryMutation],
+        ledger: &[HistoryRewrite],
         target_version: usize,
-        outcome_delta: &AtomicIsize,
+        count_delta: &AtomicIsize,
         op: &(impl Fn(&mut Neuron, T) -> R + Sync),
     ) -> R {
 
-        // Replay pending ledger entries, invoke `op`, and track net outcome count changes atomically.
+        // Replay pending ledger entries, invoke `op`, and track net consequence count changes atomically.
         let before = neuron.outcome_count;
         neuron.sync_history_ledger(ledger, target_version);
         let result = op(neuron, task);
         let delta = neuron.outcome_count as isize - before as isize;
         if delta != 0 {
-            outcome_delta.fetch_add(delta, Ordering::Relaxed);
+            count_delta.fetch_add(delta, Ordering::Relaxed);
         }
         result
     }
@@ -653,7 +686,9 @@ impl Thalamus {
         let nested: Vec<Vec<(usize, R)>> = regions
             .par_iter_mut()
             .zip(per_region.into_par_iter())
-            .map(|(region, region_tasks)| if region_tasks.is_empty() { Vec::new() } else { region.run(region_tasks, op) })
+            .map(|(region, region_tasks)| {
+                if region_tasks.is_empty() { Vec::new() } else { region.run(region_tasks, op) }
+            })
             .collect();
         Self::collect_indexed_results(count, nested.into_iter().flatten())
     }
@@ -699,29 +734,29 @@ impl Thalamus {
         ordered.into_iter().map(|entry| entry.expect("every task returns")).collect()
     }
 
-    /// Apply a signed outcome-count delta onto `self.total_outcomes`.
+    /// Apply a signed consequence-count delta onto `self.total_consequences`.
     #[inline]
-    fn adjust_total_outcomes(&mut self, delta: isize) {
+    fn adjust_total_consequences(&mut self, delta: isize) {
 
         // Add positive deltas and saturating-subtract negative deltas.
         if delta >= 0 {
-            self.total_outcomes += delta as usize;
+            self.total_consequences += delta as usize;
         }
         else {
-            self.total_outcomes = self.total_outcomes.saturating_sub((-delta) as usize);
+            self.total_consequences = self.total_consequences.saturating_sub((-delta) as usize);
         }
     }
 
     // ── Diagnostics & Backup ────────────────────────────────────────────────
 
-    /// Inspect observation counts, optional `Function`, and tallies for `ids` via parallel dispatch.
-    pub fn inspect_neurons(&mut self, ids: Vec<NeuronId>) -> Vec<(usize, Option<Function>, Vec<OutcomeTally>)> {
+    /// Inspect observation counts, optional `Function`, and consequence summaries for `ids` via parallel dispatch.
+    pub fn inspect_neurons(&mut self, ids: Vec<NeuronId>) -> Vec<(usize, Option<Function>, Vec<ConsequenceSummary>)> {
 
         // Read each neuron's inspection snapshot and current `Function` inside its owning column.
         let tasks = ids.into_iter().map(|id| (id, ())).collect();
         self.dispatch(tasks, |neuron, _| {
-            let (rows, tallies) = neuron.inspect();
-            (rows, neuron.function.clone(), tallies)
+            let (rows, summaries) = neuron.inspect();
+            (rows, neuron.function.clone(), summaries)
         })
     }
 
@@ -742,15 +777,18 @@ impl Thalamus {
         // Skip missing neurons and look up `(to_neuron_id, offset)` inside `from_neuron_id`'s owning column.
         if !self.registry.contains(from_neuron_id) { return None; }
         let mut results = self.dispatch(vec![(from_neuron_id, ())], |neuron, _| {
-            neuron.function_index.get(&(to_neuron_id, offset.clone())).and_then(|list| list.first().copied())
+            neuron
+                .function_index
+                .get(&(to_neuron_id, offset.clone()))
+                .and_then(|list| list.first().copied())
         });
         results.pop().flatten()
     }
 
-    /// Replay all pending `history_ledger` mutations onto every living neuron (used before backups).
+    /// Replay all pending `history_ledger` rewrites onto every living neuron (used before backups).
     pub fn flush_history_ledger(&mut self) {
 
-        // Skip when no lazy history mutations are queued, otherwise sync every living neuron in one op.
+        // Skip when no lazy history rewrites are queued, otherwise sync every living neuron in one op.
         if self.history_ledger.is_empty() { return; }
         let tasks: Vec<(NeuronId, ())> = self
             .registry
@@ -765,7 +803,7 @@ impl Thalamus {
     /// history-ledger entries on each cloned neuron across all regions and columns.
     pub fn export_all_neurons(&self) -> Vec<Neuron> {
 
-        // Clone each neuron directly from its routed region and replay pending ledger mutations on the copy.
+        // Clone each neuron directly from its routed region and replay pending ledger rewrites on the copy.
         let target_version = self.history_ledger.len();
         (0..self.registry.len() as NeuronId)
             .filter_map(|id| {
@@ -789,9 +827,9 @@ impl Thalamus {
             .max()
             .unwrap_or(0);
         self.history_ledger.clear();
-        self.total_outcomes = 0;
+        self.total_consequences = 0;
 
-        // Rebuild each restored neuron's indexes, sync `has_function` & `total_outcomes`, and route to its region.
+        // Rebuild each restored neuron's indexes, sync `has_function` & `total_consequences`, and route to its region.
         for mut neuron in neurons {
             if let Some(fact) = facts.get_mut(neuron.id as usize) {
                 fact.has_function = neuron.alive && neuron.function.is_some();
@@ -800,7 +838,7 @@ impl Thalamus {
             neuron.set_synced_version(0);
             neuron.rebuild_indexes();
             if neuron.alive {
-                self.total_outcomes += neuron.outcome_count;
+                self.total_consequences += neuron.outcome_count;
             }
             let region_index = self.route_neuron(neuron.id);
             self.regions[region_index].insert_neuron(neuron);

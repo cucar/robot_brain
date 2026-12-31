@@ -1,17 +1,17 @@
 /// Decommissioning & parent scrubbing executed inside `Thalamus` in wave-batched parallel ops
-/// with zero direct neuron access and zero `dispatch_living` broadcasts (appends `HistoryMutation::Forget`).
+/// with zero direct neuron access and zero broadcasts (appends `HistoryRewrite::DropDeadNeurons`).
 
 use rustc_hash::FxHashSet;
 
 use super::thalamus::Thalamus;
 use crate::dictionary::Function;
-use crate::storage::{DecommissionOutcome, HistoryMutation, IndexDelta};
+use crate::storage::{DecommissionOutcome, FunctionIndexUpdate, HistoryRewrite};
 use crate::types::*;
 
 impl Thalamus {
     /// Decommission every queued interneuron in `pending` that has no remaining `Function` and no
     /// standing activation in `board_active_neuron_ids`, scrubbing `used_by` parents in parallel waves
-    /// and appending `HistoryMutation::Forget` to `self.history_ledger` for lazy history cleanup.
+    /// and appending `HistoryRewrite::DropDeadNeurons` to `self.history_ledger` for lazy history cleanup.
     pub fn decommission_neurons(
         &mut self,
         pending: Vec<NeuronId>,
@@ -24,7 +24,7 @@ impl Thalamus {
         let mut ready = self.partition_pending_decommissions(pending, board_active_neuron_ids, &mut seen_pending, &mut outcome.deferred);
         let mut newly_dead: FxHashSet<NeuronId> = FxHashSet::default();
         let mut newly_dead_list: Vec<NeuronId> = Vec::new();
-        let mut raw_index_deltas: Vec<(NeuronId, IndexDelta)> = Vec::new();
+        let mut raw_index_updates: Vec<(NeuronId, FunctionIndexUpdate)> = Vec::new();
 
         // Run targeted retire + parent-scrub waves until no further parents cascade to empty.
         while !ready.is_empty() {
@@ -35,15 +35,18 @@ impl Thalamus {
                 &newly_dead,
                 board_active_neuron_ids,
                 &mut seen_pending,
-                &mut raw_index_deltas,
+                &mut raw_index_updates,
                 &mut outcome,
             );
         }
 
-        // Return grouped index deltas for the fused end-of-frame op and append `Forget` to the lazy ledger.
-        outcome.index_deltas = self.group_index_deltas(raw_index_deltas);
+        // Return grouped index updates for the fused end-of-frame op and append `DropDeadNeurons` to the ledger.
+        outcome.index_updates = self.group_function_index_updates(raw_index_updates);
         if !newly_dead.is_empty() {
-            self.push_history_mutation(HistoryMutation::Forget { dead_ids: newly_dead, dead_list: newly_dead_list });
+            self.push_history_rewrite(HistoryRewrite::DropDeadNeurons {
+                dead_ids: newly_dead,
+                dead_list: newly_dead_list,
+            });
         }
         outcome
     }
@@ -108,14 +111,14 @@ impl Thalamus {
     }
 
     /// Op 2 of a decommission wave: scrub `newly_dead` from every `parent` in parallel, collect index
-    /// deltas, and return any newly emptied parents ready to retire in the next wave.
+    /// updates, and return any newly emptied parents ready to retire in the next wave.
     fn scrub_decommission_parents(
         &mut self,
         parents: Vec<NeuronId>,
         newly_dead: &FxHashSet<NeuronId>,
         board_active_neuron_ids: &FxHashSet<NeuronId>,
         seen_pending: &mut FxHashSet<NeuronId>,
-        raw_index_deltas: &mut Vec<(NeuronId, IndexDelta)>,
+        raw_index_updates: &mut Vec<(NeuronId, FunctionIndexUpdate)>,
         outcome: &mut DecommissionOutcome,
     ) -> Vec<NeuronId> {
 
@@ -129,26 +132,26 @@ impl Thalamus {
             results,
             board_active_neuron_ids,
             seen_pending,
-            raw_index_deltas,
+            raw_index_updates,
             outcome,
         )
     }
 
-    /// Record index deltas and cascaded retirements from parallel parent-scrub results.
+    /// Record index updates and cascaded retirements from parallel parent-scrub results.
     fn collect_scrubbed_parent_effects(
         &mut self,
         results: Vec<(NeuronId, bool, bool, Vec<NeuronId>, Option<Function>)>,
         board_active_neuron_ids: &FxHashSet<NeuronId>,
         seen_pending: &mut FxHashSet<NeuronId>,
-        raw_index_deltas: &mut Vec<(NeuronId, IndexDelta)>,
+        raw_index_updates: &mut Vec<(NeuronId, FunctionIndexUpdate)>,
         outcome: &mut DecommissionOutcome,
     ) -> Vec<NeuronId> {
 
-        // Emit index deltas for every changed parent and route emptied parents to the next wave or `deferred`.
+        // Emit index updates for every changed parent and route emptied parents to the next wave or `deferred`.
         let mut next_ready = Vec::new();
         for (parent_id, changed, became_empty, old_refs, surviving) in results {
             if !changed { continue; }
-            Self::append_function_index_deltas(parent_id, &old_refs, surviving.as_ref(), raw_index_deltas);
+            Self::append_function_index_updates(parent_id, &old_refs, surviving.as_ref(), raw_index_updates);
             if !became_empty { continue; }
             self.registry.set_has_function(parent_id, false);
             outcome.cascaded_retired += 1;

@@ -321,7 +321,7 @@ app. It is not part of the brain core; the brain has no DB dependency.
 
 Take a backup, push it through MySQL, pull it back out, and verify the rehydrated
 brain reproduces the exact same result. Uses the 3-stock sequence config (`KGC,GOLD,SPY`
-with `--volume`) — Episode 1 ends at `$61,292,105.38` net profit (`838` functions).
+with `--volume`) — Episode 1 ends at `$34,272,371.06` net profit (`891` functions).
 
 ```bash
 # 1. Run one episode and save the brain (and board context)
@@ -335,7 +335,7 @@ Remove-Item -Recurse -Force apps/stocks/jobs/test/backups/roundtrip
 node apps/db/export.js apps/stocks/jobs/test/backups/roundtrip
 
 # 4. Load the round-tripped backup and run another episode — produces the exact same
-#    result as loading directly from disk before MySQL ($533,271,989.05, 10269 trades, 1335 functions)
+#    result as loading directly from disk before MySQL ($517,648,747.26, 10375 trades, 1456 functions)
 node apps/stocks/jobs/test.js --symbols KGC,GOLD,SPY --volume --load-brain roundtrip --load-context roundtrip
 ```
 

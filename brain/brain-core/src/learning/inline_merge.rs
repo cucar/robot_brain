@@ -1,24 +1,23 @@
-/// Learning Update Pass 3 — Symmetric `Inline-Merge`:
+/// Thread `Inline-Merge` (single-edit-per-interneuron-per-frame selection and parallel commit):
 /// Collapses a redundant open-thread child whose entire `H` history is 100% covered by its sole
 /// top-level (`depth == 0`) parent into that parent, splicing definitions, histories, and live `Board` Calls.
 ///
-/// 100% column-dispatched with zero direct neuron access and zero `dispatch_living`:
+/// 100% column-dispatched with zero direct neuron access and zero broadcasts:
 /// - Op 1 (`fetch_inline_merge_reads`): reads `child_def`, `child_inners`, `parent_def`, and `used_by`
-///   for all Hop 1 candidate pairs in one parallel batch and validates them locally in candidate order.
-/// - Op 2 (`commit_inline_merge_op`): appends `HistoryMutation::InlineMerge` to `history_ledger`, then
-///   runs one targeted `dispatch` across `{parent, child} ∪ higher_parents ∪ index_delta_targets` to
-///   install `merged_def` + merge `child_inners` + match `board_edges` on `parent`, clear `child`,
-///   rewrite `higher_parents` + match `board_edges`, and apply `parent`/`child` `index_deltas`.
+///   for all unclaimed candidate pairs in one parallel batch and prepares non-overlapping merges.
+/// - Op 2 (`commit_prepared_inline_merge`): appends `HistoryRewrite::SpliceChildIntoParent` to
+///   `history_ledger`, then runs one targeted `dispatch` across `{parent, child} ∪ higher_parents ∪
+///   index_update_targets` to install `merged_def` + match `board_edges` on `parent`, clear `child`,
+///   rewrite `higher_parents` + match `board_edges`, and apply `FunctionIndexUpdate`s.
 
 use std::collections::VecDeque;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::types::{FunctionReview, PreparedInlineMerge};
 use crate::board::Edge;
 use crate::dictionary::{Function, Relation};
-use crate::storage::{
-    BoardMatchRefresh, HistoryMutation, IndexDelta, InlineMergeEvent, Neuron, Thalamus,
-};
+use crate::storage::{FunctionIndexUpdate, HistoryRewrite, InlineMergeEvent, Neuron, Thalamus};
 use crate::types::*;
 
 /// Per-neuron metadata read in Op 1 for validating and planning an `Inline-Merge`.
@@ -31,28 +30,12 @@ struct InlineMergeNeuronRead {
     child_inners: Vec<Vec<(RelationId, f32)>>,
 }
 
-/// Prepared `Inline-Merge` splice parameters ready to dispatch in Op 2.
-struct PreparedInlineMerge {
-    offset: usize,
-    child_id: NeuronId,
-    parent_id: NeuronId,
-    parent_child_phase: PhaseId,
-    child_to_parent_phase: FxHashMap<PhaseId, PhaseId>,
-    tip_phase: PhaseId,
-    merged_def: Function,
-    new_next_phase_id: PhaseId,
-    new_next_relation_id: RelationId,
-    remapped_child_inners: Vec<Vec<(RelationId, f32)>>,
-    higher_parents: Vec<NeuronId>,
-    raw_index_deltas: Vec<(NeuronId, IndexDelta)>,
-}
-
 /// Per-neuron task payload for Op 2 of `Inline-Merge`.
 struct InlineMergeCommitTask {
     install_parent: Option<(Function, PhaseId, RelationId, Vec<Vec<(RelationId, f32)>>)>,
     clear_child: bool,
     is_higher_parent: bool,
-    index_deltas: Vec<IndexDelta>,
+    index_updates: Vec<FunctionIndexUpdate>,
 }
 
 /// Per-neuron output from Op 2 of `Inline-Merge`.
@@ -61,97 +44,61 @@ struct InlineMergeCommitOutput {
     is_higher_parent_changed: bool,
     old_refs: Vec<NeuronId>,
     surviving_def: Option<Function>,
-    board_refresh: Option<BoardMatchRefresh>,
+    function_matches: Option<FunctionMatches>,
 }
 
 impl Thalamus {
-    /// Execute the first eligible `Inline-Merge` directly from Hop 1's precomputed
-    /// `(candidate_offset, child_id, parent_id)` list (0 ops when empty).
-    pub(crate) fn run_inline_merge_step_from_plan(
+    /// Select all non-overlapping valid `Inline-Merge` edits from `reviews`, reading candidate pairs
+    /// in 1 batched op only when at least one unclaimed `(child, parent)` pair exists, and claiming
+    /// every participating `child`, `parent`, and `higher_parent` ID.
+    pub(super) fn select_inline_merge_edits(
         &mut self,
-        precomputed: &[(usize, NeuronId, NeuronId)],
-        board_edges: &[&Edge],
-    ) -> Option<(usize, InlineMergeEvent)> {
-        if precomputed.is_empty() { return None; }
-        self.try_inline_merge_batch(precomputed, board_edges)
-    }
+        reviews: &[FunctionReview],
+        claimed: &mut FxHashSet<NeuronId>,
+    ) -> Vec<PreparedInlineMerge> {
 
-    /// Scan `candidates[start_cursor..]` in parallel for the next eligible `Inline-Merge`, applying
-    /// `Thalamus` updates and returning `(next_cursor, InlineMergeEvent)` for `Board` sync.
-    pub(crate) fn run_inline_merge_step(
-        &mut self,
-        candidates: &[NeuronId],
-        start_cursor: usize,
-        board_edges: &[&Edge],
-    ) -> Option<(usize, InlineMergeEvent)> {
-
-        // Filter `candidates[start_cursor..]` in parallel for children 100% covered by a sole parent.
-        let slice = candidates.get(start_cursor..)?;
-        let eligible = self.collect_inline_merge_candidates(slice);
-        if eligible.is_empty() { return None; }
-        let (local_next, event) = self.try_inline_merge_batch(&eligible, board_edges)?;
-        Some((start_cursor + local_next, event))
-    }
-
-    /// Dispatch `neuron.sole_inline_merge_parent()` across living `candidates` in parallel.
-    fn collect_inline_merge_candidates(&mut self, candidates: &[NeuronId]) -> Vec<(usize, NeuronId, NeuronId)> {
-
-        // Build one task per living candidate preserving its slice offset.
-        let tasks: Vec<(NeuronId, usize)> = candidates
+        // Gather all unclaimed `(child_id, parent_id)` pairs from `reviews`.
+        let pairs: Vec<(NeuronId, NeuronId)> = reviews
             .iter()
-            .enumerate()
-            .filter(|&(_, &child_id)| self.registry.is_alive(child_id))
-            .map(|(offset, &child_id)| (child_id, offset))
+            .filter_map(|review| {
+                let parent_id = review.merge_parent?;
+                let unclaimed = !claimed.contains(&review.interneuron_id) && !claimed.contains(&parent_id);
+                unclaimed.then_some((review.interneuron_id, parent_id))
+            })
             .collect();
-        self.dispatch(tasks, |neuron, offset| {
-            neuron
-                .sole_inline_merge_parent()
-                .map(|parent_id| (offset, neuron.id, parent_id))
-        })
-        .into_iter()
-        .flatten()
-        .collect()
-    }
+        if pairs.is_empty() { return Vec::new(); }
 
-    /// Fetch candidate child/parent metadata in Op 1, pick the first valid merge locally, and commit in Op 2.
-    fn try_inline_merge_batch(
-        &mut self,
-        candidates: &[(usize, NeuronId, NeuronId)],
-        board_edges: &[&Edge],
-    ) -> Option<(usize, InlineMergeEvent)> {
-
-        // Op 1: fetch definitions, counters, `used_by`, and child `inner` rows for all candidate pairs at once.
-        let reads = self.fetch_inline_merge_reads(candidates);
-        let prepared = self.select_first_valid_inline_merge(candidates, &reads)?;
-        let next_cursor = prepared.offset + 1;
-
-        // Op 2: record lazy ledger mutation and commit parent/child/higher-parent/index updates in one op.
-        let event = self.commit_prepared_inline_merge(prepared, board_edges);
-        Some((next_cursor, event))
+        // Read metadata for all candidate pairs in 1 op and validate non-overlapping splices in order.
+        let reads = self.fetch_inline_merge_reads(&pairs);
+        let mut prepared_list = Vec::new();
+        for (child_id, parent_id) in pairs {
+            if claimed.contains(&child_id) || claimed.contains(&parent_id) { continue; }
+            let Some(prepared) = self.prepare_inline_merge(child_id, parent_id, &reads) else { continue; };
+            if prepared.higher_parents.iter().any(|hp| claimed.contains(hp)) { continue; }
+            claimed.insert(prepared.child_id);
+            claimed.insert(prepared.parent_id);
+            claimed.extend(prepared.higher_parents.iter().copied());
+            prepared_list.push(prepared);
+        }
+        prepared_list
     }
 
     /// Op 1: read all unique candidate `child_id` and `parent_id` neurons in one parallel `dispatch` op.
-    fn fetch_inline_merge_reads(
-        &mut self,
-        candidates: &[(usize, NeuronId, NeuronId)],
-    ) -> FxHashMap<NeuronId, InlineMergeNeuronRead> {
+    fn fetch_inline_merge_reads(&mut self, pairs: &[(NeuronId, NeuronId)]) -> FxHashMap<NeuronId, InlineMergeNeuronRead> {
 
         // Deduplicate requested IDs, tracking whether each neuron acts as a child (needing `inner` history).
-        let tasks = self.build_inline_merge_read_tasks(candidates);
+        let tasks = self.build_inline_merge_read_tasks(pairs);
         let outputs = self.dispatch(tasks, |neuron, is_child| Self::read_inline_merge_neuron(neuron, is_child));
         outputs.into_iter().map(|read| (read.neuron_id, read)).collect()
     }
 
     /// Build deduplicated `(neuron_id, is_child)` read tasks for all living candidate pairs.
-    fn build_inline_merge_read_tasks(
-        &self,
-        candidates: &[(usize, NeuronId, NeuronId)],
-    ) -> Vec<(NeuronId, bool)> {
+    fn build_inline_merge_read_tasks(&self, pairs: &[(NeuronId, NeuronId)]) -> Vec<(NeuronId, bool)> {
 
         // Record every living child and parent ID once, flagging child IDs so they export `inner` records.
         let mut tasks: Vec<(NeuronId, bool)> = Vec::new();
         let mut index_of: FxHashMap<NeuronId, usize> = FxHashMap::default();
-        for &(_, child_id, parent_id) in candidates {
+        for &(child_id, parent_id) in pairs {
             self.enqueue_inline_read_target(child_id, true, &mut tasks, &mut index_of);
             self.enqueue_inline_read_target(parent_id, false, &mut tasks, &mut index_of);
         }
@@ -197,26 +144,9 @@ impl Thalamus {
         }
     }
 
-    /// Validate candidate pairs in ascending order against fetched `reads` and prepare the first valid merge.
-    fn select_first_valid_inline_merge(
-        &self,
-        candidates: &[(usize, NeuronId, NeuronId)],
-        reads: &FxHashMap<NeuronId, InlineMergeNeuronRead>,
-    ) -> Option<PreparedInlineMerge> {
-
-        // Return immediately on the first candidate pair whose parent splice is valid.
-        for &(offset, child_id, parent_id) in candidates {
-            if let Some(prepared) = self.prepare_inline_merge(offset, child_id, parent_id, reads) {
-                return Some(prepared);
-            }
-        }
-        None
-    }
-
-    /// Validate `(child_id, parent_id)` from `reads` and precompute `merged_def`, remaps, and `index_deltas`.
+    /// Validate `(child_id, parent_id)` from `reads` and precompute `merged_def`, remaps, and `FunctionIndexUpdate`s.
     fn prepare_inline_merge(
         &self,
-        offset: usize,
         child_id: NeuronId,
         parent_id: NeuronId,
         reads: &FxHashMap<NeuronId, InlineMergeNeuronRead>,
@@ -239,15 +169,14 @@ impl Thalamus {
         let merged_def = Self::splice_inline_def(parent_def, phase_number, &new_phases, &new_relations)?;
         let tip_phase = Self::inline_tip_phase(child_def, &child_to_parent_phase, parent_child_phase);
 
-        // Remap `child`'s `inner` records and precompute `parent` + `child` reverse index deltas.
+        // Remap `child`'s `inner` records and precompute `parent` + `child` lookup-index updates.
         let remapped_child_inners = Self::remap_child_inners(&child_read.child_inners, &child_to_parent_relation);
         let old_parent_refs: Vec<NeuronId> = parent_def.referenced_neurons().into_iter().map(|(id, _)| id).collect();
         let child_old_refs: Vec<NeuronId> = child_def.referenced_neurons().into_iter().map(|(id, _)| id).collect();
-        let mut raw_index_deltas = Vec::new();
-        Self::append_function_index_deltas(parent_id, &old_parent_refs, Some(&merged_def), &mut raw_index_deltas);
-        Self::append_function_index_deltas(child_id, &child_old_refs, None, &mut raw_index_deltas);
+        let mut raw_index_updates = Vec::new();
+        Self::append_function_index_updates(parent_id, &old_parent_refs, Some(&merged_def), &mut raw_index_updates);
+        Self::append_function_index_updates(child_id, &child_old_refs, None, &mut raw_index_updates);
         Some(PreparedInlineMerge {
-            offset,
             child_id,
             parent_id,
             parent_child_phase,
@@ -258,7 +187,7 @@ impl Thalamus {
             new_next_relation_id: next_relation_id,
             remapped_child_inners,
             higher_parents: parent_read.used_by_parents.clone(),
-            raw_index_deltas,
+            raw_index_updates,
         })
     }
 
@@ -498,23 +427,23 @@ impl Thalamus {
             .collect()
     }
 
-    /// Op 2: append `HistoryMutation::InlineMerge` to `history_ledger`, then dispatch one combined op
-    /// updating `parent`, clearing `child`, rewriting `higher_parents`, matching `board_edges`, and
-    /// applying `parent`/`child` `index_deltas`.
-    fn commit_prepared_inline_merge(
+    /// Op 2: append `HistoryRewrite::SpliceChildIntoParent` to `history_ledger`, then dispatch one
+    /// combined op updating `parent`, clearing `child`, rewriting `higher_parents`, matching `board_edges`,
+    /// and applying `parent`/`child` `FunctionIndexUpdate`s.
+    pub(super) fn commit_prepared_inline_merge(
         &mut self,
         prepared: PreparedInlineMerge,
         board_edges: &[&Edge],
     ) -> InlineMergeEvent {
 
-        // Mark `child_id` emptied in `Registry` and append lazy history rewrite (0 `dispatch_living`).
+        // Mark `child_id` emptied in `Registry` and append lazy history rewrite (0 broadcasts).
         let child_id = prepared.child_id;
         let parent_id = prepared.parent_id;
         let parent_child_phase = prepared.parent_child_phase;
         let child_to_parent_phase = prepared.child_to_parent_phase;
         let tip_phase = prepared.tip_phase;
         self.registry.set_has_function(child_id, false);
-        self.push_history_mutation(HistoryMutation::InlineMerge {
+        self.push_history_rewrite(HistoryRewrite::SpliceChildIntoParent {
             child_id,
             parent_id,
             parent_child_phase,
@@ -522,7 +451,7 @@ impl Thalamus {
             tip_phase,
         });
 
-        // Dispatch Op 2 across `{parent, child} ∪ higher_parents ∪ index_delta_targets`.
+        // Dispatch Op 2 across `{parent, child} ∪ higher_parents ∪ index_update_targets`.
         let tasks = self.build_inline_commit_tasks(
             parent_id,
             child_id,
@@ -533,7 +462,7 @@ impl Thalamus {
                 prepared.remapped_child_inners,
             ),
             &prepared.higher_parents,
-            prepared.raw_index_deltas,
+            prepared.raw_index_updates,
         );
         let outputs = self.dispatch(tasks, |neuron, task| {
             Self::run_inline_commit_task(
@@ -547,11 +476,11 @@ impl Thalamus {
             )
         });
 
-        // Collect higher-parent mutations, piggybacked board refreshes, and sync grandparent indexes if any mutated.
-        let (mutated_higher_parents, board_refreshes, higher_deltas) = Self::unpack_inline_commit_outputs(outputs);
-        if !higher_deltas.is_empty() {
-            let grouped = self.group_index_deltas(higher_deltas);
-            self.apply_index_deltas(grouped);
+        // Collect higher-parent mutations, piggybacked `FunctionMatches`, and sync grandparent indexes if any mutated.
+        let (mutated_higher_parents, function_matches, higher_updates) = Self::unpack_inline_commit_outputs(outputs);
+        if !higher_updates.is_empty() {
+            let grouped = self.group_function_index_updates(higher_updates);
+            self.apply_function_index_updates(grouped);
         }
         InlineMergeEvent {
             child_id,
@@ -560,22 +489,22 @@ impl Thalamus {
             child_to_parent_phase,
             tip_phase,
             mutated_higher_parents,
-            board_refreshes,
+            function_matches,
         }
     }
 
-    /// Merge `parent` install, `child` clear, `higher_parents` rewrite, and `index_deltas` into one task list.
+    /// Merge `parent` install, `child` clear, `higher_parents` rewrite, and `FunctionIndexUpdate`s into one task list.
     fn build_inline_commit_tasks(
         &self,
         parent_id: NeuronId,
         child_id: NeuronId,
         parent_payload: (Function, PhaseId, RelationId, Vec<Vec<(RelationId, f32)>>),
         higher_parents: &[NeuronId],
-        raw_deltas: Vec<(NeuronId, IndexDelta)>,
+        raw_updates: Vec<(NeuronId, FunctionIndexUpdate)>,
     ) -> Vec<(NeuronId, InlineMergeCommitTask)> {
 
-        // Seed buckets from grouped `index_deltas`, then attach parent, child, and higher-parent flags.
-        let (mut tasks, mut index_of) = self.seed_inline_commit_delta_buckets(raw_deltas);
+        // Seed buckets from grouped `index_updates`, then attach parent, child, and higher-parent flags.
+        let (mut tasks, mut index_of) = self.seed_inline_commit_index_buckets(raw_updates);
         self.get_or_insert_inline_commit_task(parent_id, &mut tasks, &mut index_of).install_parent =
             Some(parent_payload);
         self.get_or_insert_inline_commit_task(child_id, &mut tasks, &mut index_of).clear_child = true;
@@ -586,17 +515,17 @@ impl Thalamus {
         tasks
     }
 
-    /// Seed `InlineMergeCommitTask` buckets from grouped `raw_deltas`.
-    fn seed_inline_commit_delta_buckets(
+    /// Seed `InlineMergeCommitTask` buckets from grouped `raw_updates`.
+    fn seed_inline_commit_index_buckets(
         &self,
-        raw_deltas: Vec<(NeuronId, IndexDelta)>,
+        raw_updates: Vec<(NeuronId, FunctionIndexUpdate)>,
     ) -> (Vec<(NeuronId, InlineMergeCommitTask)>, FxHashMap<NeuronId, usize>) {
 
-        // Convert grouped deltas into initial per-neuron tasks indexed by `NeuronId`.
-        let grouped = self.group_index_deltas(raw_deltas);
+        // Convert grouped updates into initial per-neuron tasks indexed by `NeuronId`.
+        let grouped = self.group_function_index_updates(raw_updates);
         let mut tasks = Vec::with_capacity(grouped.len());
         let mut index_of = FxHashMap::default();
-        for (target_id, index_deltas) in grouped {
+        for (target_id, index_updates) in grouped {
             index_of.insert(target_id, tasks.len());
             tasks.push((
                 target_id,
@@ -604,7 +533,7 @@ impl Thalamus {
                     install_parent: None,
                     clear_child: false,
                     is_higher_parent: false,
-                    index_deltas,
+                    index_updates,
                 },
             ));
         }
@@ -632,7 +561,7 @@ impl Thalamus {
                     install_parent: None,
                     clear_child: false,
                     is_higher_parent: false,
-                    index_deltas: Vec::new(),
+                    index_updates: Vec::new(),
                 },
             ));
             new_pos
@@ -651,9 +580,9 @@ impl Thalamus {
         board_edges: &[&Edge],
     ) -> Option<InlineMergeCommitOutput> {
 
-        // Apply `index_deltas` first, then execute whichever role (`parent`, `child`, or `higher_parent`) applies.
-        if !task.index_deltas.is_empty() {
-            neuron.apply_index_deltas(task.index_deltas);
+        // Apply `index_updates` first, then execute whichever role (`parent`, `child`, or `higher_parent`) applies.
+        if !task.index_updates.is_empty() {
+            neuron.apply_function_index_updates(task.index_updates);
         }
         if task.clear_child {
             neuron.function = None;
@@ -708,7 +637,7 @@ impl Thalamus {
             is_higher_parent_changed: false,
             old_refs: Vec::new(),
             surviving_def: None,
-            board_refresh: Some(BoardMatchRefresh { interneuron_id: parent_neuron.id, function, matches }),
+            function_matches: Some(FunctionMatches { interneuron_id: parent_neuron.id, function, matches }),
         }
     }
 
@@ -742,32 +671,32 @@ impl Thalamus {
             is_higher_parent_changed: true,
             old_refs,
             surviving_def,
-            board_refresh: Some(BoardMatchRefresh { interneuron_id: higher_parent.id, function, matches }),
+            function_matches: Some(FunctionMatches { interneuron_id: higher_parent.id, function, matches }),
         })
     }
 
-    /// Unpack Op 2 outputs into `(mutated_higher_parents, board_refreshes, higher_deltas)`.
+    /// Unpack Op 2 outputs into `(mutated_higher_parents, function_matches, higher_updates)`.
     fn unpack_inline_commit_outputs(
         outputs: Vec<Option<InlineMergeCommitOutput>>,
-    ) -> (Vec<NeuronId>, Vec<BoardMatchRefresh>, Vec<(NeuronId, IndexDelta)>) {
+    ) -> (Vec<NeuronId>, Vec<FunctionMatches>, Vec<(NeuronId, FunctionIndexUpdate)>) {
 
-        // Collect board refreshes and emit index deltas for any higher parent whose `Function` changed.
+        // Collect board matches and emit index updates for any higher parent whose `Function` changed.
         let mut mutated_higher_parents = Vec::new();
-        let mut board_refreshes = Vec::new();
-        let mut higher_deltas = Vec::new();
+        let mut function_matches = Vec::new();
+        let mut higher_updates = Vec::new();
         for output in outputs.into_iter().flatten() {
-            if let Some(refresh) = output.board_refresh {
-                board_refreshes.push(refresh);
+            if let Some(board_matches) = output.function_matches {
+                function_matches.push(board_matches);
             }
             if !output.is_higher_parent_changed { continue; }
             mutated_higher_parents.push(output.neuron_id);
-            Self::append_function_index_deltas(
+            Self::append_function_index_updates(
                 output.neuron_id,
                 &output.old_refs,
                 output.surviving_def.as_ref(),
-                &mut higher_deltas,
+                &mut higher_updates,
             );
         }
-        (mutated_higher_parents, board_refreshes, higher_deltas)
+        (mutated_higher_parents, function_matches, higher_updates)
     }
 }

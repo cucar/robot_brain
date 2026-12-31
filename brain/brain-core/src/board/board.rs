@@ -562,8 +562,8 @@ impl Board {
     /// Returns the starting slice index of the newly appended matches inside `self.function_matches[id].matches`.
     pub fn store_function_matches(&mut self, mut batch: FunctionMatches) -> Option<usize> {
 
-        // Keep only matches whose edges are still active on the board, filtering in place.
-        if batch.matches.is_empty() { return None; }
+        // Keep only live-function matches whose edges are still active on the board, filtering in place.
+        if batch.function.is_none() || batch.matches.is_empty() { return None; }
         batch.matches.retain(|relation_match| self.edges.contains_key(&relation_match.edge_id));
         if batch.matches.is_empty() { return None; }
 

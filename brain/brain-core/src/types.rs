@@ -131,12 +131,13 @@ pub struct RelationMatch {
 }
 
 /// All full-stack `RelationMatch`es produced for a single interneuron in one batch or stored on `Board`.
+/// `function == None` signals that the interneuron's `Function` was emptied and its matches should be cleared.
 #[derive(Clone, Debug)]
 pub struct FunctionMatches {
     /// Function interneuron owning these matches.
     pub interneuron_id: NeuronId,
-    /// Shared `Function` definition of `interneuron_id`.
-    pub function: Arc<Function>,
+    /// Shared `Function` definition of `interneuron_id` (`None` when emptied).
+    pub function: Option<Arc<Function>>,
     /// Flat list of directed relation matches on active board edges.
     pub matches: Vec<RelationMatch>,
 }

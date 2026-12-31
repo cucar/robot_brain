@@ -2,7 +2,7 @@ use crate::brain::{Brain, Output};
 use crate::core::{Offset, Policy, Position};
 use crate::core::NeuronStack;
 use crate::dictionary::Relation;
-use crate::storage::OutcomeTarget;
+use crate::storage::ConsequenceTarget;
 use crate::types::*;
 
 fn activation_dimensions(t: i32, spatial: &[(&str, i32)]) -> Vec<ActivationDimension> {
@@ -690,7 +690,7 @@ fn test_votes_normalize_by_mean_magnitude_and_weigh_by_evidence() {
     let act0 = brain.find_base_neuron(act, 0);
     let act1 = brain.find_base_neuron(act, 1);
     let tally = |brain: &Brain, holder: NeuronId, target: NeuronId| {
-        let tallies = brain.thalamus.neuron(holder).unwrap().tally_outcomes(0, 1);
+        let tallies = brain.thalamus.neuron(holder).unwrap().summarize_consequences(0, 1);
         tallies.into_iter().find(|t| t.target.read_neuron() == Some(target)).map(|t| (t.count, t.total, t.abs_total))
     };
     assert_eq!(tally(&brain, a0, act0), Some((2, 8.0, 8.0)));
@@ -763,7 +763,7 @@ fn test_a_call_weighs_its_height_against_a_base_voter() {
     let q = brain.find_base_neuron(dim, letter_bucket('q'));
     let act1 = brain.find_base_neuron(act, 1);
     let read = |holder: NeuronId, holder_phase: PhaseId| -> (u32, f64, f64, u32) {
-        let tallies = brain.thalamus.neuron(holder).unwrap().tally_outcomes(holder_phase, 1);
+        let tallies = brain.thalamus.neuron(holder).unwrap().summarize_consequences(holder_phase, 1);
         let count: u32 = tallies.iter().map(|t| t.count).sum();
         let magnitude: f64 = tallies.iter().map(|t| t.abs_total).sum();
         let one = tallies.iter().find(|t| t.target.read_neuron() == Some(act1)).expect("action 1 was observed");
@@ -856,7 +856,7 @@ fn test_outcomes_record_across_the_window_and_unscoped_rewards_span_t() {
     // The event recorded what stood 1, 2 and 3 frames after it, and nothing past the window.
     let e0 = brain.find_base_neuron(ea, 0);
     let read = |offset_t: i32| -> Vec<(NeuronId, f64)> {
-        let tallies = brain.thalamus.neuron(e0).unwrap().tally_outcomes(0, offset_t);
+        let tallies = brain.thalamus.neuron(e0).unwrap().summarize_consequences(0, offset_t);
         tallies.into_iter().filter_map(|t| t.target.read_neuron().map(|n| (n, t.total))).collect()
     };
     // The span is T = 3: the frame of the reward takes 3 * 3/3, the frame before it 3 * 2/3.
@@ -962,20 +962,28 @@ fn test_inline_merge_rewrites_history_board_and_reward_phases() {
     let mut second_bead: PhaseId = 0;
     let mut recorded_before = 0usize;
     let mut merged = false;
+    let mut merged_bucket = 0u32;
     'laps: for lap in 16..40 {
         for bucket in [2, 3, 0, 1].into_iter().chain(fillers(lap)) {
             show(&mut brain, bucket);
             if brain.def_of(first).is_none() && brain.def_of(second).is_none() {
                 merged = true;
+                merged_bucket = bucket;
                 break 'laps;
             }
             let third = brain.get_dictionary_entries().into_iter().find(|e| e.interneuron_id != first && e.interneuron_id != second);
             let Some(third) = third else {
                 continue;
             };
-            assert_eq!(name_beads(&brain, third.interneuron_id), vec![first, second]);
+            let expected_phases = if brain.def_of(first).is_some() {
+                vec![first, second]
+            }
+            else {
+                vec![c, d, second]
+            };
+            assert_eq!(name_beads(&brain, third.interneuron_id), expected_phases);
             over = Some(third.interneuron_id);
-            second_bead = third.function.phases[1];
+            second_bead = *third.function.phases.back().unwrap();
 
             // Until the merge, a call of the third thread stands at the bead of the second, and records there.
             let n = brain.thalamus.neuron(third.interneuron_id).unwrap();
@@ -1009,19 +1017,23 @@ fn test_inline_merge_rewrites_history_board_and_reward_phases() {
             assert!(o.rewards.iter().all(|r| r.target.read_neuron().map_or(true, |n| !is_spliced(n))));
         }
     }
-    for base in [a, b, c, d] {
-        let n = brain.thalamus.neuron(base).unwrap();
-        assert_eq!(n.history.back().unwrap().covered_by, Some(over), "base neuron #{}", base);
-    }
-
     // Rewards: what the third thread recorded at the bead of the second now stands at the bead of `b`.
     let n = brain.thalamus.neuron(over).unwrap();
     let held: Vec<PhaseId> = n.history.iter().flat_map(|o| o.rewards.iter().map(|r| r.holder_phase)).collect();
     assert!(held.len() >= recorded_before, "no outcome was dropped by the merge");
     assert!(held.iter().all(|&phase| phase == tip_phase), "holder phases {:?}, tip {}", held, tip_phase);
     assert!(n.history.iter().all(|o| o.phase == tip_phase));
-    assert!(!n.tally_outcomes(tip_phase, 1).is_empty(), "the merged thread votes with what it recorded before");
-    assert!(n.tally_outcomes(second_bead, 1).is_empty());
+    assert!(!n.summarize_consequences(tip_phase, 1).is_empty(), "the merged thread votes with what it recorded before");
+    assert!(n.summarize_consequences(second_bead, 1).is_empty());
+
+    // If the second splice fired mid-pattern on `a`, feed `b` to finish the lap before inspecting covers and Calls.
+    if merged_bucket == 0 {
+        show(&mut brain, 1);
+    }
+    for base in [a, b, c, d] {
+        let n = brain.thalamus.neuron(base).unwrap();
+        assert_eq!(n.history.back().unwrap().covered_by, Some(over), "base neuron #{}", base);
+    }
 
     // The board: no call of a spliced thread is left, and each live call of the third covers c, d, a, b itself.
     let board = brain.get_board();
@@ -1240,7 +1252,7 @@ fn show_rewarded_letter(brain: &mut Brain, dims: (NeuronDimensionId, NeuronDimen
 
 /// Helper: mean reward per action bucket that a neuron's observations hold at `(holder_phase, offset_t)`.
 fn read_action_means(brain: &Brain, act: NeuronDimensionId, holder: NeuronId, holder_phase: PhaseId, offset_t: i32) -> [Option<f64>; 2] {
-    let tallies = brain.thalamus.neuron(holder).unwrap().tally_outcomes(holder_phase, offset_t);
+    let tallies = brain.thalamus.neuron(holder).unwrap().summarize_consequences(holder_phase, offset_t);
     let mut means = [None, None];
     for bucket in 0..2u32 {
         let target = brain.find_base_neuron(act, bucket);
@@ -1323,7 +1335,7 @@ fn test_a_call_votes_across_unseen_frames_at_a_share_that_falls_with_its_gap() {
         assert_eq!((said.bucket, said.voters), (bucket, 1));
 
         // Its share is what its observations give the action, times 1 / (gap + 1).
-        let tallies = brain.thalamus.neuron(outer).unwrap().tally_outcomes(cover.phase_id, fno + 1 - cover.pos[0]);
+        let tallies = brain.thalamus.neuron(outer).unwrap().summarize_consequences(cover.phase_id, fno + 1 - cover.pos[0]);
         let seen: u32 = tallies.iter().map(|t| t.count).sum();
         let named = tallies.iter().find(|t| t.target.read_neuron() == Some(brain.find_base_neuron(act, bucket))).unwrap().count;
         let expected = named as f64 / seen as f64 / (gap + 1) as f64;
@@ -1373,9 +1385,9 @@ fn test_silence_is_recorded_and_outvotes_a_stale_action_only_under_the_nothing_p
         show(&mut brain, false, false);
 
         // What a go holds two frames on: the tap of the long stretch once, and under Nothing the silence four times.
-        let two_on: Vec<(OutcomeTarget, u32)> =
-            brain.thalamus.neuron(go).unwrap().tally_outcomes(0, 2).into_iter().map(|t| (t.target, t.count)).collect();
-        let silent = two_on.iter().find(|(target, _)| *target == OutcomeTarget::Silent(act)).map(|(_, count)| *count);
+        let two_on: Vec<(ConsequenceTarget, u32)> =
+            brain.thalamus.neuron(go).unwrap().summarize_consequences(0, 2).into_iter().map(|t| (t.target, t.count)).collect();
+        let silent = two_on.iter().find(|(target, _)| *target == ConsequenceTarget::Silent(act)).map(|(_, count)| *count);
         let tapped = two_on.iter().find(|(target, _)| target.read_neuron() == Some(tap)).map(|(_, count)| *count);
         assert_eq!(tapped, Some(1));
         match action {
@@ -1462,14 +1474,14 @@ fn test_a_call_that_expects_silence_silences_the_activations_under_it() {
         (call.phase_id, newest.covered_by.map(|s| s.activation_id) == Some(call.id))
     };
     assert!(covers_b);
-    let held: Vec<OutcomeTarget> =
-        brain.thalamus.neuron(function).unwrap().tally_outcomes(call_phase, 1).into_iter().map(|t| t.target).collect();
-    assert_eq!(held, vec![OutcomeTarget::Silent(act)]);
+    let held: Vec<ConsequenceTarget> =
+        brain.thalamus.neuron(function).unwrap().summarize_consequences(call_phase, 1).into_iter().map(|t| t.target).collect();
+    assert_eq!(held, vec![ConsequenceTarget::Silent(act)]);
 
     // The b holds a rewarded tap for the frame after, and more often than silence.
-    let of_b = brain.thalamus.neuron(b).unwrap().tally_outcomes(0, 1);
+    let of_b = brain.thalamus.neuron(b).unwrap().summarize_consequences(0, 1);
     let taps = of_b.iter().find(|t| t.target.read_neuron() == Some(tap)).map_or(0, |t| t.count);
-    let silences = of_b.iter().find(|t| t.target == OutcomeTarget::Silent(act)).map_or(0, |t| t.count);
+    let silences = of_b.iter().find(|t| t.target == ConsequenceTarget::Silent(act)).map_or(0, |t| t.count);
     assert!(taps > silences, "taps {taps}, silences {silences}");
 
     // The Call speaks in the action dimension, so the b and the a under it are silent: one voter, and nothing is output.

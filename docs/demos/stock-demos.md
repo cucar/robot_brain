@@ -89,9 +89,9 @@ inference SPY: right 204 of 239 | every bar right from cycle 13
 |---|---|---|---|---|
 | `--mode two --laps 10` (KGC, GLD) | KGC 101, GLD 100 | 118 each | never, never | 9 |
 | `--mode lap --laps 30` (A +1 −2 −3 +2 +3 −1, B +2 +1 −1 −3 +3 −2) | A 175, B 167 | 179 each | 4, 11 | 3 |
-| `--mode lap65 --laps 12` (A on six bars, B on five: they repeat together every 30) | A 314, B 326 | 359 each | never, 12 | 31 |
+| `--mode lap65 --laps 12` (A on six bars, B on five: they repeat together every 30) | A 313, B 324 | 359 each | never, never | 26 |
 | `--mode three --laps 100` | KGC 1183, GLD 1175, SPY 1158 | 1199 each | 54, 69, 61 | 17 |
-| `--mode three4 --laps 100 --all4` | KGC 1178, GLD 1165, SPY 1168, Q 1181 | 1199 each | 53, 93, 58, 79 | 37 |
+| `--mode three4 --laps 100 --all4` | KGC 1177, GLD 1162, SPY 1169, Q 1181 | 1199 each | 77, 80, 41, 79 | 40 |
 
 ---
 
@@ -108,27 +108,27 @@ node apps/stocks/jobs/test.js --symbols SO,VALE,STLD,GOOGL,MU,PLTR,UUUU,PFE,CRM,
 
 **Expected output** (the end of the lap):
 ```
-TRADER lap 1 | net profit $15005.13 | ROI +100.03% | +0.069356%/frame | Sharpe 0.59 | transaction cost $11505.00 | trades 5971
-CYCLE 1 | neurons 1056 | functions 996 | highest call level in the cycle 3 | the dictionary last changed at frame 1000 | right SO 51.35%, VALE 58.26%, STLD 53.35%, GOOGL 60.06%, MU 56.16%, PLTR 0.00%, UUUU 59.57%, PFE 55.86%, CRM 49.55%, HAL 58.86% | net profit $15005.13, ROI 100.03% (5971 trades)
+TRADER lap 1 | net profit $25941.28 | ROI +172.94% | +0.100459%/frame | Sharpe 0.93 | transaction cost $14882.32 | trades 5983
+CYCLE 1 | neurons 1089 | functions 1029 | highest call level in the cycle 3 | the dictionary last changed at frame 1000 | right SO 47.35%, VALE 58.26%, STLD 54.05%, GOOGL 60.06%, MU 56.06%, PLTR 0.00%, UUUU 55.98%, PFE 54.25%, CRM 50.75%, HAL 58.66% | net profit $25941.28, ROI 172.94% (5983 trades)
 ```
 
-Overall accuracy over the first 1,000 bars is `55.64%` (PLTR was not listed during 2005–2008). Net profit climbed to
-`+$22,057.21` at frame 900 before ending at `+$15,005.13` (ROI `+100.03%`, Sharpe `0.59`) through the 2008 crash in
-frames 900–1000. The 1,000-frame run takes about 25 seconds.
+Overall accuracy over the first 1,000 bars is `54.98%` (PLTR was not listed during 2005–2008). Net profit climbed to
+`+$44,283.26` at frame 900 before ending at `+$25,941.28` (ROI `+172.94%`, Sharpe `0.93`) through the 2008 crash in
+frames 900–1000. The 1,000-frame run takes about 19 seconds (`--columns 8`).
 
 Over the full 5,373-bar history (~21 years, 2005–2026) with the same settings (`--max-positions 3 --transaction-cost 0.02 --volume`,
-about 6½ minutes), net profit reaches `+$2,053,774.75` (ROI `+13,691.83%`, Sharpe `0.82`, `3,399` functions, all 10
-stocks above 51% accuracy averaging `53.1%`; without `--volume` and without cost: `+$17,485,234.93`, Sharpe `1.20`). The
+about 3 minutes with `--columns 8`), net profit reaches `+$5,667,934.81` (ROI `+37,786.23%`, Sharpe `1.02`, `3,284` functions,
+averaging `53.3%` across the 10 stocks; without `--volume` and without cost: `+$20,046,709.72`, Sharpe `1.25`). The
 full 5,373-bar risk profile at 0.02% cost:
 
 | | |
 |---|---|
-| drawdowns deeper than 10% / 20% / 30% / 50% | 12 / 6 / 2 / 0 |
-| the deepest | −39.3%, from May 2022 ($936,438) to March 2023 ($568,604) |
-| daily volatility | 1.39% (22.1% a year) |
-| days moving more than 5% / 10% | 55 / 6 |
-| worst and best day | −12.1% (16 March 2020), +12.6% (13 March 2020) |
-| losing years | 2008 (−21.8%), 2015 (−21.5%), 2022 (−26.2%) |
+| drawdowns deeper than 10% / 20% / 30% / 50% | 14 / 6 / 2 / 0 |
+| the deepest | −40.0%, from July 2008 ($60,015) to April 2009 ($36,001) |
+| daily volatility | 1.41% (22.3% a year) |
+| days moving more than 5% / 10% | 63 / 3 |
+| worst and best day | −13.6% (16 March 2020), +11.0% (13 October 2008) |
+| losing years | 2008 (−21.5%), 2012 (−2.8%), 2015 (−0.2%), 2022 (−17.8%) |
 
 ### Random Baseline Comparison
 
@@ -146,8 +146,8 @@ same settings:
 
 | settings | random: profit, seeds 1–10 | random: Sharpe | the brain, first pass | beats |
 |---|---|---|---|---|
-| one stock at a time, no cost, without volume | $8,365 to $369,677 (middle about $61,000) | −0.13 to 0.49 | $72,068,884, Sharpe 0.92 | 10 of 10 seeds |
-| three stocks, 0.02% cost, with volume | −$7,080 to $116,506 (middle about $11,000) | −0.37 to 0.25 | $2,053,775, Sharpe 0.82 | 10 of 10 seeds |
+| one stock at a time, no cost, without volume | $8,365 to $369,677 (middle about $61,000) | −0.13 to 0.49 | $195,834,192, Sharpe 1.07 | 10 of 10 seeds |
+| three stocks, 0.02% cost, with volume | −$7,080 to $116,506 (middle about $11,000) | −0.37 to 0.25 | $5,667,935, Sharpe 1.02 | 10 of 10 seeds |
 
 The coin owns at most one stock in either row; the settings are the brain's, and the cost is the coin's too. Each random
 run takes under a second.
@@ -163,17 +163,17 @@ node apps/stocks/jobs/test.js --symbols SO,VALE,STLD,GOOGL,MU,PLTR,UUUU,PFE,CRM,
 
 | lap | right, average of the ten | Sharpe | per-frame return | trades |
 |---|---|---|---|---|
-| 1 | 52.53% | 0.92 | +0.158% | 10,593 |
-| 2 | 54.17% | 0.90 | +0.157% | 10,603 |
-| 3 | 60.12% | 3.50 | +0.568% | 10,631 |
-| 4 | 63.99% | 4.49 | +0.778% | 10,597 |
-| 5 | 67.09% | 4.86 | +0.891% | 10,555 |
+| 1 | 52.71% | 1.07 | +0.177% | 10,651 |
+| 2 | 54.34% | 1.56 | +0.261% | 10,677 |
+| 3 | 60.39% | 3.19 | +0.579% | 10,651 |
+| 4 | 68.21% | 5.18 | +0.917% | 10,573 |
+| 5 | 71.51% | 5.78 | +1.059% | 10,543 |
 
-All ten stocks climb together: in lap 5 nine of them are right on 65.1–67.0% of their bars, and PLTR (since its listing in 2020) on 75.8%. The trader's return per bar and its Sharpe ratio climb with them, and ahead of the share right: at
-60.12% right in lap 3 the Sharpe ratio is already 3.50. The first lap's profit is $72,068,884 (ROI +480,459%); from there the
+All ten stocks climb together: in lap 5 nine of them are right on 69.1–71.3% of their bars, and PLTR (since its listing in 2020) on 82.8%. The trader's return per bar and its Sharpe ratio climb with them, and ahead of the share right: at
+60.39% right in lap 3 the Sharpe ratio is already 3.19. The first lap's profit is $195,834,192 (ROI +1,305,561%); from there the
 profit compounds within each lap past any real figure, so the per-frame return and the Sharpe ratio are the numbers to
-read. This is memorization of the history the brain trades on, not a forward return. The run takes about 16½ minutes
-(`991s`; `3,690` functions at the end, highest call level `5`).
+read. This is memorization of the history the brain trades on, not a forward return. The run takes about 15 minutes
+(`911s` with `--columns 8`; `4,119` functions at the end, highest call level `5`).
 
 ## Stock Sequence Memorization
 
@@ -186,18 +186,18 @@ node apps/stocks/jobs/test.js --symbols KGC,GOLD,SPY --episodes 5 --volume
 
 | lap | right KGC | right GOLD | right SPY | Sharpe | functions |
 |---|---|---|---|---|---|
-| 1 | 53.09% | 54.89% | 52.68% | 1.37 | 859 |
-| 2 | 53.60% | 57.20% | 54.61% | 1.84 | 1,338 |
-| 3 | 60.67% | 62.72% | 59.32% | 3.58 | 1,870 |
-| 4 | 66.13% | 71.32% | 64.69% | 5.17 | 2,455 |
-| 5 | 72.34% | 75.88% | 70.28% | 6.16 | 3,033 |
+| 1 | 52.49% | 56.27% | 51.97% | 1.20 | 891 |
+| 2 | 54.33% | 55.30% | 53.51% | 1.98 | 1,456 |
+| 3 | 58.57% | 61.47% | 58.83% | 3.20 | 1,959 |
+| 4 | 61.68% | 64.98% | 62.27% | 3.97 | 2,577 |
+| 5 | 64.54% | 63.67% | 63.47% | 4.19 | 3,100 |
 
-All three stocks climb across the five laps to `72.34%` (KGC), `75.88%` (GOLD), and `70.28%` (SPY), reaching `3,033`
-functions (`highest call level 6`, Sharpe `6.16` in lap 5). The full 5-lap run takes about 4½ minutes (`276s`). GOLD is
+All three stocks climb across the five laps to `64.54%` (KGC), `63.67%` (GOLD), and `63.47%` (SPY), reaching `3,100`
+functions (`highest call level 4`, Sharpe `4.19` in lap 5). The full 5-lap run takes about 3½ minutes (`--columns 8`). GOLD is
 graded only on its real bars, 15,234 over the five laps, against 26,864 for KGC and SPY.
 
-Without `--volume` the fifth lap ends at 64.56%, 66.10% and 63.60% (Sharpe `4.11`), with 1,266 functions, in under 2
-minutes (`108s`). The volume gives the brain more to tell one day from another, and it memorizes the history faster.
+Without `--volume` the fifth lap ends at 66.13%, 66.92% and 65.44% (Sharpe `5.06`), with 1,384 functions, in about 1½
+minutes (`94s` with `--columns 8`).
 
 ---
 

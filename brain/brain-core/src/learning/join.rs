@@ -1,99 +1,28 @@
-/// Learning Update Pass 4 — Thread `Join`:
+/// Thread `Join` (single-edit-per-interneuron-per-frame selection and batched parallel commit):
 /// Extends recognized open-thread functions by one outside relation at either open end (via
 /// `Neuron.edge_index` O(1)-pruned partitions) or closes them into cycles via self-neighbor or
 /// absorbed closing edges passing cycle-closing guards.
-///
-/// Parallel 1-hop flow across `Region -> Column`:
-/// - Hop 1 (`score_join_candidates_batch`): each living recognized open-thread interneuron evaluates
-///   eligibility, collects outside/absorbed candidates, and scores all candidates locally inside its
-///   own column, returning only positive-gain candidates.
-/// - Filter & Commit: checks `used_by` ancestors and `function_index` uniqueness only for the rare
-///   interneurons with positive-gain survivors, installs the first winning Join in candidate order,
-///   and returns so `Brain` can refresh and recognize it on `Board`.
 
 use std::collections::VecDeque;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::types::{JoinCandidate, JoinCollectionContext, JoinEligibility, JoinNeuronScan};
+use super::types::{
+    FunctionReview, JoinCandidate, JoinCollectionContext, JoinEligibility, JoinNeuronScan, UpdateEvidence,
+};
 use crate::board::Edge;
 use crate::core::{EdgeSnapshot, NeuronStack, Offset};
 use crate::dictionary::{Function, Relation};
-use crate::storage::{BoardMatchRefresh, IndexDelta, Neuron, Observation, Thalamus};
+use crate::storage::{FunctionEditEffects, FunctionIndexUpdate, Neuron, Observation, Thalamus};
 use crate::types::*;
 
-/// Per-neuron task payload for committing a `Join` winner + its `index_deltas` in 1 op.
+/// Per-neuron task payload for committing winning `Join` edits + `FunctionIndexUpdate`s in 1 op.
 struct JoinCommitTask {
     winner: Option<JoinCandidate>,
-    index_deltas: Vec<IndexDelta>,
-}
-
-/// Per-neuron task payload for fallback `Join` depth-2 ancestor + `function_index` lookup.
-struct JoinLookupTask<'a> {
-    read_used_by: bool,
-    index_queries: Vec<(usize, usize, NeuronId, &'a Offset)>,
+    index_updates: Vec<FunctionIndexUpdate>,
 }
 
 impl Thalamus {
-    /// Install the first winning Thread `Join` directly from Op 1 + Op 2's precomputed `join_scans`,
-    /// `depth2_used_by`, and `index_hits` (1 op when no uniqueness collision; zero direct neuron access).
-    pub(crate) fn run_join_step_from_plan(
-        &mut self,
-        join_scans: Vec<JoinNeuronScan>,
-        depth2_used_by: &FxHashMap<NeuronId, Vec<NeuronId>>,
-        index_hits: &FxHashMap<(usize, usize), Vec<NeuronId>>,
-        join_candidates: &[NeuronId],
-        board_edges: &[&Edge],
-    ) -> Option<(usize, NeuronId, BoardMatchRefresh)> {
-
-        // Select and commit the first valid winner across `join_scans`, then return next cursor and refresh.
-        if join_scans.is_empty() { return None; }
-        let (interneuron_id, refresh) =
-            self.select_and_commit_join_winner(&join_scans, depth2_used_by, index_hits, board_edges)?;
-        let next_cursor = join_candidates.binary_search(&interneuron_id).map_or(join_candidates.len(), |pos| pos + 1);
-        Some((next_cursor, interneuron_id, refresh))
-    }
-
-    /// Scan `candidates[start_cursor..]` in parallel for the next winning Thread `Join`, installing
-    /// it in `Thalamus` and returning `(next_cursor, interneuron_id, board_refresh)`.
-    pub(crate) fn run_join_step(
-        &mut self,
-        candidates: &[NeuronId],
-        start_cursor: usize,
-        board_edges: &[&Edge],
-    ) -> Option<(usize, NeuronId, BoardMatchRefresh)> {
-
-        // Op 1: collect and score positive-gain Join survivors locally inside each owning column.
-        let slice = candidates.get(start_cursor..)?;
-        let scored = self.score_join_candidates_batch(slice);
-        if scored.is_empty() { return None; }
-
-        // Op 2: fetch depth-2 `used_by` and `function_index` hits for survivors, then select and commit.
-        let offsets: Vec<usize> = scored.iter().map(|&(offset, _)| offset).collect();
-        let scans: Vec<JoinNeuronScan> = scored.into_iter().map(|(_, scan)| scan).collect();
-        let (depth2_used_by, index_hits) = self.fetch_join_lookup_data(&scans);
-        let (interneuron_id, refresh) =
-            self.select_and_commit_join_winner(&scans, &depth2_used_by, &index_hits, board_edges)?;
-        let pos = scans.iter().position(|scan| scan.interneuron_id == interneuron_id)?;
-        Some((start_cursor + offsets[pos] + 1, interneuron_id, refresh))
-    }
-
-    /// Op 1: dispatch local Join eligibility, candidate collection, and scoring across living `candidates`.
-    fn score_join_candidates_batch(&mut self, candidates: &[NeuronId]) -> Vec<(usize, JoinNeuronScan)> {
-
-        // Build one task per living candidate preserving its slice offset.
-        let tasks: Vec<(NeuronId, usize)> = candidates
-            .iter()
-            .enumerate()
-            .filter(|&(_, &interneuron_id)| self.registry.is_alive(interneuron_id))
-            .map(|(offset, &interneuron_id)| (interneuron_id, offset))
-            .collect();
-        self.dispatch(tasks, |neuron, offset| Self::scan_join_neuron(neuron).map(|scan| (offset, scan)))
-            .into_iter()
-            .flatten()
-            .collect()
-    }
-
     /// Collect and locally score all positive-gain `JoinCandidate`s for one open-thread `neuron`
     /// inside its own column, piggybacking its `old_def` and depth-1 `direct_used_by` parents.
     pub(super) fn scan_join_neuron(neuron: &Neuron) -> Option<JoinNeuronScan> {
@@ -748,188 +677,78 @@ impl Thalamus {
         best_hit
     }
 
-    /// Fetch depth-2 `used_by` and `function_index` hits for fallback `Join` scans in 1 parallel op.
-    fn fetch_join_lookup_data(
+    /// Select all non-overlapping valid `Join` edits across unclaimed `reviews` using `evidence`'s
+    /// pre-fetched depth-2 `used_by` and `function_index` hits (running BFS only if depth > 2 and
+    /// uniqueness verification in 1 batched op only on `function_index` hits).
+    pub(super) fn select_join_edits(
         &mut self,
-        scans: &[JoinNeuronScan],
-    ) -> (FxHashMap<NeuronId, Vec<NeuronId>>, FxHashMap<(usize, usize), Vec<NeuronId>>) {
+        reviews: &[FunctionReview],
+        evidence: &UpdateEvidence,
+        claimed: &mut FxHashSet<NeuronId>,
+    ) -> Vec<(NeuronId, Function, JoinCandidate)> {
 
-        // Precompute negated offsets so reversed `function_index` lookups borrow cleanly.
-        let negated: Vec<Vec<Offset>> = scans
+        // Filter to unclaimed reviews holding a `JoinNeuronScan`.
+        let unclaimed: Vec<(usize, &JoinNeuronScan)> = reviews
             .iter()
-            .map(|scan| scan.scored_candidates.iter().map(|(c, _)| c.relation.offset.negated()).collect())
+            .enumerate()
+            .filter_map(|(review_idx, review)| {
+                if claimed.contains(&review.interneuron_id) { return None; }
+                review.join_scan.as_ref().map(|scan| (review_idx, scan))
+            })
             .collect();
-        let tasks = self.group_join_lookup_tasks(scans, &negated);
-        let outputs = self.dispatch(tasks, |neuron, task| {
-            let parents = task.read_used_by.then(|| neuron.used_by_parent_ids());
-            let hits = Self::run_join_neuron_index_queries(neuron, &task.index_queries);
-            (neuron.id, parents, hits)
-        });
-        Self::unpack_join_lookup_outputs(outputs)
+        if unclaimed.is_empty() { return Vec::new(); }
+
+        // Expand transitive ancestors past depth 2 only when needed and verify uniqueness on indexed hits.
+        let ancestors_by_pos = self.build_join_ancestor_sets(&unclaimed, &evidence.join_depth2_used_by);
+        let duplicates = self.verify_join_duplicates(&unclaimed, &ancestors_by_pos, &evidence.join_index_hits);
+        Self::pick_non_overlapping_joins(&unclaimed, &ancestors_by_pos, &duplicates, claimed)
     }
 
-    /// Bucket depth-2 `used_by` and candidate `function_index` lookups by target neuron ID.
-    fn group_join_lookup_tasks<'a>(
-        &self,
-        scans: &'a [JoinNeuronScan],
-        negated: &'a [Vec<Offset>],
-    ) -> Vec<(NeuronId, JoinLookupTask<'a>)> {
+    /// Pick non-overlapping winning `Join` edits in ascending review order, preventing duplicate
+    /// relations across concurrent winners in the same frame.
+    fn pick_non_overlapping_joins(
+        unclaimed: &[(usize, &JoinNeuronScan)],
+        ancestors_by_pos: &[FxHashSet<NeuronId>],
+        duplicates: &FxHashSet<(usize, usize)>,
+        claimed: &mut FxHashSet<NeuronId>,
+    ) -> Vec<(NeuronId, Function, JoinCandidate)> {
 
-        // Queue direct parents and both ends of every candidate relation onto their target neuron buckets.
-        let mut tasks = Vec::new();
-        let mut index_of = FxHashMap::default();
-        for (scan_idx, scan) in scans.iter().enumerate() {
-            self.enqueue_join_lookup_parents(&scan.direct_used_by, &mut tasks, &mut index_of);
-            self.enqueue_join_lookup_queries(scan_idx, scan, &negated[scan_idx], &mut tasks, &mut index_of);
-        }
-        tasks
-    }
-
-    /// Flag direct parents in `direct_used_by` to read their `used_by` parent lists.
-    fn enqueue_join_lookup_parents<'a>(
-        &self,
-        direct_used_by: &[NeuronId],
-        tasks: &mut Vec<(NeuronId, JoinLookupTask<'a>)>,
-        index_of: &mut FxHashMap<NeuronId, usize>,
-    ) {
-
-        // Request `used_by` on each direct parent neuron.
-        for &parent_id in direct_used_by {
-            if let Some(bucket) = self.get_or_insert_join_lookup_task(parent_id, tasks, index_of) {
-                bucket.read_used_by = true;
-            }
-        }
-    }
-
-    /// Enqueue forward and reversed `function_index` lookups for all candidates of `scan`.
-    fn enqueue_join_lookup_queries<'a>(
-        &self,
-        scan_idx: usize,
-        scan: &'a JoinNeuronScan,
-        negated_offsets: &'a [Offset],
-        tasks: &mut Vec<(NeuronId, JoinLookupTask<'a>)>,
-        index_of: &mut FxHashMap<NeuronId, usize>,
-    ) {
-
-        // Queue both orientations for every candidate relation.
-        for (cand_idx, (candidate, _)) in scan.scored_candidates.iter().enumerate() {
-            let a = candidate.relation.top_a().neuron_id;
-            let b = candidate.relation.top_b().neuron_id;
-            if let Some(bucket) = self.get_or_insert_join_lookup_task(a, tasks, index_of) {
-                bucket.index_queries.push((scan_idx, cand_idx, b, &candidate.relation.offset));
-            }
-            if let Some(bucket) = self.get_or_insert_join_lookup_task(b, tasks, index_of) {
-                bucket.index_queries.push((scan_idx, cand_idx, a, &negated_offsets[cand_idx]));
-            }
-        }
-    }
-
-    /// Return a mutable reference to `target_id`'s `JoinLookupTask`, inserting one if missing.
-    fn get_or_insert_join_lookup_task<'a, 'b>(
-        &self,
-        target_id: NeuronId,
-        tasks: &'b mut Vec<(NeuronId, JoinLookupTask<'a>)>,
-        index_of: &mut FxHashMap<NeuronId, usize>,
-    ) -> Option<&'b mut JoinLookupTask<'a>> {
-
-        // Skip missing neurons and look up or push `target_id`'s bucket.
-        if !self.registry.contains(target_id) { return None; }
-        let pos = if let Some(&existing) = index_of.get(&target_id) {
-            existing
-        }
-        else {
-            let new_pos = tasks.len();
-            index_of.insert(target_id, new_pos);
-            tasks.push((target_id, JoinLookupTask { read_used_by: false, index_queries: Vec::new() }));
-            new_pos
-        };
-        Some(&mut tasks[pos].1)
-    }
-
-    /// Evaluate batched `function_index` lookups on `neuron`, keeping non-empty hits.
-    fn run_join_neuron_index_queries(
-        neuron: &Neuron,
-        queries: &[(usize, usize, NeuronId, &Offset)],
-    ) -> Vec<(usize, usize, Vec<NeuronId>)> {
-
-        // Look up each `(neighbor, offset)` in `neuron.function_index`.
-        let mut hits = Vec::new();
-        for &(scan_idx, cand_idx, neighbor_id, offset) in queries {
-            let list = neuron.lookup_function_index(neighbor_id, offset);
-            if !list.is_empty() {
-                hits.push((scan_idx, cand_idx, list));
-            }
-        }
-        hits
-    }
-
-    /// Unpack fallback `Join` lookup outputs into `(depth2_used_by, index_hits)`.
-    fn unpack_join_lookup_outputs(
-        outputs: Vec<(NeuronId, Option<Vec<NeuronId>>, Vec<(usize, usize, Vec<NeuronId>)>)>,
-    ) -> (FxHashMap<NeuronId, Vec<NeuronId>>, FxHashMap<(usize, usize), Vec<NeuronId>>) {
-
-        // File `used_by` lists and merge `function_index` hits across both orientations.
-        let mut depth2_used_by = FxHashMap::default();
-        let mut index_hits: FxHashMap<(usize, usize), Vec<NeuronId>> = FxHashMap::default();
-        for (neuron_id, parents, hits) in outputs {
-            if let Some(list) = parents {
-                depth2_used_by.insert(neuron_id, list);
-            }
-            Self::append_join_index_hits(hits, &mut index_hits);
-        }
-        (depth2_used_by, index_hits)
-    }
-
-    /// Append one neuron's `(scan_idx, cand_idx, hits)` entries into `index_hits`.
-    fn append_join_index_hits(
-        hits: Vec<(usize, usize, Vec<NeuronId>)>,
-        index_hits: &mut FxHashMap<(usize, usize), Vec<NeuronId>>,
-    ) {
-
-        // Merge indexed interneuron IDs under `(scan_idx, cand_idx)`.
-        for (scan_idx, cand_idx, list) in hits {
-            index_hits.entry((scan_idx, cand_idx)).or_default().extend(list);
-        }
-    }
-
-    /// Pick the first winning interneuron across `scans` using parallel ancestor expansion and batched
-    /// uniqueness verification, then commit its winning relation + `index_deltas` + `board_edges` in 1 op.
-    fn select_and_commit_join_winner(
-        &mut self,
-        scans: &[JoinNeuronScan],
-        depth2_used_by: &FxHashMap<NeuronId, Vec<NeuronId>>,
-        index_hits: &FxHashMap<(usize, usize), Vec<NeuronId>>,
-        board_edges: &[&Edge],
-    ) -> Option<(NeuronId, BoardMatchRefresh)> {
-
-        // Expand ancestors past depth 2 only when needed (0 ops on ~99% of Joins).
-        let ancestors_by_scan = self.build_join_ancestor_sets(scans, depth2_used_by);
-
-        // Verify uniqueness in 1 batched op only for surviving non-ancestor candidates with `function_index` hits.
-        let duplicates = self.verify_join_duplicates(scans, &ancestors_by_scan, index_hits);
-
-        // Pick the first scan with a valid winning candidate and commit it in 1 combined op.
-        for (scan_idx, scan) in scans.iter().enumerate() {
-            let Some(winner) = Self::pick_best_valid_join(scan_idx, scan, &ancestors_by_scan[scan_idx], &duplicates) else {
+        // Choose each unclaimed review's best valid candidate if its neighbor is unclaimed and relation is unique.
+        let mut winners = Vec::new();
+        let mut chosen_relations: Vec<Relation> = Vec::new();
+        for (pos, &(review_idx, scan)) in unclaimed.iter().enumerate() {
+            if claimed.contains(&scan.interneuron_id) { continue; }
+            let Some(winner) = Self::pick_best_valid_join(
+                review_idx,
+                scan,
+                &ancestors_by_pos[pos],
+                duplicates,
+                claimed,
+                &chosen_relations,
+            ) else {
                 continue;
             };
-            let refresh = self.commit_join_winner(scan.interneuron_id, &scan.old_def, winner, board_edges);
-            return Some((scan.interneuron_id, refresh));
+            claimed.insert(scan.interneuron_id);
+            if let Some(neighbor_id) = winner.external_neighbor_id {
+                claimed.insert(neighbor_id);
+            }
+            chosen_relations.push(winner.relation.clone());
+            winners.push((scan.interneuron_id, scan.old_def.clone(), winner));
         }
-        None
+        winners
     }
 
     /// Build full transitive `used_by` ancestor sets for every scan needing external-neighbor checks,
     /// using batched BFS `dispatch` only when ancestor depth exceeds 2.
     fn build_join_ancestor_sets(
         &mut self,
-        scans: &[JoinNeuronScan],
+        unclaimed: &[(usize, &JoinNeuronScan)],
         depth2_used_by: &FxHashMap<NeuronId, Vec<NeuronId>>,
     ) -> Vec<FxHashSet<NeuronId>> {
 
-        // Seed depth-1 and depth-2 ancestors from Op 1 and Op 2, then expand any deeper frontier via BFS.
+        // Seed depth-1 and depth-2 ancestors from `Remember` and `gather_evidence`, then expand deeper via BFS.
         let mut expanded_map = depth2_used_by.clone();
-        let mut frontier = Self::collect_initial_join_ancestor_frontier(scans, &expanded_map);
+        let mut frontier = Self::collect_initial_join_ancestor_frontier(unclaimed, &expanded_map);
         while !frontier.is_empty() {
             let tasks: Vec<(NeuronId, ())> = frontier
                 .iter()
@@ -940,21 +759,21 @@ impl Thalamus {
             let batches = self.dispatch(tasks, |neuron, _| (neuron.id, neuron.used_by_parent_ids()));
             frontier = Self::advance_ancestor_bfs(batches, &mut expanded_map);
         }
-        scans
+        unclaimed
             .iter()
-            .map(|scan| Self::materialize_scan_ancestors(scan, &expanded_map))
+            .map(|&(_, scan)| Self::materialize_scan_ancestors(scan, &expanded_map))
             .collect()
     }
 
-    /// Collect depth-2 parent IDs that are not yet present in `expanded_map` for scans with external candidates.
+    /// Collect depth-2 parent IDs not yet present in `expanded_map` for scans with external candidates.
     fn collect_initial_join_ancestor_frontier(
-        scans: &[JoinNeuronScan],
+        unclaimed: &[(usize, &JoinNeuronScan)],
         expanded_map: &FxHashMap<NeuronId, Vec<NeuronId>>,
     ) -> Vec<NeuronId> {
 
-        // Only scans that have an external candidate and non-empty `direct_used_by` need deeper expansion.
+        // Only scans with an external candidate and non-empty `direct_used_by` need deeper expansion.
         let mut frontier = Vec::new();
-        for scan in scans {
+        for &(_, scan) in unclaimed {
             if !scan.scored_candidates.iter().any(|(c, _)| c.external_neighbor_id.is_some()) { continue; }
             Self::push_unexpanded_depth2(&scan.direct_used_by, expanded_map, &mut frontier);
         }
@@ -1032,13 +851,13 @@ impl Thalamus {
     /// Verify `holds_matching_relation` in 1 batched op for all non-ancestor Join candidates with `function_index` hits.
     fn verify_join_duplicates(
         &mut self,
-        scans: &[JoinNeuronScan],
-        ancestors_by_scan: &[FxHashSet<NeuronId>],
+        unclaimed: &[(usize, &JoinNeuronScan)],
+        ancestors_by_pos: &[FxHashSet<NeuronId>],
         index_hits: &FxHashMap<(usize, usize), Vec<NeuronId>>,
     ) -> FxHashSet<(usize, usize)> {
 
         // Gather only non-ancestor candidates whose `function_index` returned at least one hit.
-        let (keys, checks) = Self::collect_join_uniqueness_checks(scans, ancestors_by_scan, index_hits);
+        let (keys, checks) = Self::collect_join_uniqueness_checks(unclaimed, ancestors_by_pos, index_hits);
         if checks.is_empty() { return FxHashSet::default(); }
         let matched = self.verify_uniqueness_candidates(&checks);
         keys.into_iter()
@@ -1047,21 +866,21 @@ impl Thalamus {
             .collect()
     }
 
-    /// Collect `(scan_idx, cand_idx)` keys and `(&Relation, &[NeuronId])` slices for uniqueness verification.
+    /// Collect `(review_idx, cand_idx)` keys and `(&Relation, &[NeuronId])` slices for uniqueness verification.
     fn collect_join_uniqueness_checks<'a>(
-        scans: &'a [JoinNeuronScan],
-        ancestors_by_scan: &[FxHashSet<NeuronId>],
+        unclaimed: &[(usize, &'a JoinNeuronScan)],
+        ancestors_by_pos: &[FxHashSet<NeuronId>],
         index_hits: &'a FxHashMap<(usize, usize), Vec<NeuronId>>,
     ) -> (Vec<(usize, usize)>, Vec<(&'a Relation, &'a [NeuronId])>) {
 
         // Walk every scan's candidates and keep only non-ancestor candidates with non-empty `index_hits`.
         let mut keys = Vec::new();
         let mut checks = Vec::new();
-        for (scan_idx, scan) in scans.iter().enumerate() {
+        for (pos, &(review_idx, scan)) in unclaimed.iter().enumerate() {
             Self::append_scan_uniqueness_checks(
-                scan_idx,
+                review_idx,
                 scan,
-                &ancestors_by_scan[scan_idx],
+                &ancestors_by_pos[pos],
                 index_hits,
                 &mut keys,
                 &mut checks,
@@ -1072,7 +891,7 @@ impl Thalamus {
 
     /// Append uniqueness checks for one scan's non-ancestor candidates with non-empty `index_hits`.
     fn append_scan_uniqueness_checks<'a>(
-        scan_idx: usize,
+        review_idx: usize,
         scan: &'a JoinNeuronScan,
         ancestors: &FxHashSet<NeuronId>,
         index_hits: &'a FxHashMap<(usize, usize), Vec<NeuronId>>,
@@ -1081,32 +900,51 @@ impl Thalamus {
     ) {
 
         // Skip ancestor-blocked candidates and candidates whose `function_index` had zero hits.
-        for (cand_idx, (candidate, _)) in scan.scored_candidates.iter().enumerate() {
+        for (candidate_idx, (candidate, _)) in scan.scored_candidates.iter().enumerate() {
             if candidate.external_neighbor_id.is_some_and(|n| ancestors.contains(&n)) { continue; }
-            let Some(hits) = index_hits.get(&(scan_idx, cand_idx)) else { continue; };
+            let Some(hits) = index_hits.get(&(review_idx, candidate_idx)) else { continue; };
             if hits.is_empty() { continue; }
-            keys.push((scan_idx, cand_idx));
+            keys.push((review_idx, candidate_idx));
             checks.push((&candidate.relation, hits.as_slice()));
         }
     }
 
     /// Pick the highest-gain valid winner for `scan` in original chronological tie-break order.
     fn pick_best_valid_join(
-        scan_idx: usize,
+        review_idx: usize,
         scan: &JoinNeuronScan,
         ancestors: &FxHashSet<NeuronId>,
         duplicates: &FxHashSet<(usize, usize)>,
+        claimed: &FxHashSet<NeuronId>,
+        chosen_relations: &[Relation],
     ) -> Option<JoinCandidate> {
 
-        // Scan candidates in chronological order applying ancestor and duplicate filters.
+        // Scan candidates in chronological order applying ancestor, claimed-neighbor, and duplicate filters.
         let mut best: Option<(&JoinCandidate, f32)> = None;
-        for (cand_idx, (candidate, gain)) in scan.scored_candidates.iter().enumerate() {
+        for (candidate_idx, (candidate, gain)) in scan.scored_candidates.iter().enumerate() {
             if !Self::join_candidate_beats_best(&best, candidate, *gain) { continue; }
-            if candidate.external_neighbor_id.is_some_and(|neighbor| ancestors.contains(&neighbor)) { continue; }
-            if duplicates.contains(&(scan_idx, cand_idx)) { continue; }
+            if candidate
+                .external_neighbor_id
+                .is_some_and(|neighbor| ancestors.contains(&neighbor) || claimed.contains(&neighbor))
+            {
+                continue;
+            }
+            if duplicates.contains(&(review_idx, candidate_idx)) { continue; }
+            if Self::matches_any_chosen_relation(&candidate.relation, chosen_relations) { continue; }
             best = Some((candidate, *gain));
         }
         best.map(|(winner, _)| winner.clone())
+    }
+
+    /// True when `relation` matches any relation already chosen by an earlier concurrent `Join` in this frame.
+    fn matches_any_chosen_relation(relation: &Relation, chosen: &[Relation]) -> bool {
+
+        // Check both orientations under exact relation matching so concurrent Joins never duplicate a relation.
+        let negated = relation.offset.negated();
+        chosen.iter().any(|existing| {
+            existing.match_oriented(&relation.end_a, &relation.end_b, &relation.offset).is_some()
+                || existing.match_oriented(&relation.end_b, &relation.end_a, &negated).is_some()
+        })
     }
 
     /// True when `(candidate, gain)` strictly improves on `best` (higher gain, or tied gain closing a cycle).
@@ -1125,35 +963,28 @@ impl Thalamus {
         }
     }
 
-    /// Commit `winner` onto `interneuron_id`, match `board_edges`, and apply `index_deltas` in 1 combined op.
-    fn commit_join_winner(
+    /// Commit ALL winning `Join` edits, their `board_edges` matching, and their `FunctionIndexUpdate`s
+    /// together in **1 single parallel op**.
+    pub(super) fn commit_join_edits(
         &mut self,
-        interneuron_id: NeuronId,
-        old_def: &Function,
-        winner: JoinCandidate,
+        winners: Vec<(NeuronId, Function, JoinCandidate)>,
         board_edges: &[&Edge],
-    ) -> BoardMatchRefresh {
+        effects: &mut FunctionEditEffects,
+    ) {
 
-        // Precompute `old_refs` and post-join `preview_def` so `index_deltas` run in the same op as install.
-        let old_refs: Vec<NeuronId> = old_def.referenced_neurons().into_iter().map(|(id, _)| id).collect();
-        let preview_def = Self::preview_joined_function(old_def, &winner);
-        let mut raw_deltas = Vec::new();
-        Self::append_function_index_deltas(interneuron_id, &old_refs, Some(&preview_def), &mut raw_deltas);
-        let tasks = self.build_join_commit_tasks(interneuron_id, winner, raw_deltas);
-
-        // Execute install + `board_edges` matching + `index_deltas` in one parallel `dispatch` op.
+        // Precompute `FunctionIndexUpdate`s for every winner and batch all installs + updates into 1 op.
+        if winners.is_empty() { return; }
+        let tasks = self.build_join_commit_tasks(winners, effects);
         let outputs = self.dispatch(tasks, |neuron, task| Self::run_join_commit_task(neuron, task, board_edges));
-        outputs
-            .into_iter()
-            .flatten()
-            .next()
-            .expect("join commit winner returns board refresh")
+        let mut board_matches: Vec<FunctionMatches> = outputs.into_iter().flatten().collect();
+        board_matches.sort_unstable_by_key(|entry| entry.interneuron_id);
+        effects.function_matches.extend(board_matches);
     }
 
-    /// Build a structural preview of `old_def` with `winner.relation` attached (for exact `index_deltas`).
+    /// Build a structural preview of `old_def` with `winner.relation` attached (for exact `FunctionIndexUpdate`s).
     fn preview_joined_function(old_def: &Function, winner: &JoinCandidate) -> Function {
 
-        // Clone `old_def` and attach `winner.relation` so `append_function_index_deltas` sees exact refs/edges.
+        // Clone `old_def` and attach `winner.relation` so `append_function_index_updates` sees exact refs/edges.
         let mut preview = old_def.clone();
         if winner.closes_cycle || winner.at_back {
             preview.relations.push_back(winner.relation.clone());
@@ -1164,27 +995,61 @@ impl Thalamus {
         preview
     }
 
-    /// Combine `winner` install on `interneuron_id` and grouped `index_deltas` into one task list.
+    /// Combine all winning `Join` installs and grouped `FunctionIndexUpdate`s into one parallel task list.
     fn build_join_commit_tasks(
         &self,
-        interneuron_id: NeuronId,
-        winner: JoinCandidate,
-        raw_deltas: Vec<(NeuronId, IndexDelta)>,
+        winners: Vec<(NeuronId, Function, JoinCandidate)>,
+        effects: &mut FunctionEditEffects,
     ) -> Vec<(NeuronId, JoinCommitTask)> {
 
-        // Group index deltas first, then attach `winner` onto `interneuron_id`'s bucket.
-        let grouped = self.group_index_deltas(raw_deltas);
-        let mut tasks: Vec<(NeuronId, JoinCommitTask)> = grouped
-            .into_iter()
-            .map(|(target_id, index_deltas)| (target_id, JoinCommitTask { winner: None, index_deltas }))
-            .collect();
-        if let Some((_, task)) = tasks.iter_mut().find(|(id, _)| *id == interneuron_id) {
-            task.winner = Some(winner);
+        // Collect all `FunctionIndexUpdate`s across winners first, then attach each winner onto its neuron bucket.
+        let mut raw_updates = Vec::new();
+        let mut winner_entries = Vec::with_capacity(winners.len());
+        for (interneuron_id, old_def, winner) in winners {
+            effects.mutated.push(interneuron_id);
+            effects.extended_interneurons.push(interneuron_id);
+            let old_refs: Vec<NeuronId> = old_def.referenced_neurons().into_iter().map(|(id, _)| id).collect();
+            let preview_def = Self::preview_joined_function(&old_def, &winner);
+            Self::append_function_index_updates(interneuron_id, &old_refs, Some(&preview_def), &mut raw_updates);
+            winner_entries.push((interneuron_id, winner));
         }
-        else {
-            tasks.push((interneuron_id, JoinCommitTask { winner: Some(winner), index_deltas: Vec::new() }));
+        let grouped = self.group_function_index_updates(raw_updates);
+        Self::merge_join_winners_and_updates(grouped, winner_entries)
+    }
+
+    /// Merge grouped `FunctionIndexUpdate` buckets with `winner_entries` into one `JoinCommitTask` per neuron.
+    fn merge_join_winners_and_updates(
+        grouped: Vec<(NeuronId, Vec<FunctionIndexUpdate>)>,
+        winner_entries: Vec<(NeuronId, JoinCandidate)>,
+    ) -> Vec<(NeuronId, JoinCommitTask)> {
+
+        // Seed buckets from grouped updates, then attach each winning `JoinCandidate` to its owning neuron.
+        let mut tasks = Vec::with_capacity(grouped.len() + winner_entries.len());
+        let mut index_of: FxHashMap<NeuronId, usize> = FxHashMap::default();
+        for (target_id, index_updates) in grouped {
+            index_of.insert(target_id, tasks.len());
+            tasks.push((target_id, JoinCommitTask { winner: None, index_updates }));
         }
+        Self::attach_join_winners(winner_entries, &mut tasks, &mut index_of);
         tasks
+    }
+
+    /// Attach each `(interneuron_id, JoinCandidate)` onto its bucket in `tasks`.
+    fn attach_join_winners(
+        winner_entries: Vec<(NeuronId, JoinCandidate)>,
+        tasks: &mut Vec<(NeuronId, JoinCommitTask)>,
+        index_of: &mut FxHashMap<NeuronId, usize>,
+    ) {
+
+        // Reuse existing index-update buckets or push a fresh bucket for each winner.
+        for (interneuron_id, winner) in winner_entries {
+            if let Some(&pos) = index_of.get(&interneuron_id) {
+                tasks[pos].1.winner = Some(winner);
+                continue;
+            }
+            index_of.insert(interneuron_id, tasks.len());
+            tasks.push((interneuron_id, JoinCommitTask { winner: Some(winner), index_updates: Vec::new() }));
+        }
     }
 
     /// Execute one neuron's `JoinCommitTask` inside its owning column.
@@ -1192,16 +1057,16 @@ impl Thalamus {
         neuron: &mut Neuron,
         task: JoinCommitTask,
         board_edges: &[&Edge],
-    ) -> Option<BoardMatchRefresh> {
+    ) -> Option<FunctionMatches> {
 
-        // Apply `index_deltas` first, then install `winner` and match `board_edges` on the winning interneuron.
-        if !task.index_deltas.is_empty() {
-            neuron.apply_index_deltas(task.index_deltas);
+        // Apply `index_updates` first, then install `winner` and match `board_edges` on the winning interneuron.
+        if !task.index_updates.is_empty() {
+            neuron.apply_function_index_updates(task.index_updates);
         }
         let winner = task.winner?;
         Self::install_join_winner_on_neuron(neuron, winner);
         let (function, matches) = neuron.refresh_edge_matches(board_edges);
-        Some(BoardMatchRefresh { interneuron_id: neuron.id, function, matches })
+        Some(FunctionMatches { interneuron_id: neuron.id, function, matches })
     }
 
     /// Append or prepend `winner` onto `neuron.function` (or close its cycle) allocating fresh local IDs.

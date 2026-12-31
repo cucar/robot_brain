@@ -22,7 +22,7 @@ use crate::brain::{DictionaryEntry, FrameStats, Output};
 use crate::core::{ActivationDimensions, Offset, Policy, Position};
 use crate::dictionary::Function;
 use crate::recognition::ObservationBatch;
-use crate::storage::{NeuronFacts, OutcomeTarget, Registry, Thalamus};
+use crate::storage::{ConsequenceTarget, NeuronFacts, Registry, Thalamus};
 use crate::types::*;
 
 /// Default temporal board size `T` when not explicitly declared.
@@ -206,27 +206,26 @@ impl Brain {
         self.frame_no += 1;
         self.last_stats = FrameStats { frame: self.frame_no, ..Default::default() };
 
-        // Recognition: open the frame, admit inputs, and recognize Calls to a fixed point.
+        // Step 1 (Recognize): open the frame, admit inputs, and recognize known functions to a fixed point.
         let recognition = self.recognize_frame(inputs, rewards);
 
-        // Learning: flush staged observations alongside fused support/Create scans, update/create functions, and stage rewards.
-        let reward_tasks = if self.learning {
-            self.learn_frame(recognition);
-            self.collect_reward_tasks()
-        }
-        else {
-            Vec::new()
+        // Steps 2–5 (Remember -> Update -> Create -> Credit) when learning is enabled.
+        let consequence_tasks = if !self.learning { Vec::new() } else {
+            let reviews = self.remember_frame(recognition);
+            self.update_functions(reviews);
+            self.create_functions();
+            self.collect_consequence_tasks()
         };
 
-        // Prune activations and edges that fell outside the board window in time or space.
+        // Step 6 (Prune Board): drop activations and edges that fell outside the window.
         self.board.prune_outside();
 
-        // Decommission retired interneurons once no activations remain on the board.
-        let pre_forget_version = self.thalamus.history_ledger_version();
-        let decommission_deltas = if self.learning { self.decommission_neurons() } else { Vec::new() };
+        // Step 7 (Decommission): retire emptied interneurons once no activations remain on `Board`.
+        let pre_decommission_version = self.thalamus.history_ledger_version();
+        let decommission_updates = if self.learning { self.decommission_neurons() } else { Vec::new() };
 
-        // Fused end-of-frame op: apply rewards, replay this frame's `Forget` + parent index deltas, and infer next frame.
-        let inference = self.run_end_of_frame_and_infer(reward_tasks, pre_forget_version, decommission_deltas);
+        // Step 8 (Infer): fused end-of-frame op applying Credit, Decommission rewrites/updates, and Infer reads.
+        let inference = self.infer_next_frame(consequence_tasks, pre_decommission_version, decommission_updates);
 
         // Snapshot end-of-frame stats, record elapsed time, and store the inference.
         self.finish_frame(&inference, start);
@@ -490,19 +489,19 @@ impl Brain {
                 if let Some(def) = definition.as_ref() {
                     s.push_str(&format!("  is {}\n", def.describe(id, activation_dim_count)));
                 }
-                for tally in conns.into_iter().take(16) {
-                    let target = match tally.target {
-                        OutcomeTarget::Neuron(neuron, phase) => format!("#{}@p{}", neuron, phase),
-                        OutcomeTarget::Silent(dim) => format!("silent dim{}", dim),
+                for summary in conns.into_iter().take(16) {
+                    let target = match summary.target {
+                        ConsequenceTarget::Neuron(neuron, phase) => format!("#{}@p{}", neuron, phase),
+                        ConsequenceTarget::Silent(dim) => format!("silent dim{}", dim),
                     };
                     s.push_str(&format!(
                         "    #{}@p{} -> {} @{:?} s={} est={:+.2}\n",
                         id,
-                        tally.holder_phase,
+                        summary.holder_phase,
                         target,
-                        tally.offset.to_vec(activation_dim_count.max(tally.offset.len())),
-                        tally.count,
-                        tally.mean()
+                        summary.offset.to_vec(activation_dim_count.max(summary.offset.len())),
+                        summary.count,
+                        summary.mean()
                     ));
                 }
                 s

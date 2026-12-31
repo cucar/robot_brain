@@ -8,7 +8,7 @@ use crate::board::Board;
 use crate::brain::{Brain, FrameStats, DEFAULT_T};
 use crate::core::{ActivationDimensions, EdgeSnapshot, Policy};
 use crate::dictionary::{Function, Relation};
-use crate::storage::{Neuron, NeuronFacts, Observation, OutcomeTarget, RewardOutcome};
+use crate::storage::{Consequence, ConsequenceTarget, Neuron, NeuronFacts, Observation};
 use crate::types::*;
 
 /// Headerless relational CSV writer and reader for all durable `Brain` state (12 tables matching `apps/db/db.sql`).
@@ -302,7 +302,7 @@ impl BrainCsv {
         Ok(())
     }
 
-    /// Write `observation_rewards.csv` storing all recorded `RewardOutcome` rows.
+    /// Write `observation_rewards.csv` storing all recorded `Consequence` rows.
     fn write_observation_rewards(neurons: &[Neuron], folder: &Path) -> Result<(), String> {
 
         // Stream all reward outcomes across every neuron's observation history.
@@ -330,11 +330,11 @@ impl BrainCsv {
         observation: &Observation,
     ) -> Result<(), String> {
 
-        // Encode each `RewardOutcome` (`target_kind`: 0 = Neuron, 1 = Silent).
+        // Encode each `Consequence` (`target_kind`: 0 = Neuron, 1 = Silent).
         for (seq_idx, outcome) in observation.rewards.iter().enumerate() {
             let (target_kind, target_id, target_phase) = match outcome.target {
-                OutcomeTarget::Neuron(target_neuron_id, phase_id) => ("0", target_neuron_id, phase_id),
-                OutcomeTarget::Silent(dimension_id) => ("1", dimension_id, 0),
+                ConsequenceTarget::Neuron(target_neuron_id, phase_id) => ("0", target_neuron_id, phase_id),
+                ConsequenceTarget::Silent(dimension_id) => ("1", dimension_id, 0),
             };
             let cells = [
                 neuron_id.to_string(),
@@ -722,11 +722,11 @@ impl BrainCsv {
         Ok(())
     }
 
-    /// Read `observation_rewards.csv` and attach `RewardOutcome` entries onto observations.
+    /// Read `observation_rewards.csv` and attach `Consequence` entries onto observations.
     fn read_observation_rewards(neurons: &mut [Neuron], folder: &Path) -> Result<(), String> {
 
-        // Parse every reward outcome row and sort by `(neuron_id, observation_id, seq_idx)`.
-        let mut rows: Vec<(NeuronId, ObservationId, usize, RewardOutcome)> = Vec::new();
+        // Parse every consequence row and sort by `(neuron_id, observation_id, seq_idx)`.
+        let mut rows: Vec<(NeuronId, ObservationId, usize, Consequence)> = Vec::new();
         CsvCodec::read_rows(folder, "observation_rewards.csv", |line, fields| {
             CsvCodec::expect_columns("observation_rewards.csv", line, fields, 10)?;
             let neuron_id: NeuronId =
@@ -734,45 +734,45 @@ impl BrainCsv {
             let observation_id: ObservationId =
                 CsvCodec::parse_value(&fields[1], "observation_rewards.csv", line, "observation_id")?;
             let seq_idx: usize = CsvCodec::parse_value(&fields[2], "observation_rewards.csv", line, "seq_idx")?;
-            let target = Self::parse_outcome_target(&fields[4], &fields[5], &fields[6], line)?;
-            let outcome = RewardOutcome {
+            let target = Self::parse_consequence_target(&fields[4], &fields[5], &fields[6], line)?;
+            let consequence = Consequence {
                 holder_phase: CsvCodec::parse_value(&fields[3], "observation_rewards.csv", line, "holder_phase")?,
                 target,
                 offset: CsvCodec::parse_offset(&fields[7], "observation_rewards.csv", line)?,
                 frame: CsvCodec::parse_value(&fields[8], "observation_rewards.csv", line, "frame")?,
                 reward: CsvCodec::parse_value(&fields[9], "observation_rewards.csv", line, "reward")?,
             };
-            rows.push((neuron_id, observation_id, seq_idx, outcome));
+            rows.push((neuron_id, observation_id, seq_idx, consequence));
             Ok(())
         })?;
         rows.sort_by_key(|(neuron_id, observation_id, seq_idx, _)| (*neuron_id, *observation_id, *seq_idx));
         Self::attach_observation_rewards(neurons, rows)
     }
 
-    /// Decode `(target_kind, target_id, target_phase)` cells into an `OutcomeTarget`.
-    fn parse_outcome_target(
+    /// Decode `(target_kind, target_id, target_phase)` cells into a `ConsequenceTarget`.
+    fn parse_consequence_target(
         kind_text: &str,
         id_text: &str,
         phase_text: &str,
         line: usize,
-    ) -> Result<OutcomeTarget, String> {
+    ) -> Result<ConsequenceTarget, String> {
 
-        // Map `0` to `OutcomeTarget::Neuron` and `1` to `OutcomeTarget::Silent`.
+        // Map `0` to `ConsequenceTarget::Neuron` and `1` to `ConsequenceTarget::Silent`.
         let target_id: u32 = CsvCodec::parse_value(id_text, "observation_rewards.csv", line, "target_id")?;
         match kind_text {
             "0" => {
                 let phase_id = CsvCodec::parse_value(phase_text, "observation_rewards.csv", line, "target_phase")?;
-                Ok(OutcomeTarget::Neuron(target_id, phase_id))
+                Ok(ConsequenceTarget::Neuron(target_id, phase_id))
             }
-            "1" => Ok(OutcomeTarget::Silent(target_id)),
+            "1" => Ok(ConsequenceTarget::Silent(target_id)),
             _ => Err(format!("observation_rewards.csv line {}: invalid target_kind '{}'", line, kind_text)),
         }
     }
 
-    /// Attach sorted `RewardOutcome` rows onto their owning observations.
+    /// Attach sorted `Consequence` rows onto their owning observations.
     fn attach_observation_rewards(
         neurons: &mut [Neuron],
-        rows: Vec<(NeuronId, ObservationId, usize, RewardOutcome)>,
+        rows: Vec<(NeuronId, ObservationId, usize, Consequence)>,
     ) -> Result<(), String> {
 
         // Append each reward outcome in recorded sequence order.

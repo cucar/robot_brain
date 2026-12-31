@@ -1,92 +1,88 @@
 lap65: 12 cycles of 30 bars
 CYCLE 1 | neurons 14 | functions 6 | highest call level in the cycle 2 | the dictionary last changed at frame 30 | right A 37.93%, B 51.72%
-CYCLE 2 | neurons 17 | functions 9 | highest call level in the cycle 2 | the dictionary last changed at frame 53 | right A 70.00%, B 83.33%
-CYCLE 3 | neurons 19 | functions 11 | highest call level in the cycle 3 | the dictionary last changed at frame 89 | right A 93.33%, B 93.33%
-CYCLE 4 | neurons 24 | functions 16 | highest call level in the cycle 3 | the dictionary last changed at frame 115 | right A 90.00%, B 96.67%
-CYCLE 5 | neurons 28 | functions 20 | highest call level in the cycle 3 | the dictionary last changed at frame 146 | right A 93.33%, B 86.67%
-CYCLE 6 | neurons 28 | functions 20 | highest call level in the cycle 4 | the dictionary last changed at frame 178 | right A 96.67%, B 100.00%
-CYCLE 7 | neurons 30 | functions 22 | highest call level in the cycle 3 | the dictionary last changed at frame 206 | right A 93.33%, B 90.00%
-CYCLE 8 | neurons 32 | functions 24 | highest call level in the cycle 4 | the dictionary last changed at frame 238 | right A 100.00%, B 96.67%
-CYCLE 9 | neurons 33 | functions 25 | highest call level in the cycle 4 | the dictionary last changed at frame 268 | right A 90.00%, B 96.67%
-CYCLE 10 | neurons 36 | functions 28 | highest call level in the cycle 4 | the dictionary last changed at frame 291 | right A 96.67%, B 96.67%
-CYCLE 11 | neurons 38 | functions 30 | highest call level in the cycle 5 | the dictionary last changed at frame 328 | right A 96.67%, B 96.67%
-CYCLE 12 | neurons 39 | functions 31 | highest call level in the cycle 5 | the dictionary last changed at frame 343 | right A 90.00%, B 100.00%
-inference A: right 314 of 359 | every bar right from cycle never
+CYCLE 2 | neurons 17 | functions 9 | highest call level in the cycle 2 | the dictionary last changed at frame 53 | right A 73.33%, B 83.33%
+CYCLE 3 | neurons 19 | functions 11 | highest call level in the cycle 3 | the dictionary last changed at frame 89 | right A 86.67%, B 83.33%
+CYCLE 4 | neurons 24 | functions 16 | highest call level in the cycle 4 | the dictionary last changed at frame 116 | right A 83.33%, B 100.00%
+CYCLE 5 | neurons 26 | functions 18 | highest call level in the cycle 4 | the dictionary last changed at frame 145 | right A 93.33%, B 93.33%
+CYCLE 6 | neurons 26 | functions 18 | highest call level in the cycle 4 | the dictionary last changed at frame 178 | right A 96.67%, B 90.00%
+CYCLE 7 | neurons 29 | functions 21 | highest call level in the cycle 4 | the dictionary last changed at frame 205 | right A 96.67%, B 100.00%
+CYCLE 8 | neurons 30 | functions 22 | highest call level in the cycle 4 | the dictionary last changed at frame 235 | right A 93.33%, B 93.33%
+CYCLE 9 | neurons 32 | functions 24 | highest call level in the cycle 5 | the dictionary last changed at frame 266 | right A 96.67%, B 96.67%
+CYCLE 10 | neurons 33 | functions 25 | highest call level in the cycle 5 | the dictionary last changed at frame 283 | right A 96.67%, B 100.00%
+CYCLE 11 | neurons 33 | functions 25 | highest call level in the cycle 5 | the dictionary last changed at frame 316 | right A 93.33%, B 100.00%
+CYCLE 12 | neurons 34 | functions 26 | highest call level in the cycle 5 | the dictionary last changed at frame 343 | right A 96.67%, B 90.00%
+inference A: right 313 of 359 | every bar right from cycle never
   A cycle  1: -RWWWWRRWWRRWRWWWWWRWWWWRRWRRW
-  A cycle  2: WRWRRRWRRRRRWRRWRRRWWWRRRRRRRW
-  A cycle  3: RRRRRRWRRRRRWRRRRRRRRRRRRRRRRR
-  A cycle  4: WRRRRRWRRWRRRRRRRRRRRRRRRRRRRR
-  A cycle  5: RRRRRRRRRRRRRRRRRWRRWRRRRRRRRR
-  A cycle  6: RRRRRRRRRRRRRRRRRWRRRRRRRRRRRR
-  A cycle  7: RRRRRRRRRRRWRRRRRRRRRRRWRRRRRR
-  A cycle  8: RRRRRRRRRRRRRRRRRRRRRRRRRRRRRR
-  A cycle  9: RRRRWRWRRRRRRRRRRRRRRRRRRRRRRW
+  A cycle  2: WRWRRRWRRRRRWRRWRRRWWWRRRRRRRR
+  A cycle  3: RRRRRRWWRWRRWRRRRRRRRRRRRRRRRR
+  A cycle  4: WRRRRRWRRWRRRRRRRWRRRRRRRRRRRW
+  A cycle  5: RRRRWRWRRRRRRRRRRRRRRRRRRRRRRR
+  A cycle  6: RRRRRRRRRRRRRRRRRRRRRRRWRRRRRR
+  A cycle  7: RRRRRRWRRRRRRRRRRRRRRRRRRRRRRR
+  A cycle  8: RRRRRRRRRRRWRRRRRRRRRRRRRRRRRW
+  A cycle  9: RRRRRRRRRRRRRRRRRRRRWRRRRRRRRR
   A cycle 10: RRWRRRRRRRRRRRRRRRRRRRRRRRRRRR
-  A cycle 11: RRRRRRRRRRRRRRRRRWRRRRRRRRRRRR
-  A cycle 12: RRRRRWRRRRRWRRRRRRRRRRRRRRRRRW
-inference B: right 326 of 359 | every bar right from cycle 12
+  A cycle 11: RRRRRWRRRRRRRRRRRWRRRRRRRRRRRR
+  A cycle 12: RRRRRRRRRRRRRRRRRWRRRRRRRRRRRR
+inference B: right 324 of 359 | every bar right from cycle never
   B cycle  1: -WWWWWRWWRWRWRWRWRRRWRRWRWRRRR
   B cycle  2: RWRRRWRRRRRWRRRWWRRRRRRRRRRRRR
-  B cycle  3: RRRRRWRRRRWRRRRRRRRRRRRRRRRRRR
-  B cycle  4: RWRRRRRRRRRRRRRRRRRRRRRRRRRRRR
-  B cycle  5: WRRRRWWRRRWRRRRRRRRRRRRRRRRRRR
-  B cycle  6: RRRRRRRRRRRRRRRRRRRRRRRRRRRRRR
-  B cycle  7: WRRRRWRRRRRRRRRRRRRRRRRRRWRRRR
-  B cycle  8: WRRRRRRRRRRRRRRRRRRRRRRRRRRRRR
-  B cycle  9: RRRRRRRRRRWRRRRRRRRRRRRRRRRRRR
-  B cycle 10: WRRRRRRRRRRRRRRRRRRRRRRRRRRRRR
-  B cycle 11: RRRRRRRRRRRRRRRRRRRRRRRRRWRRRR
-  B cycle 12: RRRRRRRRRRRRRRRRRRRRRRRRRRRRRR
-recognition: 31 functions | the dictionary last changed at frame 343
-NEVERCALLED 0 of 31
-  combination calls per frame, per cycle: 1:000000101011000111110100000010 2:100100100010000110100110000010 3:100110100010000110100110000010 4:100110100010000110100110000010 5:100110100010000110100110000010 6:100110100010000110100110000010 7:100110100010000110100110000010 8:100110100010000110100110000010 9:100110100010000110100110000010 10:100110100010000110100110000010 11:100110100010000110100110000010 12:100110100010000110100110000010
+  B cycle  3: WRRRRWRRRRWWRRRRRRRRRRRRRWRRRR
+  B cycle  4: RRRRRRRRRRRRRRRRRRRRRRRRRRRRRR
+  B cycle  5: WRRRRWRRRRRRRRRRRRRRRRRRRRRRRR
+  B cycle  6: RRRRRRWRRRWRRRRWRRRRRRRRRRRRRR
+  B cycle  7: RRRRRRRRRRRRRRRRRRRRRRRRRRRRRR
+  B cycle  8: RRRRRRRRRRWRRRRRRRRRRRRRRWRRRR
+  B cycle  9: WRRRRRRRRRRRRRRRRRRRRRRRRRRRRR
+  B cycle 10: RRRRRRRRRRRRRRRRRRRRRRRRRRRRRR
+  B cycle 11: RRRRRRRRRRRRRRRRRRRRRRRRRRRRRR
+  B cycle 12: RRRRRWWRRRWRRRRRRRRRRRRRRRRRRR
+recognition: 26 functions | the dictionary last changed at frame 343
+NEVERCALLED 0 of 26
+  combination calls per frame, per cycle: 1:000000101011000111110100000010 2:100100100010000110100110000010 3:100100100010000110100100000010 4:100100100010000110100100000010 5:100100100010000110100100000010 6:100100100010000110100100000010 7:100100100010000110100100000010 8:100100100010000110100100000010 9:100100100010000110100100000010 10:100100100010000110100100000010 11:100100100010000110100100000010 12:100100100010000110100100000010
   one call on the apex stands for A's six bars of a lap: never
   one call on the apex stands for B's six bars of a lap: never
   one call on the apex stands for every channel's six bars of a lap: never
   A: bar 6 of cycle 11 (frame 330) first comes under a level-3 call at frame 333
   B: bar 6 of cycle 11 (frame 330) first comes under a level-3 call at frame 333
-  dictionary: level 1 | association between bars | 3 | with a call in the last cycle 3
+  dictionary: level 1 | across the channels in time | 1 | with a call in the last cycle 0
+  dictionary: level 1 | association between bars | 2 | with a call in the last cycle 2
   dictionary: level 2 | association between bars | 1 | with a call in the last cycle 1
   dictionary: level 2 | over the combination calls | 4 | with a call in the last cycle 2
-  dictionary: level 3 | across the channels in time | 3 | with a call in the last cycle 2
-  dictionary: level 3 | over the combination calls | 9 | with a call in the last cycle 5
-  dictionary: level 4 | across the channels in time | 7 | with a call in the last cycle 4
-  dictionary: level 4 | over the combination calls | 2 | with a call in the last cycle 0
-  dictionary: level 5 | across the channels in time | 1 | with a call in the last cycle 1
-  dictionary: level 5 | over the combination calls | 1 | with a call in the last cycle 0
+  dictionary: level 3 | across the channels in time | 5 | with a call in the last cycle 2
+  dictionary: level 3 | association between bars | 1 | with a call in the last cycle 1
+  dictionary: level 3 | over the combination calls | 4 | with a call in the last cycle 3
+  dictionary: level 4 | across the channels in time | 1 | with a call in the last cycle 1
+  dictionary: level 4 | over the combination calls | 3 | with a call in the last cycle 2
+  dictionary: level 5 | across the channels in time | 4 | with a call in the last cycle 2
   function f8 | level 1 | nodes A↑, B↑ | relations A↑ → B↑ at t0 | a call in the last cycle
   function f9 | level 1 | nodes A↓, B↑, B↓ | relations A↓ → B↑ at t0; B↑ → B↓ at t1; B↓ → A↓ at t-1 | a cycle | a call in the last cycle
-  function f16 | level 1 | nodes A↑, B↓ | relations A↑ → B↓ at t0 | a call in the last cycle
+  function f20 | level 1 | nodes A↑, B↑ | relations A↑ → B↑ at t1
   function f10 | level 2 | nodes call(f8), A↓, B↓ | relations call(f8) → A↓ at t1; A↓ → B↓ at t0; B↓ → call(f8) at t-1 | a cycle | a call in the last cycle
-  function f11 | level 2 | nodes A↓, call(f8) | relations A↓ → call(f8) at t1 | a call in the last cycle
+  function f11 | level 2 | nodes A↓, call(f8), B↓ | relations A↓ → call(f8) at t1; call(f8) → B↓ at t1
   function f12 | level 2 | nodes A↑, call(f9) | relations A↑ → call(f9) at t1
   function f13 | level 2 | nodes A↑, call(f9) | relations A↑ → call(f9) at t0 | a call in the last cycle
-  function f15 | level 2 | nodes A↓, call(f8) | relations A↓ → call(f8) at t1
-  function f14 | level 3 | nodes call(f9), call(f11), call(f16) | relations call(f9) → call(f11) at t1; call(f11) → call(f16) at t1
+  function f15 | level 2 | nodes A↓, call(f8) | relations A↓ → call(f8) at t1 | a call in the last cycle
+  function f14 | level 3 | nodes call(f10), call(f8), call(f9) | relations call(f10) → call(f8) at t1; call(f8) → call(f9) at t1 | a call in the last cycle
+  function f16 | level 3 | nodes call(f15), A↑, B↓ | relations call(f15) → A↑ at t1; A↑ → B↓ at t0; B↓ → call(f15) at t-1 | a cycle | a call in the last cycle
   function f17 | level 3 | nodes A↓, call(f13), call(f8) | relations A↓ → call(f13) at t1; call(f13) → call(f8) at t1
-  function f19 | level 3 | nodes B↑, call(f11) | relations B↑ → call(f11) at t0 | a call in the last cycle
-  function f20 | level 3 | nodes B↑, call(f11) | relations B↑ → call(f11) at t1
+  function f18 | level 3 | nodes call(f10), call(f10), B↑ | relations call(f10) → call(f10) at t1; call(f10) → B↑ at t1 | a call in the last cycle
+  function f19 | level 3 | nodes call(f9), call(f15) | relations call(f9) → call(f15) at t1 | a call in the last cycle
   function f21 | level 3 | nodes A↓, call(f13) | relations A↓ → call(f13) at t1 | a call in the last cycle
-  function f23 | level 3 | nodes call(f9), call(f11) | relations call(f9) → call(f11) at t1 | a call in the last cycle
-  function f25 | level 3 | nodes call(f16), call(f13) | relations call(f16) → call(f13) at t1
-  function f26 | level 3 | nodes call(f9), call(f11) | relations call(f9) → call(f11) at t0
-  function f27 | level 3 | nodes call(f10), call(f10), B↑ | relations call(f10) → call(f10) at t1; call(f10) → B↑ at t1 | a call in the last cycle
-  function f28 | level 3 | nodes call(f11), call(f16) | relations call(f11) → call(f16) at t1 | a call in the last cycle
-  function f32 | level 3 | nodes call(f10), call(f8), call(f9) | relations call(f10) → call(f8) at t1; call(f8) → call(f9) at t1 | a call in the last cycle
-  function f42 | level 3 | nodes call(f8), call(f13) | relations call(f8) → call(f13) at t1 | a call in the last cycle
-  function f22 | level 4 | nodes call(f8), call(f13), call(f23) | relations call(f8) → call(f13) at t1; call(f13) → call(f23) at t1
-  function f29 | level 4 | nodes call(f21), call(f13), B↑ | relations call(f21) → call(f13) at t-1; call(f13) → B↑ at t1; B↑ → call(f21) at t1 | a cycle | a call in the last cycle
-  function f33 | level 4 | nodes call(f13), B↑, call(f21) | relations call(f13) → B↑ at t1; B↑ → call(f21) at t0
-  function f34 | level 4 | nodes call(f21), call(f19), B↓ | relations call(f21) → call(f19) at t-1; call(f19) → B↓ at t1; B↓ → call(f21) at t1 | a cycle | a call in the last cycle
-  function f35 | level 4 | nodes call(f8), call(f13), call(f23) | relations call(f8) → call(f13) at t1; call(f13) → call(f23) at t1
-  function f36 | level 4 | nodes call(f27), call(f28) | relations call(f27) → call(f28) at t1
-  function f37 | level 4 | nodes call(f19), B↓, call(f21) | relations call(f19) → B↓ at t1; B↓ → call(f21) at t0
-  function f39 | level 4 | nodes call(f23), call(f27) | relations call(f23) → call(f27) at t1 | a call in the last cycle
-  function f40 | level 4 | nodes call(f28), call(f32) | relations call(f28) → call(f32) at t0 | a call in the last cycle
-  function f38 | level 5 | nodes call(f8), call(f13), call(f39) | relations call(f8) → call(f13) at t1; call(f13) → call(f39) at t1
-  function f41 | level 5 | nodes call(f28), call(f29) | relations call(f28) → call(f29) at t1 | a call in the last cycle
-  calls on the apex at the last frame: 3 | reaching frames 355-360: 2
-  apex: call of f39 | level 4 | frames {351} | channels 1
-  apex: call of f41 | level 5 | frames {351, 352, 353, 354, 355, 356, 357, 358} | channels 2
+  function f23 | level 3 | nodes call(f13), B↑ | relations call(f13) → B↑ at t1
+  function f24 | level 3 | nodes B↑, call(f15), B↓ | relations B↑ → call(f15) at t1; call(f15) → B↓ at t1
+  function f25 | level 3 | nodes call(f13), B↑ | relations call(f13) → B↑ at t1
+  function f28 | level 3 | nodes B↑, call(f15) | relations B↑ → call(f15) at t1 | a call in the last cycle
+  function f22 | level 4 | nodes call(f21), call(f8), call(f13) | relations call(f21) → call(f8) at t1; call(f8) → call(f13) at t1 | a call in the last cycle
+  function f27 | level 4 | nodes call(f21), call(f14) | relations call(f21) → call(f14) at t1 | a call in the last cycle
+  function f29 | level 4 | nodes call(f18), call(f16), call(f13) | relations call(f18) → call(f16) at t1; call(f16) → call(f13) at t1 | a call in the last cycle
+  function f31 | level 4 | nodes call(f21), call(f14), call(f16) | relations call(f21) → call(f14) at t1; call(f14) → call(f16) at t1
+  function f30 | level 5 | nodes call(f22), call(f19) | relations call(f22) → call(f19) at t1
+  function f33 | level 5 | nodes call(f29), B↑ | relations call(f29) → B↑ at t1 | a call in the last cycle
+  function f34 | level 5 | nodes B↓, call(f22), call(f19) | relations B↓ → call(f22) at t1; call(f22) → call(f19) at t1
+  function f36 | level 5 | nodes call(f22), B↓ | relations call(f22) → B↓ at t0 | a call in the last cycle
+  calls on the apex at the last frame: 3 | reaching frames 355-360: 3
+  apex: call of f33 | level 5 | frames {351, 352, 353, 354, 355, 356} | channels 2
+  apex: call of f21 | level 3 | frames {356, 357, 358} | channels 2
   apex: call of f10 | level 2 | frames {359, 360} | channels 2
 

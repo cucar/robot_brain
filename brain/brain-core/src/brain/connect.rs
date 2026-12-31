@@ -11,13 +11,13 @@ use super::types::ApexEntry;
 use crate::board::Activation;
 use crate::brain::Brain;
 use crate::core::{ActivationDimensions, Offset, Position};
-use crate::storage::{OutcomeTarget, OutcomeWrite, RewardOutcome};
+use crate::storage::{Consequence, ConsequenceTarget, ConsequenceWrite};
 use crate::types::*;
 
 impl Brain {
-    /// Collect this frame's strong apex outcomes, silent action dimensions, and current + multi-frame
-    /// reward shares per holder neuron (pure `Board` + `Registry` read, 0 `Thalamus` ops).
-    pub(crate) fn collect_reward_tasks(&self) -> Vec<(NeuronId, Vec<OutcomeWrite>)> {
+    /// Step 5 (Credit): collect this frame's strong apex consequences, silent action dimensions, and
+    /// current + multi-frame reward shares per holder neuron (pure `Board` + `Registry` read, 0 ops).
+    pub(crate) fn collect_consequence_tasks(&self) -> Vec<(NeuronId, Vec<ConsequenceWrite>)> {
 
         // Snapshot this frame's strong apex activations, rewards, and silent action dimensions.
         let window = self.time_size() as i64;
@@ -107,7 +107,7 @@ impl Brain {
         ran_at
     }
 
-    /// Gather batched `OutcomeWrite`s per holder neuron across all strong activations not covered before this frame.
+    /// Gather batched `ConsequenceWrite`s per holder neuron across all strong activations not covered before this frame.
     fn gather_holder_reward_writes(
         &self,
         window: i64,
@@ -115,10 +115,10 @@ impl Brain {
         rewards: &[Reward],
         silent_dims: &[NeuronDimensionId],
         ran_at: &FxHashMap<FrameNumber, Vec<(ChannelId, NeuronId)>>,
-    ) -> Vec<(NeuronId, Vec<OutcomeWrite>)> {
+    ) -> Vec<(NeuronId, Vec<ConsequenceWrite>)> {
 
-        // Bucket outcome writes by holder `NeuronId` across eligible live activations.
-        let mut by_holder: FxHashMap<NeuronId, Vec<OutcomeWrite>> = FxHashMap::default();
+        // Bucket consequence writes by holder `NeuronId` across eligible live activations.
+        let mut by_holder: FxHashMap<NeuronId, Vec<ConsequenceWrite>> = FxHashMap::default();
         let mut order: Vec<NeuronId> = Vec::new();
         for activation in self.board.activations.values() {
             let Some(observation_id) = activation.observation_id else { continue; };
@@ -141,7 +141,7 @@ impl Brain {
             .collect()
     }
 
-    /// Build all outcome and reward-share writes for one eligible activation across its current and past stances.
+    /// Build all consequence and reward-share writes for one eligible activation across its current and past stances.
     fn collect_outcome_writes(
         &self,
         activation: &Activation,
@@ -151,7 +151,7 @@ impl Brain {
         rewards: &[Reward],
         silent_dims: &[NeuronDimensionId],
         ran_at: &FxHashMap<FrameNumber, Vec<(ChannelId, NeuronId)>>,
-    ) -> Vec<OutcomeWrite> {
+    ) -> Vec<ConsequenceWrite> {
 
         // Build the activation's current stance plus every prior tip stance from in-place extensions.
         let mut stances: Vec<(FrameNumber, PhaseId, &Position)> = Vec::with_capacity(1 + activation.past_tips.len());
@@ -199,7 +199,7 @@ impl Brain {
         rewards: &[Reward],
         silent_dims: &[NeuronDimensionId],
         ran_at: &FxHashMap<FrameNumber, Vec<(ChannelId, NeuronId)>>,
-        writes: &mut Vec<OutcomeWrite>,
+        writes: &mut Vec<ConsequenceWrite>,
     ) {
 
         // Record strong apex targets, silent action dimensions, and multi-frame reward shares in order.
@@ -219,17 +219,17 @@ impl Brain {
         age: u32,
         apex: &[ApexEntry],
         rewards: &[Reward],
-        writes: &mut Vec<OutcomeWrite>,
+        writes: &mut Vec<ConsequenceWrite>,
     ) {
 
         // Record each policy-admitted apex target together with its share of this frame's rewards.
         for target in apex {
             if !self.policy.future[activation.kind as usize][target.kind as usize] { continue; }
-            writes.push(OutcomeWrite::Record {
+            writes.push(ConsequenceWrite::Record {
                 observation_id,
-                outcome: RewardOutcome {
+                consequence: Consequence {
                     holder_phase: stance_phase,
-                    target: OutcomeTarget::Neuron(target.neuron_id, target.phase),
+                    target: ConsequenceTarget::Neuron(target.neuron_id, target.phase),
                     offset: Self::make_outcome_offset(
                         &activation.activation_dimensions,
                         stance_pos,
@@ -299,17 +299,17 @@ impl Brain {
         stance_phase: PhaseId,
         age: u32,
         silent_dims: &[NeuronDimensionId],
-        writes: &mut Vec<OutcomeWrite>,
+        writes: &mut Vec<ConsequenceWrite>,
     ) {
 
-        // Skip unless this holder's kind admits action outcomes.
+        // Skip unless this holder's kind admits action consequences.
         if !self.policy.future[activation.kind as usize][NeuronKind::Action as usize] { return; }
         for &dim in silent_dims {
-            writes.push(OutcomeWrite::Record {
+            writes.push(ConsequenceWrite::Record {
                 observation_id,
-                outcome: RewardOutcome {
+                consequence: Consequence {
                     holder_phase: stance_phase,
-                    target: OutcomeTarget::Silent(dim),
+                    target: ConsequenceTarget::Silent(dim),
                     offset: Offset::make(1, |_| Some(age as i32)),
                     frame: self.frame_no,
                     reward: 0.0,
@@ -327,7 +327,7 @@ impl Brain {
         window: i64,
         rewards: &[Reward],
         ran_at: &FxHashMap<FrameNumber, Vec<(ChannelId, NeuronId)>>,
-        writes: &mut Vec<OutcomeWrite>,
+        writes: &mut Vec<ConsequenceWrite>,
     ) {
 
         // Walk each reported reward and distribute linearly decaying shares over `1..span.min(age)`.
@@ -347,7 +347,7 @@ impl Brain {
         span: u32,
         reward: &Reward,
         ran_at: &FxHashMap<FrameNumber, Vec<(ChannelId, NeuronId)>>,
-        writes: &mut Vec<OutcomeWrite>,
+        writes: &mut Vec<ConsequenceWrite>,
     ) {
 
         // Emit either an unscoped share or channel-scoped action shares at each prior frame offset.
@@ -356,7 +356,7 @@ impl Brain {
             let frame = self.frame_no - delay as FrameNumber;
             let offset_t = (age - delay) as i32;
             if reward.channels.is_empty() {
-                writes.push(OutcomeWrite::Share {
+                writes.push(ConsequenceWrite::Share {
                     observation_id,
                     holder_phase: stance_phase,
                     offset_t,
@@ -390,13 +390,13 @@ impl Brain {
         share: f64,
         channels: &[ChannelId],
         ran: &[(ChannelId, NeuronId)],
-        writes: &mut Vec<OutcomeWrite>,
+        writes: &mut Vec<ConsequenceWrite>,
     ) {
 
         // Attribute `share` to each action executed on a matching channel during `frame`.
         for &(channel, action) in ran {
             if !channels.contains(&channel) { continue; }
-            writes.push(OutcomeWrite::Share {
+            writes.push(ConsequenceWrite::Share {
                 observation_id,
                 holder_phase: stance_phase,
                 offset_t,

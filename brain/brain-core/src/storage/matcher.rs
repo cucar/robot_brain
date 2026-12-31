@@ -1,112 +1,105 @@
 /// Parallel 2-hop edge-to-relation matching on `Thalamus` routed through `Region -> Column -> Neuron`.
 ///
 /// Hop 1 (`get_edge_functions`): query each edge's `top_a` neuron in parallel for potential matching
-/// functions from its local `function_index` (and piggyback `used_by` parent IDs during recognition).
+/// functions from its local `function_index` (and piggyback raw `used_by` parent lists during recognition).
 /// Hop 2 (`match_edge_relations`): query each potential interneuron in parallel to match those edges
-/// against its own `Function` relations (and piggyback `Leave`/`Cut-Split`/`Inline-Merge` local scans
-/// on newly discovered `used_by` parents during recognition).
+/// against its own `Function` relations, returning `FunctionMatches` ordered by `interneuron_id`.
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 use super::thalamus::Thalamus;
 use crate::board::Edge;
 use crate::core::Offset;
-use crate::storage::{IndexDelta, Neuron, PreScannedCandidate, RecognitionOp};
+use crate::storage::{FunctionIndexUpdate, Neuron, RecognitionOp};
 use crate::types::*;
 
-/// Per-neuron payload for the fused `index_deltas` + `RecognitionOp`s + `get_edge_functions` op.
+/// Per-neuron payload for the fused `index_updates` + `RecognitionOp`s + `get_edge_functions` op.
 struct FusedPostWaveTask<'a> {
-    index_deltas: Vec<IndexDelta>,
+    index_updates: Vec<FunctionIndexUpdate>,
     recognition_ops: Vec<RecognitionOp>,
     edge_queries: Vec<(usize, NeuronId, &'a Offset)>,
-}
-
-/// Per-interneuron payload executed inside recognition Hop 2 (`match_edge_relations` + pre-scan).
-struct RecognitionHop2Task {
-    edge_indices: Vec<usize>,
-    collect_pre_scan: bool,
 }
 
 impl Thalamus {
     /// Match every edge in `edges` against `Thalamus` in two parallel neuron-local hops,
     /// returning full-stack matches already grouped per matched interneuron (sorted by `interneuron_id`).
     pub fn match_edges(&mut self, edges: &[&Edge]) -> Vec<FunctionMatches> {
-
-        // Short-circuit empty edge batches, then run Hop 1 followed by Hop 2.
-        if edges.is_empty() { return Vec::new(); }
-        let edge_functions = self.get_edge_functions(edges);
-        self.match_edge_relations(edges, edge_functions)
+        self.match_edges_inner(edges, None)
     }
 
-    /// Match every edge in `edges` for `recognize_frame` in two parallel hops:
-    /// - Hop 1 piggybacks `used_by` parent IDs from visited `top_a` neurons into `used_by_out`.
-    /// - Hop 2 (when Hop 1 finds edge matches) piggybacks `Leave`/`Cut-Split`/`Inline-Merge` local
-    ///   scans on newly discovered `used_by` parents into `pre_scans_out` at 0 extra ops.
-    pub fn match_edges_for_recognition(
+    /// Match every edge in `edges` in two parallel hops while piggybacking raw `used_by` parent IDs
+    /// from every `top_a` neuron visited during Hop 1 into `used_by_out` (0 extra ops).
+    pub fn match_edges_collecting_used_by(
         &mut self,
         edges: &[&Edge],
         used_by_out: &mut FxHashMap<NeuronId, Vec<NeuronId>>,
-        pre_scans_out: &mut FxHashMap<NeuronId, PreScannedCandidate>,
+    ) -> Vec<FunctionMatches> {
+        self.match_edges_inner(edges, Some(used_by_out))
+    }
+
+    /// Shared 2-hop edge-matching driver that optionally collects `used_by` parent IDs during Hop 1.
+    fn match_edges_inner(
+        &mut self,
+        edges: &[&Edge],
+        used_by_out: Option<&mut FxHashMap<NeuronId, Vec<NeuronId>>>,
     ) -> Vec<FunctionMatches> {
 
         // Short-circuit empty edge batches.
         if edges.is_empty() { return Vec::new(); }
 
-        // Hop 1: find potential functions for each edge while piggybacking `used_by` parent IDs.
-        let (edge_functions, new_parents) = self.get_edge_functions_for_recognition(edges, used_by_out, pre_scans_out);
-        if edge_functions.is_empty() { return Vec::new(); }
+        // Hop 1: find potential functions for each edge (and optionally collect `used_by` parents).
+        let edge_functions = self.get_edge_functions(edges, used_by_out);
 
-        // Hop 2: match candidate relations while piggybacking local scans on `new_parents`.
-        self.match_edge_relations_and_pre_scan(edges, edge_functions, new_parents, pre_scans_out)
+        // Hop 2: match each edge against the relations in those interneurons' `Function` definitions.
+        self.match_edge_relations(edges, edge_functions)
     }
 
-    /// Fused Op 1 for post-learning re-recognition (`Create`, `Join`, `Inline-Merge`): executes
-    /// `raw_index_deltas`, `recognition_ops`, and Hop-1 `get_edge_functions` on `lifted_edges` in
-    /// one single parallel `dispatch` op.
-    pub(crate) fn apply_deltas_ops_and_get_edge_functions(
+    /// Fused Op 1 for post-update extension (`Join`, `Inline-Merge`): executes `raw_index_updates`,
+    /// `recognition_ops`, and Hop-1 `get_edge_functions` on `lifted_edges` in one parallel `dispatch` op.
+    pub(crate) fn apply_index_updates_ops_and_get_edge_functions(
         &mut self,
-        raw_index_deltas: Vec<(NeuronId, IndexDelta)>,
+        raw_index_updates: Vec<(NeuronId, FunctionIndexUpdate)>,
         recognition_ops: Vec<(NeuronId, RecognitionOp)>,
         lifted_edges: &[&Edge],
     ) -> (Vec<(ActivationId, ObservationId)>, Vec<(usize, Vec<NeuronId>)>) {
 
         // Bucket all three workloads per target neuron and execute in one parallel op.
-        let tasks = self.group_fused_post_wave_tasks(raw_index_deltas, recognition_ops, lifted_edges);
+        let tasks = self.group_fused_post_wave_tasks(raw_index_updates, recognition_ops, lifted_edges);
         if tasks.is_empty() { return (Vec::new(), Vec::new()); }
         let outputs = self.dispatch(tasks, |neuron, task| Self::run_fused_post_wave_task(neuron, task));
         Self::unpack_fused_post_wave_outputs(outputs)
     }
 
-    /// Bucket `raw_index_deltas`, `recognition_ops`, and `lifted_edges` Hop-1 queries by owning neuron.
+    /// Bucket `raw_index_updates`, `recognition_ops`, and `lifted_edges` Hop-1 queries by owning neuron.
     fn group_fused_post_wave_tasks<'a>(
         &self,
-        raw_index_deltas: Vec<(NeuronId, IndexDelta)>,
+        raw_index_updates: Vec<(NeuronId, FunctionIndexUpdate)>,
         recognition_ops: Vec<(NeuronId, RecognitionOp)>,
         lifted_edges: &'a [&'a Edge],
     ) -> Vec<(NeuronId, FusedPostWaveTask<'a>)> {
 
-        // Seed buckets with grouped `index_deltas`, then attach `recognition_ops` and `lifted_edges` queries.
-        let (mut tasks, mut index_of) = self.seed_fused_delta_buckets(raw_index_deltas);
+        // Seed buckets with grouped `index_updates`, then attach `recognition_ops` and `lifted_edges` queries.
+        let (mut tasks, mut index_of) = self.seed_fused_index_buckets(raw_index_updates);
         self.attach_fused_recognition_ops(recognition_ops, &mut tasks, &mut index_of);
         self.attach_fused_edge_queries(lifted_edges, &mut tasks, &mut index_of);
         tasks
     }
 
-    /// Seed `FusedPostWaveTask` buckets from grouped `raw_index_deltas`.
-    fn seed_fused_delta_buckets<'a>(
+    /// Seed `FusedPostWaveTask` buckets from grouped `raw_index_updates`.
+    fn seed_fused_index_buckets<'a>(
         &self,
-        raw_index_deltas: Vec<(NeuronId, IndexDelta)>,
+        raw_index_updates: Vec<(NeuronId, FunctionIndexUpdate)>,
     ) -> (Vec<(NeuronId, FusedPostWaveTask<'a>)>, FxHashMap<NeuronId, usize>) {
 
-        // Convert grouped deltas into initial per-neuron tasks indexed by `NeuronId`.
-        let grouped = self.group_index_deltas(raw_index_deltas);
+        // Convert grouped updates into initial per-neuron tasks indexed by `NeuronId`.
+        let grouped = self.group_function_index_updates(raw_index_updates);
         let mut tasks = Vec::with_capacity(grouped.len());
         let mut index_of = FxHashMap::default();
-        for (target_id, index_deltas) in grouped {
+        for (target_id, index_updates) in grouped {
             index_of.insert(target_id, tasks.len());
             tasks.push((
                 target_id,
-                FusedPostWaveTask { index_deltas, recognition_ops: Vec::new(), edge_queries: Vec::new() },
+                FusedPostWaveTask { index_updates, recognition_ops: Vec::new(), edge_queries: Vec::new() },
             ));
         }
         (tasks, index_of)
@@ -164,7 +157,7 @@ impl Thalamus {
             tasks.push((
                 target_id,
                 FusedPostWaveTask {
-                    index_deltas: Vec::new(),
+                    index_updates: Vec::new(),
                     recognition_ops: Vec::new(),
                     edge_queries: Vec::new(),
                 },
@@ -174,15 +167,15 @@ impl Thalamus {
         Some(&mut tasks[pos].1)
     }
 
-    /// Execute one neuron's fused post-wave task in exact order: `index_deltas` → `recognition_ops` → `get_edge_functions`.
+    /// Execute one neuron's fused post-wave task in exact order: `index_updates` → `recognition_ops` → `get_edge_functions`.
     fn run_fused_post_wave_task(
         neuron: &mut Neuron,
         task: FusedPostWaveTask<'_>,
     ) -> (Vec<(ActivationId, ObservationId)>, Vec<(usize, Vec<NeuronId>)>) {
 
-        // Update reverse indexes first so `get_edge_functions` sees freshly registered functions immediately.
-        if !task.index_deltas.is_empty() {
-            neuron.apply_index_deltas(task.index_deltas);
+        // Update lookup indexes first so `get_edge_functions` sees freshly registered functions immediately.
+        if !task.index_updates.is_empty() {
+            neuron.apply_function_index_updates(task.index_updates);
         }
         let created = if task.recognition_ops.is_empty() {
             Vec::new()
@@ -214,71 +207,42 @@ impl Thalamus {
         (created, edge_functions)
     }
 
-    /// Hop 1 (plain): get potential matching functions for each edge from each `top_a` neuron.
-    fn get_edge_functions(&mut self, edges: &[&Edge]) -> Vec<(usize, Vec<NeuronId>)> {
-
-        // Build per-`top_a` queries, dispatch in parallel, and flatten `(edge_idx, interneuron_ids)` hits.
-        let queries = Self::get_edges_queries(edges);
-        self.dispatch(queries, |neuron, neuron_queries| neuron.get_edge_functions(&neuron_queries))
-            .into_iter()
-            .flatten()
-            .collect()
-    }
-
-    /// Hop 1 (recognition): query each `top_a` neuron for matching functions and its `used_by` list,
-    /// returning `(edge_functions, newly_discovered_unscanned_parents)`.
-    fn get_edge_functions_for_recognition(
+    /// Hop 1: get potential matching functions for each edge from each `top_a` neuron's `function_index`,
+    /// optionally piggybacking each visited neuron's `used_by` parent IDs into `used_by_out`.
+    fn get_edge_functions(
         &mut self,
         edges: &[&Edge],
-        used_by_out: &mut FxHashMap<NeuronId, Vec<NeuronId>>,
-        pre_scans_out: &FxHashMap<NeuronId, PreScannedCandidate>,
-    ) -> (Vec<(usize, Vec<NeuronId>)>, Vec<NeuronId>) {
+        used_by_out: Option<&mut FxHashMap<NeuronId, Vec<NeuronId>>>,
+    ) -> Vec<(usize, Vec<NeuronId>)> {
 
-        // Dispatch Hop 1 across every `top_a` neuron, piggybacking `used_by_parent_ids()`.
+        // Build per-`top_a` queries and execute them in parallel inside each `top_a` neuron's owning column.
         let queries = Self::get_edges_queries(edges);
+        let collect_used_by = used_by_out.is_some();
         let results = self.dispatch(queries, |neuron, neuron_queries| {
-            (neuron.get_edge_functions(&neuron_queries), neuron.id, neuron.used_by_parent_ids())
+            let hits = neuron.get_edge_functions(&neuron_queries);
+            let parents = if collect_used_by { Some((neuron.id, neuron.used_by_parent_ids())) } else { None };
+            (hits, parents)
         });
-        self.unpack_recognition_hop1_results(results, used_by_out, pre_scans_out)
+
+        // Record piggybacked `used_by` parent lists and flatten all `(edge_idx, interneuron_ids)` hits.
+        Self::unpack_edge_function_results(results, used_by_out)
     }
 
-    /// Unpack Hop-1 recognition responses, filing `used_by` lists and collecting newly discovered
-    /// living parent IDs that have not been pre-scanned yet.
-    fn unpack_recognition_hop1_results(
-        &self,
-        results: Vec<(Vec<(usize, Vec<NeuronId>)>, NeuronId, Vec<NeuronId>)>,
-        used_by_out: &mut FxHashMap<NeuronId, Vec<NeuronId>>,
-        pre_scans_out: &FxHashMap<NeuronId, PreScannedCandidate>,
-    ) -> (Vec<(usize, Vec<NeuronId>)>, Vec<NeuronId>) {
+    /// Unpack Hop 1 responses, storing any piggybacked `used_by` lists into `used_by_out` and flattening hits.
+    fn unpack_edge_function_results(
+        results: Vec<(Vec<(usize, Vec<NeuronId>)>, Option<(NeuronId, Vec<NeuronId>)>)>,
+        mut used_by_out: Option<&mut FxHashMap<NeuronId, Vec<NeuronId>>>,
+    ) -> Vec<(usize, Vec<NeuronId>)> {
 
-        // Flatten edge hits, store `used_by` per visited neuron, and deduplicate unscanned parents.
+        // Collect all edge-function hits while filing each visited neuron's `used_by` parents.
         let mut flattened = Vec::new();
-        let mut seen_new: FxHashSet<NeuronId> = FxHashSet::default();
-        let mut new_parents = Vec::new();
-        for (hits, neuron_id, parents) in results {
+        for (hits, maybe_parents) in results {
             flattened.extend(hits);
-            self.collect_unscanned_parents(&parents, pre_scans_out, &mut seen_new, &mut new_parents);
-            used_by_out.entry(neuron_id).or_insert(parents);
-        }
-        (flattened, new_parents)
-    }
-
-    /// Append living parent IDs from `parents` not already in `pre_scans_out` or `seen_new`.
-    fn collect_unscanned_parents(
-        &self,
-        parents: &[NeuronId],
-        pre_scans_out: &FxHashMap<NeuronId, PreScannedCandidate>,
-        seen_new: &mut FxHashSet<NeuronId>,
-        new_parents: &mut Vec<NeuronId>,
-    ) {
-
-        // Queue each living unscanned parent once for piggybacked Hop-2 local scanning.
-        for &parent_id in parents {
-            if !self.registry.is_alive(parent_id) || pre_scans_out.contains_key(&parent_id) { continue; }
-            if seen_new.insert(parent_id) {
-                new_parents.push(parent_id);
+            if let (Some(map), Some((neuron_id, parents))) = (used_by_out.as_deref_mut(), maybe_parents) {
+                map.entry(neuron_id).or_insert(parents);
             }
         }
+        flattened
     }
 
     /// Group each edge into a `(edge_idx, top_b_neuron_id, &edge.offset)` query bucketed under
@@ -306,79 +270,6 @@ impl Thalamus {
             }
         }
         grouped
-    }
-
-    /// Hop 2 (recognition): match each edge against potential interneurons' `Function` definitions
-    /// while piggybacking `Leave`/`Cut-Split`/`Inline-Merge` local scans for `new_parents` in 1 op.
-    fn match_edge_relations_and_pre_scan(
-        &mut self,
-        edges: &[&Edge],
-        edge_functions: Vec<(usize, Vec<NeuronId>)>,
-        new_parents: Vec<NeuronId>,
-        pre_scans_out: &mut FxHashMap<NeuronId, PreScannedCandidate>,
-    ) -> Vec<FunctionMatches> {
-
-        // Merge edge-matching queries and `new_parents` pre-scan flags into sorted per-interneuron tasks.
-        let tasks = self.build_recognition_hop2_tasks(edge_functions, new_parents);
-        if tasks.is_empty() { return Vec::new(); }
-
-        // Dispatch Hop 2 in parallel, storing pre-scans and returning matches in deterministic ID order.
-        let outputs = self.dispatch(tasks, |neuron, task| {
-            let matches = if task.edge_indices.is_empty() {
-                None
-            }
-            else {
-                neuron.match_edge_relations(edges, &task.edge_indices)
-            };
-            let pre_scan = task.collect_pre_scan.then(|| (neuron.id, neuron.pre_scan_candidate()));
-            (matches, pre_scan)
-        });
-        Self::unpack_recognition_hop2_outputs(outputs, pre_scans_out)
-    }
-
-    /// Merge Hop-2 edge-matching buckets with `new_parents` pre-scan requests, sorted by `interneuron_id`.
-    fn build_recognition_hop2_tasks(
-        &self,
-        edge_functions: Vec<(usize, Vec<NeuronId>)>,
-        new_parents: Vec<NeuronId>,
-    ) -> Vec<(NeuronId, RecognitionHop2Task)> {
-
-        // Start from living edge-matching queries, then fold in `new_parents` pre-scan requests.
-        let mut by_interneuron: FxHashMap<NeuronId, RecognitionHop2Task> = self
-            .get_interneuron_queries(edge_functions)
-            .into_iter()
-            .map(|(id, edge_indices)| (id, RecognitionHop2Task { edge_indices, collect_pre_scan: false }))
-            .collect();
-        for parent_id in new_parents {
-            by_interneuron
-                .entry(parent_id)
-                .and_modify(|task| task.collect_pre_scan = true)
-                .or_insert(RecognitionHop2Task { edge_indices: Vec::new(), collect_pre_scan: true });
-        }
-
-        // Sort by `interneuron_id` so returned `FunctionMatches` order never depends on thread scheduling.
-        let mut tasks: Vec<(NeuronId, RecognitionHop2Task)> = by_interneuron.into_iter().collect();
-        tasks.sort_unstable_by_key(|&(interneuron_id, _)| interneuron_id);
-        tasks
-    }
-
-    /// Store piggybacked Hop-2 `PreScannedCandidate`s into `pre_scans_out` and collect `FunctionMatches`.
-    fn unpack_recognition_hop2_outputs(
-        outputs: Vec<(Option<FunctionMatches>, Option<(NeuronId, PreScannedCandidate)>)>,
-        pre_scans_out: &mut FxHashMap<NeuronId, PreScannedCandidate>,
-    ) -> Vec<FunctionMatches> {
-
-        // Preserve sorted `FunctionMatches` order while filing each pre-scanned candidate.
-        let mut matches = Vec::new();
-        for (maybe_match, maybe_scan) in outputs {
-            if let Some(function_matches) = maybe_match {
-                matches.push(function_matches);
-            }
-            if let Some((interneuron_id, scan)) = maybe_scan {
-                pre_scans_out.insert(interneuron_id, scan);
-            }
-        }
-        matches
     }
 
     /// Hop 2: match each edge against the relations of its potential interneurons' `Function` definitions,

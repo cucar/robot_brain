@@ -3,26 +3,26 @@ EPISODE 1 | dictionary changed | functions 1 | right 0/1 | calls on the apex per
   episode  1: added 1 retired 0 | right 0/1 (spoke 0) | max levels 2 | neurons 13 functions 1 |  | digit:said 5:- | apex 10 (0 kept, 10 new, 0 gone) levels 2 added 1 [#12@10,3 #12@6,11 #12@6,4 #12@8,10 #12@8,7 #12@9,8 #12@9,9 B@6,5 B@6,6 B@8,4]
 EPISODE 2 | dictionary changed | functions 2 | right 1/1 | calls on the apex per image 6.0
   episode  2: added 1 retired 0 | right 1/1 (spoke 1) | max levels 3 | neurons 14 functions 2 |  | digit:said 5:5 | apex 9 (8 kept, 1 new, 2 gone) levels 3 added 1 [#12@10,3 #12@6,4 #12@8,7 #12@9,8 #12@9,9 #13@6,11 B@6,5 B@6,6 B@8,4]
-EPISODE 3 | dictionary changed | functions 5 | right 1/1 | calls on the apex per image 5.0
-  episode  3: added 3 retired 0 | right 1/1 (spoke 1) | max levels 4 | neurons 17 functions 5 |  | digit:said 5:5 | apex 5 (1 kept, 4 new, 8 gone) levels 4 added 3 [#12@6,4 #13@9,9 #14@6,6 #15@10,3 #16@9,8]
+EPISODE 3 | dictionary changed | functions 5 | right 1/1 | calls on the apex per image 4.0
+  episode  3: added 3 retired 0 | right 1/1 (spoke 1) | max levels 4 | neurons 17 functions 5 |  | digit:said 5:5 | apex 5 (1 kept, 4 new, 8 gone) levels 4 added 3 [#13@9,9 #14@6,6 #15@6,4 #16@9,8 B@8,4]
 EPISODE 4 | dictionary changed | functions 5 | right 1/1 | calls on the apex per image 3.0
-  episode  4: added 0 retired 0 | right 1/1 (spoke 1) | max levels 3 | neurons 17 functions 5 |  | digit:said 5:5 | apex 3 (1 kept, 2 new, 4 gone) levels 3 added 0
-EPISODE 5 | dictionary changed | functions 5 | right 1/1 | calls on the apex per image 2.0
-  episode  5: added 0 retired 0 | right 1/1 (spoke 1) | max levels 4 | neurons 17 functions 5 |  | digit:said 5:5 | apex 2 (1 kept, 1 new, 2 gone) levels 4 added 0
-EPISODE 6 | dictionary changed | functions 6 | right 1/1 | calls on the apex per image 2.0
-  episode  6: added 1 retired 0 | right 1/1 (spoke 1) | max levels 4 | neurons 18 functions 6 |  | digit:said 5:5 | apex 2 (1 kept, 1 new, 1 gone) levels 4 added 1
-EPISODE 7 | dictionary changed | functions 6 | right 1/1 | calls on the apex per image 2.0
-  episode  7: added 0 retired 0 | right 1/1 (spoke 1) | max levels 4 | neurons 18 functions 6 |  | digit:said 5:5 | apex 2 (1 kept, 1 new, 1 gone) levels 4 added 0
-EPISODE 8 | dictionary changed | functions 6 | right 1/1 | calls on the apex per image 1.0
-  episode  8: added 0 retired 0 | right 1/1 (spoke 1) | max levels 5 | neurons 18 functions 6 |  | digit:said 5:5 | apex 1 (0 kept, 1 new, 2 gone) levels 5 added 0
-EPISODE 9 | dictionary changed | functions 7 | right 1/1 | calls on the apex per image 1.0
-  episode  9: added 1 retired 0 | right 1/1 (spoke 1) | max levels 5 | neurons 19 functions 7 |  | digit:said 5:5 | apex 1 (1 kept, 0 new, 0 gone) levels 5 added 1
-EPISODE 10 | dictionary changed | functions 6 | right 1/1 | calls on the apex per image 2.0
-  episode 10: added 0 retired 1 | right 1/1 (spoke 1) | max levels 5 | neurons 19 functions 6 |  | digit:said 5:5 | apex 2 (0 kept, 2 new, 1 gone) levels 5 added 0
-EPISODE 11 | dictionary changed | functions 7 | right 1/1 | calls on the apex per image 2.0
-  episode 11: added 1 retired 0 | right 1/1 (spoke 1) | max levels 5 | neurons 19 functions 7 |  | digit:said 5:5 | apex 2 (0 kept, 2 new, 2 gone) levels 5 added 1
-EPISODE 12 | dictionary changed | functions 7 | right 1/1 | calls on the apex per image 1.0
-  episode 12: added 0 retired 0 | right 1/1 (spoke 1) | max levels 5 | neurons 19 functions 7 |  | digit:said 5:5 | apex 1 (0 kept, 1 new, 2 gone) levels 5 added 0
+  episode  4: added 0 retired 0 | right 1/1 (spoke 1) | max levels 3 | neurons 17 functions 5 |  | digit:said 5:5 | apex 4 (3 kept, 1 new, 2 gone) levels 3 added 0
+EPISODE 5 | dictionary changed | functions 6 | right 1/1 | calls on the apex per image 2.0
+  episode  5: added 1 retired 0 | right 1/1 (spoke 1) | max levels 5 | neurons 18 functions 6 |  | digit:said 5:5 | apex 2 (0 kept, 2 new, 4 gone) levels 5 added 1
+EPISODE 6 | dictionary changed | functions 7 | right 1/1 | calls on the apex per image 2.0
+  episode  6: added 1 retired 0 | right 1/1 (spoke 1) | max levels 4 | neurons 19 functions 7 |  | digit:said 5:5 | apex 2 (1 kept, 1 new, 1 gone) levels 4 added 1
+EPISODE 7 | dictionary changed | functions 7 | right 1/1 | calls on the apex per image 2.0
+  episode  7: added 0 retired 0 | right 1/1 (spoke 1) | max levels 4 | neurons 19 functions 7 |  | digit:said 5:5 | apex 2 (1 kept, 1 new, 1 gone) levels 4 added 0
+EPISODE 8 | dictionary changed | functions 7 | right 1/1 | calls on the apex per image 1.0
+  episode  8: added 0 retired 0 | right 1/1 (spoke 1) | max levels 5 | neurons 19 functions 7 |  | digit:said 5:5 | apex 1 (0 kept, 1 new, 2 gone) levels 5 added 0
+EPISODE 9 | dictionary same | functions 7 | right 1/1 | calls on the apex per image 1.0
+  episode  9: added 0 retired 0 | right 1/1 (spoke 1) | max levels 5 | neurons 19 functions 7 |  | digit:said 5:5 | apex 1 (1 kept, 0 new, 0 gone) levels 5 added 0
+EPISODE 10 | dictionary same | functions 7 | right 1/1 | calls on the apex per image 1.0
+  episode 10: added 0 retired 0 | right 1/1 (spoke 1) | max levels 5 | neurons 19 functions 7 |  | digit:said 5:5 | apex 1 (1 kept, 0 new, 0 gone) levels 5 added 0
+EPISODE 11 | dictionary same | functions 7 | right 1/1 | calls on the apex per image 1.0
+  episode 11: added 0 retired 0 | right 1/1 (spoke 1) | max levels 5 | neurons 19 functions 7 |  | digit:said 5:5 | apex 1 (1 kept, 0 new, 0 gone) levels 5 added 0
+EPISODE 12 | dictionary same | functions 7 | right 1/1 | calls on the apex per image 1.0
+  episode 12: added 0 retired 0 | right 1/1 (spoke 1) | max levels 5 | neurons 19 functions 7 |  | digit:said 5:5 | apex 1 (1 kept, 0 new, 0 gone) levels 5 added 0
 EPISODE 13 | dictionary same | functions 7 | right 1/1 | calls on the apex per image 1.0
   episode 13: added 0 retired 0 | right 1/1 (spoke 1) | max levels 5 | neurons 19 functions 7 |  | digit:said 5:5 | apex 1 (1 kept, 0 new, 0 gone) levels 5 added 0
 EPISODE 14 | dictionary same | functions 7 | right 1/1 | calls on the apex per image 1.0
@@ -119,13 +119,12 @@ EPISODE 59 | dictionary same | functions 7 | right 1/1 | calls on the apex per i
   episode 59: added 0 retired 0 | right 1/1 (spoke 1) | max levels 5 | neurons 19 functions 7 |  | digit:said 5:5 | apex 1 (1 kept, 0 new, 0 gone) levels 5 added 0
 LASTEP image 0 (digit 5) | calls on the apex 1 | bare pixels on the apex 0 | levels 5
 EPISODE 60 | dictionary same | functions 7 | right 1/1 | calls on the apex per image 1.0
-  episode 60: added 0 retired 0 | right 1/1 (spoke 1) | max levels 5 | neurons 19 functions 7 |  | digit:said 5:5 | apex 1 (1 kept, 0 new, 0 gone) levels 5 added 0 [#19@6,11]
+  episode 60: added 0 retired 0 | right 1/1 (spoke 1) | max levels 5 | neurons 19 functions 7 |  | digit:said 5:5 | apex 1 (1 kept, 0 new, 0 gone) levels 5 added 0 [#17@6,11]
 NEVERCALLED 0 of 7
-  train: 60 images | spoke 59 | right 59 (98.3% of all, 100.0% of spoken) | lessons 60 | apex/image 1.5 | neurons 19 functions 7
-  dictionary by (relations, nodes, cycle, has interneuron): {(1, 1, true, true): 3, (1, 2, false, true): 1, (2, 3, false, true): 3}
+  train: 60 images | spoke 59 | right 59 (98.3% of all, 100.0% of spoken) | lessons 60 | apex/image 1.4 | neurons 19 functions 7
+  dictionary by (relations, nodes, cycle, has interneuron): {(1, 1, true, true): 4, (1, 2, false, true): 1, (2, 3, false, true): 1, (3, 4, false, true): 1}
+    #17(thread): #1@p0(l0)→#15@p1(l0)[+0,+1,-1] ; #15@p1(l1)→#18@p2(l0)[+0,+0,+1] ; #18@p2(l0)→#13@p3(l0)[+0,+1,+1]
     #13(thread): #12@p2(l1)→#12@p0(l2)[+0,-1,+1] ; #12@p0(l0)→#12@p1(l2)[+0,+0,+1]
-    #15(thread): #1@p0(l0)→#12@p1(l5)[+0,+1,-1] ; #12@p1(l0)→#12@p2(l1)[+0,+1,+1]
-    #19(thread): #15@p0(l0)→#17@p1(l0)[+0,+1,+1] ; #17@p1(l0)→#13@p2(l0)[+0,+1,+1]
   test: 0 images | spoke 0 | right 0 (0.0%) | apex/image 0.0 | neurons 19 functions 7
   confusion (row = digit, column = said):
     0 [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]

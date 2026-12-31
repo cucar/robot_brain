@@ -18,7 +18,7 @@ use rustc_hash::FxHashMap;
 use super::types::{BucketCandidate, Proposal};
 use crate::brain::{Brain, Output};
 use crate::core::Position;
-use crate::storage::{IndexDelta, OutcomeTally, OutcomeTarget, OutcomeWrite};
+use crate::storage::{ConsequenceSummary, ConsequenceTarget, ConsequenceWrite, FunctionIndexUpdate};
 use crate::types::*;
 
 /// Aggregated voter ballots for the next frame, keyed by `(neuron_dimension, board_position)`.
@@ -39,33 +39,33 @@ struct ElectorateReads {
 }
 
 impl Brain {
-    /// Execute the single fused end-of-frame `Thalamus` op (`Rewards` -> `Forget` + `Decommission`
-    /// parent `index_deltas` -> `Infer` tallies), resolve inference for `frame_no + 1`, and stash
-    /// weak predictions for the next frame.
-    pub(crate) fn run_end_of_frame_and_infer(
+    /// Step 8 (Infer): execute the single fused end-of-frame `Thalamus` op (Credit -> Decommission
+    /// `DropDeadNeurons` + `FunctionIndexUpdate`s -> Infer `ConsequenceSummary` reads), resolve
+    /// inference for `frame_no + 1`, and stash weak predictions for the next frame.
+    pub(crate) fn infer_next_frame(
         &mut self,
-        reward_tasks: Vec<(NeuronId, Vec<OutcomeWrite>)>,
-        pre_forget_version: usize,
-        decommission_deltas: Vec<(NeuronId, Vec<IndexDelta>)>,
+        consequence_tasks: Vec<(NeuronId, Vec<ConsequenceWrite>)>,
+        pre_decommission_version: usize,
+        decommission_updates: Vec<(NeuronId, Vec<FunctionIndexUpdate>)>,
     ) -> Vec<Output> {
 
         // Prepare electorate readers before running the single fused end-of-frame `Thalamus` op.
         let ahead = self.frame_no + 1;
         let electorate = self.collect_electorate_reads(ahead);
-        let tallies = self.thalamus.execute_end_of_frame_op(
-            reward_tasks,
-            pre_forget_version,
-            decommission_deltas,
+        let summaries = self.thalamus.execute_end_of_frame_op(
+            consequence_tasks,
+            pre_decommission_version,
+            decommission_updates,
             electorate.reads,
         );
 
-        // Apply ancestor inhibition, tally ballots, resolve outputs, and stash weak predictions.
-        let voters = self.build_voters_from_tallies(
+        // Apply ancestor inhibition, weigh ballots, resolve outputs, and stash weak predictions.
+        let voters = self.build_voters_from_summaries(
             ahead,
             electorate.candidates,
             &electorate.readers,
             &electorate.chain_of,
-            tallies,
+            summaries,
         );
         let ballots = self.tally_ballots(&voters);
         let inference = self.resolve_inference(ballots, ahead);
@@ -127,19 +127,19 @@ impl Brain {
         (readers, chain_of)
     }
 
-    /// Convert raw reader tallies into base proposals, apply ancestor inhibition, and record voter stats.
-    fn build_voters_from_tallies(
+    /// Convert raw reader consequence summaries into base proposals, apply ancestor inhibition, and record voter stats.
+    fn build_voters_from_summaries(
         &mut self,
         ahead: FrameNumber,
         candidates: Vec<ActivationId>,
         readers: &[ActivationId],
         chain_of: &FxHashMap<ActivationId, Vec<ActivationId>>,
-        tallies: Vec<Vec<OutcomeTally>>,
+        summaries: Vec<Vec<ConsequenceSummary>>,
     ) -> Vec<(ActivationId, Vec<Proposal>)> {
 
-        // Project each non-empty reader tally list into sorted base proposals.
+        // Project each non-empty reader summary list into sorted base proposals.
         let mut proposals_of: FxHashMap<ActivationId, Vec<Proposal>> = FxHashMap::default();
-        for (&activation_id, found) in readers.iter().zip(tallies) {
+        for (&activation_id, found) in readers.iter().zip(summaries) {
             if !found.is_empty() {
                 proposals_of.insert(activation_id, self.list_proposals(activation_id, &found, ahead));
             }
@@ -157,14 +157,19 @@ impl Brain {
 
     /// Turn what one activation's neuron recorded at its `(phase_id, offset_t = age + 1)` into the
     /// base symbols it proposes for `ahead`, one entry per symbol and position.
-    fn list_proposals(&self, activation_id: ActivationId, tallies: &[OutcomeTally], ahead: FrameNumber) -> Vec<Proposal> {
+    fn list_proposals(
+        &self,
+        activation_id: ActivationId,
+        summaries: &[ConsequenceSummary],
+        ahead: FrameNumber,
+    ) -> Vec<Proposal> {
 
-        // Merge tallies projecting onto the same `(neuron_dimension, pos, bucket)` target.
+        // Merge summaries projecting onto the same `(neuron_dimension, pos, bucket)` target.
         let Some(activation) = self.board.activation(activation_id) else { return Vec::new(); };
         let dim_count = self.activation_dimensions.len();
         let mut merged: FxHashMap<(NeuronDimensionId, Position, Option<u32>), (u32, f64, f64)> = FxHashMap::default();
-        for tally in tallies {
-            self.record_tally_proposal(&activation.pos, dim_count, tally, ahead, &mut merged);
+        for summary in summaries {
+            self.record_summary_proposal(&activation.pos, dim_count, summary, ahead, &mut merged);
         }
 
         // Collect merged proposals in deterministic `(neuron_dimension, pos, bucket)` order.
@@ -183,25 +188,25 @@ impl Brain {
         proposals
     }
 
-    /// Project one `OutcomeTally` onto `merged` (silence at zero in space, living base targets at `holder + offset`).
-    fn record_tally_proposal(
+    /// Project one `ConsequenceSummary` onto `merged` (silence at zero in space, living base targets at `holder + offset`).
+    fn record_summary_proposal(
         &self,
         holder_pos: &Position,
         dim_count: usize,
-        tally: &OutcomeTally,
+        summary: &ConsequenceSummary,
         ahead: FrameNumber,
         merged: &mut FxHashMap<(NeuronDimensionId, Position, Option<u32>), (u32, f64, f64)>,
     ) {
 
         // Silence in an action neuron dimension is proposed for the frame ahead, at zero in space.
-        let named = match tally.target {
-            OutcomeTarget::Neuron(neuron, _) => neuron,
-            OutcomeTarget::Silent(neuron_dim) => {
+        let named = match summary.target {
+            ConsequenceTarget::Neuron(neuron, _) => neuron,
+            ConsequenceTarget::Silent(neuron_dim) => {
                 let silent_dims = self.neuron_dimension_activation_dimensions(neuron_dim);
                 let pos = Position::make(dim_count, |axis| {
                     if axis == 0 { Some(ahead as i32) } else { silent_dims.has(axis).then_some(0) }
                 });
-                merged.entry((neuron_dim, pos, None)).or_insert((0, 0.0, 0.0)).0 += tally.count;
+                merged.entry((neuron_dim, pos, None)).or_insert((0, 0.0, 0.0)).0 += summary.count;
                 return;
             }
         };
@@ -211,23 +216,23 @@ impl Brain {
         let Some(neuron_dim) = target.neuron_dimension else { return; };
         if !target.alive || target.kind == NeuronKind::Inter { return; }
 
-        // Place the base target at `holder_pos + tally.offset` across its spatial activation dimensions.
+        // Place the base target at `holder_pos + summary.offset` across its spatial activation dimensions.
         let target_dims = self.neuron_dimension_activation_dimensions(neuron_dim);
         let pos = Position::make(dim_count, |axis| {
             if axis == 0 {
                 Some(ahead as i32)
             }
             else if target_dims.has(axis) {
-                Some(holder_pos[axis] + tally.offset[axis])
+                Some(holder_pos[axis] + summary.offset[axis])
             }
             else {
                 None
             }
         });
         let entry = merged.entry((neuron_dim, pos, Some(target.bucket))).or_insert((0, 0.0, 0.0));
-        entry.0 += tally.count;
-        entry.1 += tally.total;
-        entry.2 += tally.abs_total;
+        entry.0 += summary.count;
+        entry.1 += summary.total;
+        entry.2 += summary.abs_total;
     }
 
     /// Silence each covered candidate in every neuron dimension where any covering ancestor proposes.
