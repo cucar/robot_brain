@@ -2,56 +2,56 @@ two: 10 cycles of 12 bars
   KGC moves per cycle: DUDUDUUDUDUU
   GLD moves per cycle: UDDDDDDUDDUU
 CYCLE 1 | neurons 10 | functions 2 | highest call level in the cycle 1 | the dictionary last changed at frame 9 | right KGC 60.00%, GLD 60.00%
-CYCLE 2 | neurons 11 | functions 3 | highest call level in the cycle 2 | the dictionary last changed at frame 15 | right KGC 75.00%, GLD 58.33%
-CYCLE 3 | neurons 13 | functions 5 | highest call level in the cycle 2 | the dictionary last changed at frame 27 | right KGC 83.33%, GLD 8.33%
-CYCLE 4 | neurons 14 | functions 6 | highest call level in the cycle 3 | the dictionary last changed at frame 46 | right KGC 83.33%, GLD 83.33%
-CYCLE 5 | neurons 16 | functions 8 | highest call level in the cycle 3 | the dictionary last changed at frame 58 | right KGC 100.00%, GLD 83.33%
-CYCLE 6 | neurons 16 | functions 8 | highest call level in the cycle 4 | the dictionary last changed at frame 70 | right KGC 100.00%, GLD 100.00%
-CYCLE 7 | neurons 17 | functions 9 | highest call level in the cycle 3 | the dictionary last changed at frame 84 | right KGC 100.00%, GLD 83.33%
-CYCLE 8 | neurons 16 | functions 8 | highest call level in the cycle 3 | the dictionary last changed at frame 96 | right KGC 100.00%, GLD 66.67%
-CYCLE 9 | neurons 16 | functions 8 | highest call level in the cycle 3 | the dictionary last changed at frame 96 | right KGC 100.00%, GLD 100.00%
-CYCLE 10 | neurons 17 | functions 9 | highest call level in the cycle 3 | the dictionary last changed at frame 111 | right KGC 100.00%, GLD 91.67%
-inference KGC: right 107 of 118 | every bar right from cycle 5
+CYCLE 2 | neurons 12 | functions 4 | highest call level in the cycle 2 | the dictionary last changed at frame 22 | right KGC 75.00%, GLD 66.67%
+CYCLE 3 | neurons 12 | functions 4 | highest call level in the cycle 2 | the dictionary last changed at frame 22 | right KGC 91.67%, GLD 75.00%
+CYCLE 4 | neurons 14 | functions 6 | highest call level in the cycle 3 | the dictionary last changed at frame 46 | right KGC 75.00%, GLD 91.67%
+CYCLE 5 | neurons 14 | functions 6 | highest call level in the cycle 4 | the dictionary last changed at frame 58 | right KGC 100.00%, GLD 83.33%
+CYCLE 6 | neurons 15 | functions 7 | highest call level in the cycle 3 | the dictionary last changed at frame 63 | right KGC 83.33%, GLD 91.67%
+CYCLE 7 | neurons 15 | functions 7 | highest call level in the cycle 4 | the dictionary last changed at frame 82 | right KGC 100.00%, GLD 100.00%
+CYCLE 8 | neurons 16 | functions 8 | highest call level in the cycle 3 | the dictionary last changed at frame 87 | right KGC 83.33%, GLD 91.67%
+CYCLE 9 | neurons 16 | functions 8 | highest call level in the cycle 4 | the dictionary last changed at frame 106 | right KGC 100.00%, GLD 91.67%
+CYCLE 10 | neurons 17 | functions 9 | highest call level in the cycle 3 | the dictionary last changed at frame 111 | right KGC 83.33%, GLD 91.67%
+inference KGC: right 101 of 118 | every bar right from cycle never
   KGC cycle  1: --WRRWWRRRWR
-  KGC cycle  2: RWRWRRRRRRWR
-  KGC cycle  3: RRRWRRRRRRWR
-  KGC cycle  4: RRWRWRRRRRRR
+  KGC cycle  2: RWRWWRRRRRRR
+  KGC cycle  3: RRRRWRRRRRRR
+  KGC cycle  4: RRRWWRRRRRWR
   KGC cycle  5: RRRRRRRRRRRR
-  KGC cycle  6: RRRRRRRRRRRR
+  KGC cycle  6: RRRWWRRRRRRR
   KGC cycle  7: RRRRRRRRRRRR
-  KGC cycle  8: RRRRRRRRRRRR
+  KGC cycle  8: RRRWWRRRRRRR
   KGC cycle  9: RRRRRRRRRRRR
-  KGC cycle 10: RRRRRRRRRRRR
-inference GLD: right 87 of 118 | every bar right from cycle never
+  KGC cycle 10: RRRWWRRRRRRR
+inference GLD: right 100 of 118 | every bar right from cycle never
   GLD cycle  1: --RRRRWRRWWW
-  GLD cycle  2: RWWRWWWRRRRR
-  GLD cycle  3: WWWWWWRWWWWW
-  GLD cycle  4: RRRRWRWRRRRR
-  GLD cycle  5: RRRRRRRRRWRW
-  GLD cycle  6: RRRRRRRRRRRR
-  GLD cycle  7: RRRWWRRRRRRR
-  GLD cycle  8: RRRWWRWRRRRW
-  GLD cycle  9: RRRRRRRRRRRR
+  GLD cycle  2: RWWRRRWRRWRR
+  GLD cycle  3: WRRRRWRRWRRR
+  GLD cycle  4: RRRWRRRRRRRR
+  GLD cycle  5: RRRRWRRRWRRR
+  GLD cycle  6: RRRWRRRRRRRR
+  GLD cycle  7: RRRRRRRRRRRR
+  GLD cycle  8: RRRWRRRRRRRR
+  GLD cycle  9: RRRRRRRRWRRR
   GLD cycle 10: RRRWRRRRRRRR
 recognition: 9 functions | the dictionary last changed at frame 111
 NEVERCALLED 0 of 9
   combination calls per frame, per cycle: 1:000000000000 2:000000000000 3:000000000000 4:000000000000 5:000000000000 6:000000000000 7:000000000000 8:000000000000 9:000000000000 10:000000000000
-  dictionary: level 1 | GLD only | 2 | with a call in the last cycle 2
+  dictionary: level 1 | GLD only | 1 | with a call in the last cycle 1
   dictionary: level 1 | KGC only | 1 | with a call in the last cycle 1
-  dictionary: level 2 | across the channels in time | 2 | with a call in the last cycle 1
-  dictionary: level 3 | across the channels in time | 3 | with a call in the last cycle 2
-  dictionary: level 4 | across the channels in time | 1 | with a call in the last cycle 0
+  dictionary: level 2 | GLD only | 1 | with a call in the last cycle 1
+  dictionary: level 2 | across the channels in time | 1 | with a call in the last cycle 1
+  dictionary: level 3 | across the channels in time | 2 | with a call in the last cycle 2
+  dictionary: level 4 | across the channels in time | 3 | with a call in the last cycle 0
   function f8 | level 1 | nodes GLD↓ | relations GLD↓ → GLD↓ at t1 | a cycle | a call in the last cycle
   function f9 | level 1 | nodes KGC↓, KGC↑ | relations KGC↓ → KGC↑ at t1; KGC↑ → KGC↓ at t1 | a cycle | a call in the last cycle
-  function f11 | level 1 | nodes GLD↑ | relations GLD↑ → GLD↑ at t1 | a cycle | a call in the last cycle
-  function f10 | level 2 | nodes GLD↑, call(f9), call(f8) | relations GLD↑ → call(f9) at t1; call(f9) → call(f8) at t-1
-  function f12 | level 2 | nodes call(f9), call(f8) | relations call(f9) → call(f8) at t1 | a call in the last cycle
-  function f13 | level 3 | nodes call(f11), call(f12), GLD↑ | relations call(f11) → call(f12) at t-1; call(f12) → GLD↑ at t0
-  function f15 | level 3 | nodes GLD↑, call(f12) | relations GLD↑ → call(f12) at t1 | a call in the last cycle
-  function f17 | level 3 | nodes call(f11), call(f12) | relations call(f11) → call(f12) at t1 | a call in the last cycle
-  function f14 | level 4 | nodes call(f11), call(f12), call(f15) | relations call(f11) → call(f12) at t1; call(f12) → call(f15) at t1
-  calls on the apex at the last frame: 3 | reaching frames 115-120: 3
-  apex: call of f17 | level 3 | frames {111, 112, 113, 114, 115} | channels 2
-  apex: call of f15 | level 3 | frames {115, 116, 117, 118, 119} | channels 2
-  apex: call of f11 | level 1 | frames {119, 120} | channels 1
+  function f10 | level 2 | nodes GLD↑, call(f9), GLD↑ | relations GLD↑ → call(f9) at t1; call(f9) → GLD↑ at t0 | a call in the last cycle
+  function f11 | level 2 | nodes GLD↑, call(f8) | relations GLD↑ → call(f8) at t1 | a call in the last cycle
+  function f13 | level 3 | nodes call(f9), call(f11) | relations call(f9) → call(f11) at t0 | a call in the last cycle
+  function f16 | level 3 | nodes call(f10), call(f11) | relations call(f10) → call(f11) at t0 | a call in the last cycle
+  function f12 | level 4 | nodes call(f13), call(f10), call(f11) | relations call(f13) → call(f10) at t-1; call(f10) → call(f11) at t0
+  function f14 | level 4 | nodes call(f10), call(f11), call(f13) | relations call(f10) → call(f11) at t1; call(f11) → call(f13) at t1
+  function f15 | level 4 | nodes call(f10), call(f11), call(f13) | relations call(f10) → call(f11) at t1; call(f11) → call(f13) at t0
+  calls on the apex at the last frame: 2 | reaching frames 115-120: 2
+  apex: call of f16 | level 3 | frames {111, 112, 113, 114, 115} | channels 2
+  apex: call of f13 | level 3 | frames {115, 116, 117, 118, 119} | channels 2
 

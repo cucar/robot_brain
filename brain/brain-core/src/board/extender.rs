@@ -21,14 +21,38 @@ impl Board {
     /// Phase 1 of recognition: extend Calls touching `wave_edge_ids` locally using each Call's `function`
     /// (zero `Thalamus` calls), sorting competing 1-neighbor proposals, applying winners in place, and
     /// removing consumed or lifted edges from `wave_edge_ids` so only untouched edges enter Phase 2.
-    pub fn extend_wave_calls(
+    pub fn extend_wave_calls(&mut self, edge_ids: &mut Vec<EdgeId>) -> Vec<AppliedCallExtension> {
+
+        // Collect all 1-neighbor `CallExtension` proposals on `edge_ids` and apply non-conflicting winners.
+        let extensions = self.get_call_extensions(edge_ids);
+        self.apply_call_extensions(extensions, edge_ids)
+    }
+
+    /// Extend only existing Calls belonging to `interneuron_id` across `edge_ids`, removing any
+    /// consumed or lifted edges from `edge_ids` (used right after learning mutates `interneuron_id`).
+    pub fn extend_interneuron_calls(
         &mut self,
+        interneuron_id: NeuronId,
         edge_ids: &mut Vec<EdgeId>,
-        only_interneuron_id: Option<NeuronId>,
     ) -> Vec<AppliedCallExtension> {
 
-        // Collect and sort all 1-neighbor `CallExtension` proposals on `edge_ids` (highest priority last for `pop`).
-        let mut extensions = self.get_call_extensions(edge_ids, only_interneuron_id);
+        // Collect `CallExtension` proposals on `edge_ids`, keep only `interneuron_id`, and apply winners.
+        let mut extensions = self.get_call_extensions(edge_ids);
+        extensions.retain(|extension| {
+            self.activations
+                .get(&extension.call_id)
+                .is_some_and(|call| call.neuron_id == interneuron_id)
+        });
+        self.apply_call_extensions(extensions, edge_ids)
+    }
+
+    /// Greedily pop and apply sorted `extensions` in priority order, removing consumed or lifted edges
+    /// from `edge_ids` so only untouched edges remain.
+    fn apply_call_extensions(
+        &mut self,
+        mut extensions: Vec<CallExtension>,
+        edge_ids: &mut Vec<EdgeId>,
+    ) -> Vec<AppliedCallExtension> {
 
         // Pop the highest-priority extension, prune conflicting proposals, and apply it in place.
         let mut applied = Vec::new();
@@ -41,7 +65,7 @@ impl Board {
             applied.push(self.apply_call_extension(extension));
         }
 
-        // Remove edges consumed or lifted during Phase 1 so `wave_edge_ids` holds only untouched Phase-2 edges.
+        // Remove edges consumed or lifted during Phase 1 so `edge_ids` holds only untouched edges.
         if !applied.is_empty() {
             self.remove_touched_wave_edges(edge_ids, &applied);
         }
@@ -50,17 +74,13 @@ impl Board {
 
     /// Collect all 1-neighbor `CallExtension` proposals directly from `edge_ids` and sort them
     /// worst-to-best so `Vec::pop` always returns the highest-priority extension.
-    fn get_call_extensions(
-        &self,
-        edge_ids: &[EdgeId],
-        only_interneuron_id: Option<NeuronId>,
-    ) -> Vec<CallExtension> {
+    fn get_call_extensions(&self, edge_ids: &[EdgeId]) -> Vec<CallExtension> {
 
         // Inspect only edges on the current wave frontier (old untouched edges cannot open new extensions).
         let mut extensions = Vec::new();
         for &edge_id in edge_ids {
             let Some(edge) = self.edges.get(&edge_id) else { continue; };
-            self.collect_edge_extensions(edge, only_interneuron_id, &mut extensions);
+            self.collect_edge_extensions(edge, &mut extensions);
         }
 
         // Sort once worst-to-best (`Vec::retain` preserves this order when pruning invalidated entries).
@@ -69,27 +89,16 @@ impl Board {
     }
 
     /// Collect 1-neighbor `CallExtension` proposals for every Call sitting at layer `>= 1` on `edge`.
-    fn collect_edge_extensions(
-        &self,
-        edge: &Edge,
-        only_interneuron_id: Option<NeuronId>,
-        extensions: &mut Vec<CallExtension>,
-    ) {
-        self.collect_stack_edge_extensions(edge, &edge.a_stack, only_interneuron_id, extensions);
-        self.collect_stack_edge_extensions(edge, &edge.b_stack, only_interneuron_id, extensions);
+    fn collect_edge_extensions(&self, edge: &Edge, extensions: &mut Vec<CallExtension>) {
+        self.collect_stack_edge_extensions(edge, &edge.a_stack, extensions);
+        self.collect_stack_edge_extensions(edge, &edge.b_stack, extensions);
     }
 
     /// Check every covering Call frame (`layer >= 1`) in `stack` for a 1-neighbor extension across `edge`.
-    fn collect_stack_edge_extensions(
-        &self,
-        edge: &Edge,
-        stack: &ActivationStack,
-        only_interneuron_id: Option<NeuronId>,
-        extensions: &mut Vec<CallExtension>,
-    ) {
+    fn collect_stack_edge_extensions(&self, edge: &Edge, stack: &ActivationStack, extensions: &mut Vec<CallExtension>) {
 
         // Evaluate each live covering Call on `stack` against `edge` and merge any match into `extensions`.
-        for call_id in stack.get_call_ids(only_interneuron_id) {
+        for call_id in stack.get_call_ids() {
             let call = self.activations.get(&call_id).expect("edge stack references missing Call");
             assert_eq!(call.kind, NeuronKind::Inter, "edge stack layer >= 1 references non-Call activation");
             let Some(function) = call.function.as_ref() else { continue; };

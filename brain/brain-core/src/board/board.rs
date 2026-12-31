@@ -526,18 +526,17 @@ impl Board {
         self.function_matches.get(&interneuron_id)
     }
 
-    /// Clear stale matches on `edge_ids` (for `only_interneuron_id` if set, or all functions otherwise),
-    /// store every incoming `FunctionMatches` batch on `Board`, and return `(interneuron_id, new_matches_start)`
-    /// offsets marking where each function's newly appended matches begin.
+    /// Clear stale matches on `edge_ids`, store every incoming `FunctionMatches` batch on `Board`,
+    /// and return `(interneuron_id, new_matches_start)` offsets marking where each function's newly
+    /// appended matches begin.
     pub fn set_edges_matches(
         &mut self,
         edge_ids: &[EdgeId],
         batches: Vec<FunctionMatches>,
-        only_interneuron_id: Option<NeuronId>,
     ) -> Vec<(NeuronId, usize)> {
 
         // Clear stale matches on `edge_ids` first so incoming matches never duplicate existing entries.
-        self.clear_edges_matches(edge_ids, only_interneuron_id);
+        self.clear_edges_matches(edge_ids);
 
         // Append every incoming per-function match batch and record where its newly added matches start.
         let mut new_match_starts = Vec::with_capacity(batches.len());
@@ -550,18 +549,12 @@ impl Board {
         new_match_starts
     }
 
-    /// Clear stale matches across `edge_ids` either for one `interneuron_id` or across all functions.
-    fn clear_edges_matches(&mut self, edge_ids: &[EdgeId], only_interneuron_id: Option<NeuronId>) {
+    /// Clear stale matches across `edge_ids` for all functions.
+    fn clear_edges_matches(&mut self, edge_ids: &[EdgeId]) {
 
-        // Strip only `only_id`'s entries when filtered; otherwise clear every function on each edge.
+        // Remove every function's matches referencing each edge in `edge_ids`.
         for &edge_id in edge_ids {
-            if let Some(only_id) = only_interneuron_id {
-                self.remove_edge_from_function_matches(only_id, edge_id);
-                self.remove_function_from_edge_index(edge_id, only_id);
-            }
-            else {
-                self.clear_edge_relation_matches(edge_id);
-            }
+            self.clear_edge_relation_matches(edge_id);
         }
     }
 

@@ -219,8 +219,8 @@ impl Brain {
         }
     }
 
-    /// Run recognition (find, fit, apply) for a single interneuron against the edges currently
-    /// touching its activations on the board, repeating until no further Call extensions occur.
+    /// Run recognition for a mutated interneuron whose fresh matches are already stored on `Board`
+    /// (zero `Thalamus` re-matching on Wave 1), then continue fixed-point recognition on lifted edges.
     ///
     /// Called immediately after `Join` or `Inline-Merge` expands `interneuron_id`'s function so
     /// existing Calls cover the newly joined neighbor (or close into the next lap of a cycle) on
@@ -228,10 +228,10 @@ impl Brain {
     /// edge and letting rewards and inference see the updated Call right away.
     fn recognize_interneuron(&mut self, interneuron_id: NeuronId) {
 
-        // Collect all active edges touching `interneuron_id`, apply any newly unlocked fits, and flush observations.
+        // Collect all active edges touching `interneuron_id`, extend its Calls locally, and flush observations.
         let edge_ids: Vec<EdgeId> = self.board.get_neuron_edges(interneuron_id).iter().map(|edge| edge.id).collect();
         if edge_ids.is_empty() { return; }
-        let (_, observations) = self.recognize_edges(&edge_ids, Some(interneuron_id), ObservationBatch::default());
+        let (_, observations) = self.extend_stored_interneuron(interneuron_id, &edge_ids);
         self.flush_learning_observations(observations);
     }
 
@@ -346,10 +346,9 @@ impl Brain {
     /// Immediately fit and cover a newly created interneuron across its matching active board edges.
     fn recognize_new_interneuron(&mut self, interneuron_id: NeuronId, relation: &Relation) -> Vec<ActivationId> {
 
-        // Match and apply the new interneuron over all matching active edges on the board, then flush observations.
+        // Match `interneuron_id` once against matching edges, elect its Calls, and flush observations.
         let matching_edge_ids = self.matching_board_edge_ids(relation);
-        let (elected, observations) =
-            self.recognize_edges(&matching_edge_ids, Some(interneuron_id), ObservationBatch::default());
+        let (elected, observations) = self.elect_new_interneuron(interneuron_id, &matching_edge_ids);
         self.flush_learning_observations(observations);
         elected
     }

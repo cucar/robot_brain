@@ -51,6 +51,6 @@ NEVERCALLED hline 0 of 5
       the call #14 of f14 sees black at (+0, +1)   [#14→#0[0, 0, 1]]
       black sees the call #14 of f14 at (+0, +1)   [#0→#14[0, 0, 1]]
       the call #14 of f14 sees the call #16 of f16 at (+0, -1)   [#14→#16[0, 0, -1]]
-      the call #16 of f16 sees the call #14 of f14 at (+0, -1)   [#16→#14[0, 0, -1]]
+      the call #16 of f16 sees the call #14 of f14 at (+1, -1)   [#16→#14[0, 1, -1]]
     f16: origin the call #13 of f13, interneuron #16
       the call #13 of f13 sees black at (+1, +0)   [#13→#0[0, 1, 0]]

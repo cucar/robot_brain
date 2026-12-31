@@ -7,12 +7,12 @@ CYCLE 2 | neurons 18 | functions 6 | highest call level in the cycle 2 | the dic
 CYCLE 3 | neurons 20 | functions 8 | highest call level in the cycle 2 | the dictionary last changed at frame 34 | right KGC 91.67%, GLD 75.00%, SPY 66.67%
 CYCLE 4 | neurons 21 | functions 9 | highest call level in the cycle 2 | the dictionary last changed at frame 48 | right KGC 91.67%, GLD 83.33%, SPY 66.67%
 CYCLE 5 | neurons 24 | functions 12 | highest call level in the cycle 3 | the dictionary last changed at frame 55 | right KGC 75.00%, GLD 83.33%, SPY 91.67%
-CYCLE 6 | neurons 24 | functions 12 | highest call level in the cycle 3 | the dictionary last changed at frame 71 | right KGC 100.00%, GLD 83.33%, SPY 75.00%
+CYCLE 6 | neurons 24 | functions 12 | highest call level in the cycle 3 | the dictionary last changed at frame 71 | right KGC 100.00%, GLD 83.33%, SPY 66.67%
 CYCLE 7 | neurons 26 | functions 14 | highest call level in the cycle 3 | the dictionary last changed at frame 79 | right KGC 100.00%, GLD 83.33%, SPY 83.33%
-CYCLE 8 | neurons 27 | functions 15 | highest call level in the cycle 3 | the dictionary last changed at frame 94 | right KGC 91.67%, GLD 100.00%, SPY 75.00%
+CYCLE 8 | neurons 27 | functions 15 | highest call level in the cycle 3 | the dictionary last changed at frame 94 | right KGC 91.67%, GLD 100.00%, SPY 83.33%
 CYCLE 9 | neurons 28 | functions 16 | highest call level in the cycle 4 | the dictionary last changed at frame 101 | right KGC 100.00%, GLD 100.00%, SPY 83.33%
-CYCLE 10 | neurons 29 | functions 17 | highest call level in the cycle 5 | the dictionary last changed at frame 118 | right KGC 100.00%, GLD 100.00%, SPY 91.67%
-CYCLE 11 | neurons 29 | functions 17 | highest call level in the cycle 4 | the dictionary last changed at frame 130 | right KGC 100.00%, GLD 100.00%, SPY 83.33%
+CYCLE 10 | neurons 29 | functions 17 | highest call level in the cycle 5 | the dictionary last changed at frame 118 | right KGC 100.00%, GLD 100.00%, SPY 83.33%
+CYCLE 11 | neurons 29 | functions 17 | highest call level in the cycle 4 | the dictionary last changed at frame 130 | right KGC 100.00%, GLD 100.00%, SPY 91.67%
 CYCLE 12 | neurons 29 | functions 17 | highest call level in the cycle 4 | the dictionary last changed at frame 142 | right KGC 100.00%, GLD 100.00%, SPY 91.67%
 CYCLE 13 | neurons 30 | functions 18 | highest call level in the cycle 5 | the dictionary last changed at frame 149 | right KGC 100.00%, GLD 91.67%, SPY 100.00%
 CYCLE 14 | neurons 30 | functions 18 | highest call level in the cycle 5 | the dictionary last changed at frame 166 | right KGC 100.00%, GLD 91.67%, SPY 100.00%
@@ -310,12 +310,12 @@ inference SPY: right 1158 of 1199 | every bar right from cycle 61
   SPY cycle  3: RRRRRWRRWRWW
   SPY cycle  4: RRRWWRRWWRRR
   SPY cycle  5: RRRRRRRRRRRW
-  SPY cycle  6: RRRWWRRRWRRR
+  SPY cycle  6: RRRWWRWRWRRR
   SPY cycle  7: RRWWRRRRRRRR
-  SPY cycle  8: RRRWRRWRWRRR
+  SPY cycle  8: RRRWRRRRWRRR
   SPY cycle  9: RRRWRRRRWRRR
-  SPY cycle 10: RRRRRRRRWRRR
-  SPY cycle 11: RRRRRRWRWRRR
+  SPY cycle 10: RRRRRRWRWRRR
+  SPY cycle 11: RRRRRRRRWRRR
   SPY cycle 12: RRRRRRRRWRRR
   SPY cycle 13: RRRRRRRRRRRR
   SPY cycle 14: RRRRRRRRRRRR

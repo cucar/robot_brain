@@ -1,26 +1,26 @@
 lap65: 12 cycles of 30 bars
 CYCLE 1 | neurons 14 | functions 6 | highest call level in the cycle 2 | the dictionary last changed at frame 30 | right A 37.93%, B 51.72%
-CYCLE 2 | neurons 17 | functions 9 | highest call level in the cycle 2 | the dictionary last changed at frame 53 | right A 66.67%, B 83.33%
-CYCLE 3 | neurons 19 | functions 11 | highest call level in the cycle 3 | the dictionary last changed at frame 89 | right A 90.00%, B 93.33%
+CYCLE 2 | neurons 17 | functions 9 | highest call level in the cycle 2 | the dictionary last changed at frame 53 | right A 70.00%, B 83.33%
+CYCLE 3 | neurons 19 | functions 11 | highest call level in the cycle 3 | the dictionary last changed at frame 89 | right A 93.33%, B 93.33%
 CYCLE 4 | neurons 24 | functions 16 | highest call level in the cycle 3 | the dictionary last changed at frame 115 | right A 90.00%, B 96.67%
 CYCLE 5 | neurons 28 | functions 20 | highest call level in the cycle 3 | the dictionary last changed at frame 146 | right A 93.33%, B 86.67%
 CYCLE 6 | neurons 28 | functions 20 | highest call level in the cycle 4 | the dictionary last changed at frame 178 | right A 96.67%, B 100.00%
-CYCLE 7 | neurons 30 | functions 22 | highest call level in the cycle 3 | the dictionary last changed at frame 206 | right A 96.67%, B 90.00%
+CYCLE 7 | neurons 30 | functions 22 | highest call level in the cycle 3 | the dictionary last changed at frame 206 | right A 93.33%, B 90.00%
 CYCLE 8 | neurons 32 | functions 24 | highest call level in the cycle 4 | the dictionary last changed at frame 238 | right A 100.00%, B 96.67%
-CYCLE 9 | neurons 33 | functions 25 | highest call level in the cycle 4 | the dictionary last changed at frame 268 | right A 86.67%, B 96.67%
+CYCLE 9 | neurons 33 | functions 25 | highest call level in the cycle 4 | the dictionary last changed at frame 268 | right A 90.00%, B 96.67%
 CYCLE 10 | neurons 36 | functions 28 | highest call level in the cycle 4 | the dictionary last changed at frame 291 | right A 96.67%, B 96.67%
 CYCLE 11 | neurons 38 | functions 30 | highest call level in the cycle 5 | the dictionary last changed at frame 328 | right A 96.67%, B 96.67%
 CYCLE 12 | neurons 39 | functions 31 | highest call level in the cycle 5 | the dictionary last changed at frame 343 | right A 90.00%, B 100.00%
-inference A: right 312 of 359 | every bar right from cycle never
+inference A: right 314 of 359 | every bar right from cycle never
   A cycle  1: -RWWWWRRWWRRWRWWWWWRWWWWRRWRRW
-  A cycle  2: WRWRRRWRRRRWWWRWRWRRWWRRRRRRRR
-  A cycle  3: RRRRRRWRRRRRWRRRRRRWRRRRRRRRRR
+  A cycle  2: WRWRRRWRRRRRWRRWRRRWWWRRRRRRRW
+  A cycle  3: RRRRRRWRRRRRWRRRRRRRRRRRRRRRRR
   A cycle  4: WRRRRRWRRWRRRRRRRRRRRRRRRRRRRR
   A cycle  5: RRRRRRRRRRRRRRRRRWRRWRRRRRRRRR
   A cycle  6: RRRRRRRRRRRRRRRRRWRRRRRRRRRRRR
-  A cycle  7: RRRRRRRRRRRWRRRRRRRRRRRRRRRRRR
+  A cycle  7: RRRRRRRRRRRWRRRRRRRRRRRWRRRRRR
   A cycle  8: RRRRRRRRRRRRRRRRRRRRRRRRRRRRRR
-  A cycle  9: RRRRWWWRRRRRRRRRRRRRRRRRRRRRRW
+  A cycle  9: RRRRWRWRRRRRRRRRRRRRRRRRRRRRRW
   A cycle 10: RRWRRRRRRRRRRRRRRRRRRRRRRRRRRR
   A cycle 11: RRRRRRRRRRRRRRRRRWRRRRRRRRRRRR
   A cycle 12: RRRRRWRRRRRWRRRRRRRRRRRRRRRRRW

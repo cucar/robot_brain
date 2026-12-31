@@ -24,22 +24,44 @@ impl Board {
     /// Phase 3 of recognition: store incoming per-function `incoming_matches` for `edge_ids`,
     /// find candidate new-Call fits into an ephemeral `FitIndex`, and greedily elect and place
     /// all non-overlapping winners.
-    pub fn elect_new_calls(
-        &mut self,
-        edge_ids: &[EdgeId],
-        incoming_matches: Vec<FunctionMatches>,
-        only_interneuron_id: Option<NeuronId>,
-    ) -> Vec<AppliedFit> {
+    pub fn elect_new_calls(&mut self, edge_ids: &[EdgeId], incoming_matches: Vec<FunctionMatches>) -> Vec<AppliedFit> {
 
         // Skip immediately when Phase 2 had no frontier edges to match.
         if edge_ids.is_empty() { return Vec::new(); }
 
         // Store `incoming_matches` on `Board`, receiving where each function's newly added matches begin.
-        let new_match_starts = self.set_edges_matches(edge_ids, incoming_matches, only_interneuron_id);
+        let new_match_starts = self.set_edges_matches(edge_ids, incoming_matches);
 
-        // Find eligible new-Call fits seeded from each updated function's newly added matches.
+        // Find eligible new-Call fits seeded from each updated function's newly added matches and elect greedily.
         let mut fit_index = FitIndex::default();
-        self.find_new_call_fits(&new_match_starts, only_interneuron_id, &mut fit_index);
+        self.find_new_call_fits(&new_match_starts, &mut fit_index);
+        self.run_greedy_election(&mut fit_index)
+    }
+
+    /// Elect new Calls for one `interneuron_id` directly from its already-stored `FunctionMatches`
+    /// on `Board` (zero `Thalamus` re-matching; used right after learning refreshes or loads matches).
+    pub fn elect_stored_calls(&mut self, interneuron_id: NeuronId) -> Vec<AppliedFit> {
+
+        // Seed `FitIndex` directly from `Board`'s stored matches for `interneuron_id` and elect greedily.
+        let Some(function_matches) = self.function_matches(interneuron_id) else { return Vec::new(); };
+        let mut fit_index = FitIndex::default();
+        self.find_function_fits(function_matches, &function_matches.matches, &mut fit_index);
+        self.run_greedy_election(&mut fit_index)
+    }
+
+    /// Find initial candidate new-Call fits for every `(interneuron_id, new_matches_start)` updated in this wave.
+    fn find_new_call_fits(&self, new_match_starts: &[(NeuronId, usize)], fit_index: &mut FitIndex) {
+
+        // Seed each updated function directly from its newly added slice `&function_matches.matches[new_matches_start..]`.
+        for &(interneuron_id, new_matches_start) in new_match_starts {
+            let Some(function_matches) = self.function_matches(interneuron_id) else { continue; };
+            self.find_function_fits(function_matches, &function_matches.matches[new_matches_start..], fit_index);
+        }
+    }
+
+    /// Greedily pop the highest-priority `Fit` from `fit_index`, place its new Call on `Board`, and
+    /// prune/re-find any overlapping fits until `fit_index` is empty.
+    fn run_greedy_election(&mut self, fit_index: &mut FitIndex) -> Vec<AppliedFit> {
 
         // Pop the highest-priority fit, place its new Call, and prune/re-find overlapping fits.
         let mut applied = Vec::new();
@@ -55,25 +77,9 @@ impl Board {
 
             // Remove remaining fits sharing a covered activation and re-find any surviving partial fits.
             let invalidated = fit_index.remove_affected(&covered_ids);
-            self.refind_invalidated_fits(&invalidated, &mut fit_index);
+            self.refind_invalidated_fits(&invalidated, fit_index);
         }
         applied
-    }
-
-    /// Find initial candidate new-Call fits for every `(interneuron_id, new_matches_start)` updated in this wave.
-    fn find_new_call_fits(
-        &self,
-        new_match_starts: &[(NeuronId, usize)],
-        only_interneuron_id: Option<NeuronId>,
-        fit_index: &mut FitIndex,
-    ) {
-
-        // Seed each updated function directly from its newly added slice `&function_matches.matches[new_matches_start..]`.
-        for &(interneuron_id, new_matches_start) in new_match_starts {
-            if only_interneuron_id.is_some_and(|only| only != interneuron_id) { continue; }
-            let Some(function_matches) = self.function_matches(interneuron_id) else { continue; };
-            self.find_function_fits(function_matches, &function_matches.matches[new_matches_start..], fit_index);
-        }
     }
 
     /// Debug-only invariant check verifying that the ephemeral `FitIndex` never yields a stale `Fit`.

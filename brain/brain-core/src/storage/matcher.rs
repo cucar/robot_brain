@@ -18,30 +18,16 @@ use crate::types::*;
 impl Thalamus {
     /// Match every edge in `edges` against `Thalamus` in two parallel neuron-local hops,
     /// returning full-stack matches already grouped per matched interneuron (sorted by `interneuron_id`).
-    pub fn match_edges(
-        &self,
-        edges: &[&Edge],
-        only_interneuron_id: Option<NeuronId>,
-    ) -> Vec<FunctionMatches> {
+    pub fn match_edges(&self, edges: &[&Edge]) -> Vec<FunctionMatches> {
 
         // Short-circuit empty edge batches.
         if edges.is_empty() { return Vec::new(); }
 
-        // Hop 1: find potential functions for each edge (or target `only_id` directly when filtered).
-        let edge_functions = match only_interneuron_id {
-            Some(only_id) => self.build_single_interneuron_tasks(only_id, edges.len()),
-            None => self.get_edge_functions(edges),
-        };
+        // Hop 1: find potential functions for each edge from each `top_a` neuron's `function_index`.
+        let edge_functions = self.get_edge_functions(edges);
 
         // Hop 2: match each edge against the relations in those interneurons' `Function` definitions.
         self.match_edge_relations(edges, edge_functions)
-    }
-
-    /// Build per-edge potential-function entries targeting `only_id` across every edge in `0..edge_count`.
-    /// TODO(review): temporary path for `only_interneuron_id`; will go away after Phase 3/4.
-    fn build_single_interneuron_tasks(&self, only_id: NeuronId, edge_count: usize) -> Vec<(usize, Vec<NeuronId>)> {
-        if !self.registry.is_alive(only_id) { return Vec::new(); }
-        (0..edge_count).map(|edge_idx| (edge_idx, vec![only_id])).collect()
     }
 
     /// Hop 1: get potential matching functions for each edge from each `top_a` neuron's `function_index`.
