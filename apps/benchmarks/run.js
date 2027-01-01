@@ -22,6 +22,8 @@ import { BENCHMARKS } from './list.js';
 
 const REPOSITORY = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SAVED = path.join(REPOSITORY, 'docs', 'demos', 'output');
+const STOCKS_DATA = path.join(REPOSITORY, 'apps', 'stocks', 'data', '1D');
+const STOCK_DATA_BENCHMARKS = new Set(['kgc-gld', 'three-stocks', 'four-stocks', 'three-stocks-5-laps', 'ten-stocks']);
 const MNIST_FILES = ['train-images-idx3-ubyte', 'train-labels-idx1-ubyte', 't10k-images-idx3-ubyte', 't10k-labels-idx1-ubyte'];
 const MNIST_MIRROR = 'https://storage.googleapis.com/cvdf-datasets/mnist';
 
@@ -185,6 +187,14 @@ async function main() {
 	const settings = readSettings(process.argv.slice(2));
 	const chosen = BENCHMARKS.filter(b => settings.only === null || b.name === settings.only);
 	if (chosen.length === 0) throw new Error(`no benchmark named ${settings.only}`);
+	if (chosen.some(b => STOCK_DATA_BENCHMARKS.has(b.name)) && !fs.existsSync(path.join(STOCKS_DATA, 'SPY.csv'))) {
+		throw new Error(
+			`missing daily stock data in ${STOCKS_DATA}\n`
+			+ `Download free daily data first (no API key needed):\n`
+			+ `  node apps/stocks/jobs/download-yahoo.js --timeframe 1D --start 2005-01-01 --end 2026-05-13\n`
+			+ `  node apps/stocks/jobs/setup.js --timeframe 1D --start 2005-01-01 --end 2026-05-13`
+		);
+	}
 	if (chosen.some(b => b.args.includes('<mnist>'))) await prepareMnist(settings.data);
 	buildAddon();
 	fs.mkdirSync(settings.out, { recursive: true });
