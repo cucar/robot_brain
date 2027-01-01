@@ -72,7 +72,7 @@ impl Neuron {
             next_relation_id: 0,
             function_index: FxHashMap::default(),
             used_by: Vec::new(),
-            history: VecDeque::with_capacity(h.min(256)),
+            history: VecDeque::new(),
             next_observation_id: 1,
             edge_index: FxHashMap::default(),
             relation_index: FxHashMap::default(),
@@ -204,20 +204,20 @@ impl Neuron {
         r
     }
 
-    /// Clear everything when decommissioned.
+    /// Clear everything when decommissioned, releasing all backing heap buffers immediately.
     pub fn clear(&mut self) {
 
-        // Mark dead and drop the function definition along with all history and lookup indexes.
+        // Mark dead and replace all collections with empty defaults so heap capacity is freed.
         self.alive = false;
         self.function = None;
-        self.function_index.clear();
-        self.used_by.clear();
-        self.history.clear();
-        self.edge_index.clear();
-        self.relation_index.clear();
-        self.outcome_index.clear();
+        self.function_index = FxHashMap::default();
+        self.used_by = Vec::new();
+        self.history = VecDeque::new();
+        self.edge_index = FxHashMap::default();
+        self.relation_index = FxHashMap::default();
+        self.outcome_index = FxHashMap::default();
         self.outcome_count = 0;
-        self.history_seen.clear();
+        self.history_seen = Vec::new();
     }
 
     /// Retire this neuron in place, returning its `used_by` parent IDs before clearing its durable state.
@@ -1360,7 +1360,7 @@ impl Neuron {
         if !index_data.has_non_base_entries() {
             return index_data.exact_base_observation_count() as usize;
         }
-        index_data.entries().len()
+        index_data.len()
     }
 
     /// Uncovered (`covered_by == None`) historical support for `relation` if it reaches at least
@@ -1375,8 +1375,9 @@ impl Neuron {
             .get(&(None, phase_a, top_b_neuron_id, relation.offset.clone()))?;
         let upper_bound = if !index_data.has_non_base_entries() {
             index_data.exact_base_observation_count() as f32
-        } else {
-            index_data.entries().len() as f32
+        }
+        else {
+            index_data.len() as f32
         };
         if upper_bound < min_support - FLOAT_EPS {
             return None;
@@ -1401,14 +1402,13 @@ impl Neuron {
     ) -> Option<f32> {
 
         // Initialize running totals over the observation-ordered entry list.
-        let entries = index_data.entries();
-        let total_entries = entries.len();
+        let total_entries = index_data.len();
         let mut total = 0.0f32;
         let mut current_observation_id: Option<ObservationId> = None;
         let mut current_best = 0.0f32;
 
         // Flush `current_best` on each observation boundary and bail out once remaining entries cannot reach `min_support`.
-        for (entry_index, &(observation_id, edge_id, _)) in entries.iter().enumerate() {
+        for (entry_index, (observation_id, edge_id, _)) in index_data.iter().enumerate() {
             if current_observation_id != Some(observation_id) {
                 total += current_best;
                 current_observation_id = Some(observation_id);
@@ -1489,7 +1489,7 @@ impl Neuron {
         let mut current_best = 0.0f32;
 
         // Entries are ordered by `ObservationId`, so flush `current_best` whenever the observation changes.
-        for &(observation_id, edge_id, _) in index_data.entries() {
+        for (observation_id, edge_id, _) in index_data.iter() {
             if current_observation_id != Some(observation_id) {
                 if current_observation_id.is_some() {
                     total += current_best;
@@ -1535,7 +1535,7 @@ impl Neuron {
         stop_at: Option<f32>,
     ) -> bool {
         // Keep only the highest gain per observation across direct and self-stripped index entries.
-        for &(observation_id, edge_id, _) in index_data.entries() {
+        for (observation_id, edge_id, _) in index_data.iter() {
             let prev = best_by_observation.get(&observation_id).copied().unwrap_or(0.0);
 
             if prev >= 1.0 - FLOAT_EPS {
@@ -1761,7 +1761,7 @@ impl Neuron {
         let mut current_best: Option<(f32, EdgeId)> = None;
 
         // Walk entries in non-decreasing `ObservationId` order to preserve exact `seen_edge_ids` order.
-        for &(observation_id, edge_id, _) in index_data.entries() {
+        for (observation_id, edge_id, _) in index_data.iter() {
             if current_observation_id != Some(observation_id) {
                 Self::commit_best_join_hit(&mut current_best, &mut seen_edge_ids, &mut with_sum, &mut hit_count);
                 current_observation_id = Some(observation_id);
@@ -1799,7 +1799,7 @@ impl Neuron {
         eligible_uncovered: &FxHashSet<ObservationId>,
         out: &mut Vec<ObservationId>,
     ) {
-        for &(observation_id, _, _) in index_data.entries() {
+        for (observation_id, _, _) in index_data.iter() {
             if eligible_uncovered.contains(&observation_id) {
                 out.push(observation_id);
             }
@@ -1921,7 +1921,7 @@ impl Neuron {
 
         // O(1) upper-bound prune: even if every indexed entry were a 1.0 hit on a distinct eligible
         // observation, `with - without - 1 <= 2 * max_hits - eligible_total - 1`.
-        let total_entries = direct_data.map_or(0, |d| d.entries().len()) + self_data.map_or(0, |d| d.entries().len());
+        let total_entries = direct_data.map_or(0, |d| d.len()) + self_data.map_or(0, |d| d.len());
         let max_hits = total_entries.min(eligible_uncovered.len());
         if 2.0 * (max_hits as f32) - (eligible_total as f32) - 1.0 <= FLOAT_EPS {
             return None;
@@ -2623,7 +2623,7 @@ impl Neuron {
         let Some(data) = self.edge_index.get(&(covered_by, holder_phase, neighbor_id, offset.clone())) else {
             return;
         };
-        for &(observation_id, _, _) in data.entries() {
+        for (observation_id, _, _) in data.iter() {
             if seen_for_edge.insert(observation_id) {
                 *counts.entry(observation_id).or_default() += 1;
             }

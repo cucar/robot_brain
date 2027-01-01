@@ -1901,3 +1901,50 @@ fn test_neighbor_weighted_inference_disambiguates_shared_context() {
     );
     assert_eq!(out_ac.iter().find(|o| o.neuron_dimension == dig_dim).map(|o| o.bucket), Some(2));
 }
+
+/// Compact value-type layouts stay within strict byte budgets and handle inline/heap transitions cleanly.
+#[test]
+fn test_compact_memory_layouts() {
+
+    // Verify exact byte budgets for the core storage structures driving neuron history and edge_index RAM.
+    assert!(std::mem::size_of::<Offset>() <= 16, "Offset grew to {}B", std::mem::size_of::<Offset>());
+    assert!(std::mem::size_of::<NeuronStack>() <= 32, "NeuronStack grew to {}B", std::mem::size_of::<NeuronStack>());
+    assert!(
+        std::mem::size_of::<crate::core::EdgeSnapshot>() <= 88,
+        "EdgeSnapshot grew to {}B",
+        std::mem::size_of::<crate::core::EdgeSnapshot>()
+    );
+    assert!(
+        std::mem::size_of::<crate::storage::Consequence>() <= 48,
+        "Consequence grew to {}B",
+        std::mem::size_of::<crate::storage::Consequence>()
+    );
+    assert!(
+        std::mem::size_of::<crate::storage::EdgeIndexData>() <= 16,
+        "EdgeIndexData grew to {}B",
+        std::mem::size_of::<crate::storage::EdgeIndexData>()
+    );
+    assert!(
+        std::mem::size_of::<crate::storage::EdgeIndexKey>() <= 32,
+        "EdgeIndexKey grew to {}B",
+        std::mem::size_of::<crate::storage::EdgeIndexKey>()
+    );
+
+    // Verify 4D `Offset` overflow canonicalization, arithmetic, and equality match inline 3D offsets.
+    let o3 = Offset::from_slice(&[1, -2, 3]);
+    let o4 = o3.with(3, 4);
+    assert_eq!((o4.len(), o4[0], o4[1], o4[2], o4[3]), (4, 1, -2, 3, 4));
+    assert_eq!(o4.negated().plus(&o4), Offset::make(4, |_| Some(0)));
+    assert_eq!(Offset::make(4, |d| if d < 3 { o3.get(d) } else { None }), o3);
+
+    // Verify `EdgeIndexData` promotes from inline `One` to `Many` and collapses cleanly on eviction.
+    let mut index = crate::storage::EdgeIndexData::default();
+    index.insert(1, 10, true);
+    assert_eq!((index.len(), index.exact_base_observation_count(), index.has_non_base_entries()), (1, 1, false));
+    index.insert(2, 20, false);
+    assert_eq!((index.len(), index.exact_base_observation_count(), index.has_non_base_entries()), (2, 1, true));
+    index.remove_observation(1);
+    assert_eq!((index.len(), index.exact_base_observation_count(), index.has_non_base_entries()), (1, 0, true));
+    let collected: Vec<_> = index.iter().collect();
+    assert_eq!(collected, vec![(2, 20, false)]);
+}

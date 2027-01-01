@@ -7,7 +7,8 @@ use rustc_hash::FxHashMap;
 use crate::types::*;
 
 /// Number of stack frames stored inline inside `NeuronStack` with zero heap allocation.
-const INLINE_FRAMES: usize = 4;
+/// Two frames (`[base, L1]`) fit inline inside a 32-byte enum (`[NeuronState; 2]` + `u8` + tag).
+const INLINE_FRAMES: usize = 2;
 
 /// Placeholder frame used for unused trailing inline positions.
 const EMPTY_FRAME: NeuronState = NeuronState { neuron_id: 0, phase_id: 0, lap: 0 };
@@ -15,14 +16,19 @@ const EMPTY_FRAME: NeuronState = NeuronState { neuron_id: 0, phase_id: 0, lap: 0
 /// Maximum board lower-stack length handled by the zero-allocation stack alignment buffers.
 const STACK_ALIGNMENT_INLINE_LIMIT: usize = 32;
 
+/// Internal storage for `NeuronStack`: inline for `<= 2` frames (32 bytes total), spilling to a
+/// tight `Box<[NeuronState]>` (zero `Vec` over-allocation) only for 3+ stack layers.
+enum NeuronStackRepr {
+    Inline { frames: [NeuronState; INLINE_FRAMES], len: u8 },
+    Heap(Box<[NeuronState]>),
+}
+
 /// Bottom (base) -> top stack of abstract `NeuronState`s stored on a `Relation` or `EdgeSnapshot`.
 ///
-/// Up to 4 stack layers (`[base, L1, L2, L3]`) live inline without heap allocation, spilling to a
-/// boxed `Vec<NeuronState>` only for deeper hierarchies.
+/// Up to 2 stack layers (`[base, L1]`) live inline inside 32 bytes with zero heap allocation,
+/// spilling to a tight `Box<[NeuronState]>` only for deeper hierarchies.
 pub struct NeuronStack {
-    inline: [NeuronState; INLINE_FRAMES],
-    len: u8,
-    heap: Option<Box<Vec<NeuronState>>>,
+    repr: NeuronStackRepr,
 }
 
 impl NeuronStack {
@@ -32,31 +38,32 @@ impl NeuronStack {
         if frames.len() <= INLINE_FRAMES {
             return Self::from_slice(&frames);
         }
-        Self { inline: [EMPTY_FRAME; INLINE_FRAMES], len: 0, heap: Some(Box::new(frames)) }
+        Self { repr: NeuronStackRepr::Heap(frames.into_boxed_slice()) }
     }
 
-    /// Build a `NeuronStack` from a slice of `NeuronState` frames without heap allocation when `len <= 4`.
+    /// Build a `NeuronStack` from a slice of `NeuronState` frames without heap allocation when `len <= 2`.
     #[inline]
     pub fn from_slice(frames: &[NeuronState]) -> Self {
 
-        // Spill to heap only when stack depth exceeds the inline capacity.
+        // Spill to a tight boxed slice only when stack depth exceeds `INLINE_FRAMES`.
         if frames.len() > INLINE_FRAMES {
-            return Self { inline: [EMPTY_FRAME; INLINE_FRAMES], len: 0, heap: Some(Box::new(frames.to_vec())) };
+            return Self { repr: NeuronStackRepr::Heap(frames.to_vec().into_boxed_slice()) };
         }
 
         // Copy up to `INLINE_FRAMES` directly onto the stack.
         let mut inline = [EMPTY_FRAME; INLINE_FRAMES];
         inline[..frames.len()].copy_from_slice(frames);
-        Self { inline, len: frames.len() as u8, heap: None }
+        Self { repr: NeuronStackRepr::Inline { frames: inline, len: frames.len() as u8 } }
     }
 
-    /// Build a `NeuronStack` from an exact-size iterator without heap allocation when `len <= 4`.
+    /// Build a `NeuronStack` from an exact-size iterator without heap allocation when `len <= 2`.
     #[inline]
     pub fn from_exact_iter<I: ExactSizeIterator<Item = NeuronState>>(iter: I) -> Self {
 
-        // Spill to heap only when stack depth exceeds the inline capacity.
+        // Spill to a tight boxed slice only when stack depth exceeds `INLINE_FRAMES`.
         if iter.len() > INLINE_FRAMES {
-            return Self { inline: [EMPTY_FRAME; INLINE_FRAMES], len: 0, heap: Some(Box::new(iter.collect())) };
+            let boxed: Box<[NeuronState]> = iter.collect();
+            return Self { repr: NeuronStackRepr::Heap(boxed) };
         }
 
         // Fill inline frames directly from the iterator.
@@ -66,7 +73,7 @@ impl NeuronStack {
             inline[len] = frame;
             len += 1;
         }
-        Self { inline, len: len as u8, heap: None }
+        Self { repr: NeuronStackRepr::Inline { frames: inline, len: len as u8 } }
     }
 
     /// Build a single-frame `NeuronStack` containing only `frame` with zero heap allocation.
@@ -74,24 +81,24 @@ impl NeuronStack {
     pub fn single(frame: NeuronState) -> Self {
         let mut inline = [EMPTY_FRAME; INLINE_FRAMES];
         inline[0] = frame;
-        Self { inline, len: 1, heap: None }
+        Self { repr: NeuronStackRepr::Inline { frames: inline, len: 1 } }
     }
 
     /// Borrow the underlying bottom-to-top slice of `NeuronState` frames.
     #[inline]
     pub fn as_slice(&self) -> &[NeuronState] {
-        match &self.heap {
-            Some(frames) => frames.as_slice(),
-            None => &self.inline[..self.len as usize],
+        match &self.repr {
+            NeuronStackRepr::Inline { frames, len } => &frames[..*len as usize],
+            NeuronStackRepr::Heap(frames) => frames,
         }
     }
 
     /// Borrow the underlying bottom-to-top mutable slice of `NeuronState` frames.
     #[inline]
     fn as_mut_slice(&mut self) -> &mut [NeuronState] {
-        match &mut self.heap {
-            Some(frames) => frames.as_mut_slice(),
-            None => &mut self.inline[..self.len as usize],
+        match &mut self.repr {
+            NeuronStackRepr::Inline { frames, len } => &mut frames[..*len as usize],
+            NeuronStackRepr::Heap(frames) => frames,
         }
     }
 
@@ -258,30 +265,41 @@ impl NeuronStack {
     #[inline]
     pub fn truncate(&mut self, new_len: usize) {
 
-        // Delegate to the heap vector when spilled, otherwise clamp inline length and clear trailing slots.
-        if let Some(frames) = &mut self.heap {
-            frames.truncate(new_len);
-            return;
+        // Shrink inline length directly, or rebuild compactly when truncating a heap slice.
+        match &mut self.repr {
+            NeuronStackRepr::Inline { frames, len } => {
+                let target = new_len.min(*len as usize);
+                frames[target..*len as usize].fill(EMPTY_FRAME);
+                *len = target as u8;
+            }
+            NeuronStackRepr::Heap(frames) => {
+                if new_len < frames.len() {
+                    *self = Self::from_slice(&frames[..new_len]);
+                }
+            }
         }
-        let target = new_len.min(self.len as usize);
-        self.inline[target..self.len as usize].fill(EMPTY_FRAME);
-        self.len = target as u8;
     }
 
     /// Pop and return the topmost frame from this stack, if non-empty.
     #[inline]
     pub fn pop(&mut self) -> Option<NeuronState> {
 
-        // Delegate to the heap vector when spilled, otherwise pop the last inline frame.
-        if let Some(frames) = &mut self.heap {
-            return frames.pop();
+        // Pop directly when inline, or rebuild compactly when popping from a heap slice.
+        match &mut self.repr {
+            NeuronStackRepr::Inline { frames, len } => {
+                if *len == 0 { return None; }
+                *len -= 1;
+                let idx = *len as usize;
+                let popped = frames[idx];
+                frames[idx] = EMPTY_FRAME;
+                Some(popped)
+            }
+            NeuronStackRepr::Heap(frames) => {
+                let popped = *frames.last()?;
+                *self = Self::from_slice(&frames[..frames.len() - 1]);
+                Some(popped)
+            }
         }
-        if self.len == 0 { return None; }
-        self.len -= 1;
-        let idx = self.len as usize;
-        let popped = self.inline[idx];
-        self.inline[idx] = EMPTY_FRAME;
-        Some(popped)
     }
 
     /// Pop the topmost covering Call frame when the stack has length >= 2, returning `true` if popped.
@@ -296,24 +314,26 @@ impl NeuronStack {
     #[inline]
     pub fn retain<F: FnMut(&NeuronState) -> bool>(&mut self, mut predicate: F) {
 
-        // Delegate directly to `Vec::retain` when spilled onto the heap.
-        if let Some(frames) = &mut self.heap {
-            frames.retain(predicate);
-            return;
-        }
-
-        // Compact surviving inline frames in place and zero out vacated trailing positions.
-        let mut write = 0usize;
-        let count = self.len as usize;
-        for read in 0..count {
-            let frame = self.inline[read];
-            if predicate(&frame) {
-                self.inline[write] = frame;
-                write += 1;
+        // Compact surviving frames in place when inline, or rebuild compactly when heap-allocated.
+        match &mut self.repr {
+            NeuronStackRepr::Inline { frames, len } => {
+                let mut write = 0usize;
+                let count = *len as usize;
+                for read in 0..count {
+                    let frame = frames[read];
+                    if predicate(&frame) {
+                        frames[write] = frame;
+                        write += 1;
+                    }
+                }
+                frames[write..count].fill(EMPTY_FRAME);
+                *len = write as u8;
+            }
+            NeuronStackRepr::Heap(frames) => {
+                let kept: Vec<NeuronState> = frames.iter().copied().filter(|frame| predicate(frame)).collect();
+                *self = Self::new(kept);
             }
         }
-        self.inline[write..count].fill(EMPTY_FRAME);
-        self.len = write as u8;
     }
 
     /// Mutable iterator over the frames of this stack.
@@ -394,25 +414,32 @@ impl NeuronStack {
     /// Remove the frame at `idx`, shifting higher frames down by one position.
     fn remove_at(&mut self, idx: usize) {
 
-        // Delegate to `Vec::remove` when spilled onto the heap.
-        if let Some(frames) = &mut self.heap {
-            frames.remove(idx);
-            return;
+        // Shift inline frames left over `idx`, or rebuild compactly when removing from a heap slice.
+        match &mut self.repr {
+            NeuronStackRepr::Inline { frames, len } => {
+                let count = *len as usize;
+                frames.copy_within((idx + 1)..count, idx);
+                *len -= 1;
+                frames[*len as usize] = EMPTY_FRAME;
+            }
+            NeuronStackRepr::Heap(frames) => {
+                let mut kept = frames.to_vec();
+                kept.remove(idx);
+                *self = Self::new(kept);
+            }
         }
-
-        // Shift inline frames left over `idx` and clear the vacated top position.
-        let count = self.len as usize;
-        self.inline.copy_within((idx + 1)..count, idx);
-        self.len -= 1;
-        self.inline[self.len as usize] = EMPTY_FRAME;
     }
 }
 
 impl Clone for NeuronStack {
-    /// Clone inline frames without heap allocation whenever `len <= 4`.
+    /// Clone inline frames without heap allocation whenever `len <= 2`.
     #[inline]
     fn clone(&self) -> Self {
-        Self { inline: self.inline, len: self.len, heap: self.heap.clone() }
+        let repr = match &self.repr {
+            NeuronStackRepr::Inline { frames, len } => NeuronStackRepr::Inline { frames: *frames, len: *len },
+            NeuronStackRepr::Heap(frames) => NeuronStackRepr::Heap(frames.clone()),
+        };
+        Self { repr }
     }
 }
 
@@ -420,7 +447,7 @@ impl Default for NeuronStack {
     /// Empty `NeuronStack` with zero heap allocation.
     #[inline]
     fn default() -> Self {
-        Self { inline: [EMPTY_FRAME; INLINE_FRAMES], len: 0, heap: None }
+        Self { repr: NeuronStackRepr::Inline { frames: [EMPTY_FRAME; INLINE_FRAMES], len: 0 } }
     }
 }
 

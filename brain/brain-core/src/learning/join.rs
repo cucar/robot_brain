@@ -3,8 +3,6 @@
 /// `Neuron.edge_index` O(1)-pruned partitions) or closes them into cycles via self-neighbor or
 /// absorbed closing edges passing cycle-closing guards.
 
-use std::collections::VecDeque;
-
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::types::{
@@ -210,7 +208,7 @@ impl Thalamus {
         let mut edge_refs: Vec<(ObservationId, usize)> = Vec::new();
         for ((covered_by, phase_a, top_b_neuron_id, offset), index_data) in &neuron.edge_index {
             if covered_by.is_some() { continue; }
-            let direct_entries = index_data.entries().len();
+            let direct_entries = index_data.len();
             let back_ok = Self::partition_can_win_end(
                 neuron,
                 context.interneuron_id,
@@ -236,7 +234,7 @@ impl Thalamus {
                 eligibility.front_total,
             );
             if !back_ok && !front_ok { continue; }
-            Self::append_partition_edge_positions(neuron, index_data.entries(), &mut edge_refs);
+            Self::append_partition_edge_positions(neuron, index_data, &mut edge_refs);
         }
 
         // Sort chronologically by `(observation_id, edge_pos)` so candidate tie-breaking matches history order.
@@ -278,7 +276,7 @@ impl Thalamus {
             neuron
                 .edge_index
                 .get(&(None, attach_phase, partner_id, offset.clone()))
-                .map_or(0, |data| data.entries().len())
+                .map_or(0, |data| data.len())
         });
         let max_hits = (direct_entries + partner_entries).min(eligible_uncovered_len);
         Self::can_join_gain_be_positive(max_hits, eligible_total)
@@ -287,12 +285,12 @@ impl Thalamus {
     /// Resolve each `(observation_id, edge_id)` in a surviving partition into `(observation_id, edge_pos)`.
     fn append_partition_edge_positions(
         neuron: &Neuron,
-        entries: &VecDeque<(ObservationId, EdgeId, bool)>,
+        index_data: &crate::storage::EdgeIndexData,
         out: &mut Vec<(ObservationId, usize)>,
     ) {
 
         // Locate each surviving indexed edge inside its observation's edge list.
-        for &(observation_id, edge_id, _) in entries {
+        for (observation_id, edge_id, _) in index_data.iter() {
             let Some(observation) = neuron.find_observation(observation_id) else { continue; };
             let Some(edge_pos) = observation.edges.iter().position(|edge| edge.edge_id == edge_id) else {
                 continue;
