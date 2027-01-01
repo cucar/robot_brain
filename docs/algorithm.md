@@ -388,8 +388,8 @@ What follows any activation and what it earned is held inside its neuron's `H`-b
 > ends (`+offset` from `end_a`, `-offset` from `end_b`), so threads can walk in any direction while never creating
 > duplicate mirror functions.
 >
-> *(Reward outcomes in D25 still store full signed offsets from the activation's anchor `pos` to apex targets
-> within the declared board window `(T, X, Y, …)`.)*
+> *(Reward outcomes in D25 store signed offsets from the activation's anchor `pos` to apex targets across `1 <= dt <= T`
+> that lie within each shared spatial axis's neighborhood radius of the activation's leaf footprint, R31.)*
 
 > **D5 — Adjacency.** Two base activations `base_a` and `base_b` are adjacent when they differ by at most `1` in
 > every shared activation dimension (`offset ∈ {-1, 0, +1}^d`), are distinct activations (two different channels at
@@ -997,7 +997,8 @@ bounded by the same `H` window:
 
 > **D25 — Observation rewards.** Each `Observation` in a neuron's `H`-bounded `History` records what stood strong on
 > the apex on frames `1..=T` after it within the board window `(T, X, Y, …)` (D9), filtered by the `future` policy
-> (D50). Each entry holds:
+> (D50) and by each shared spatial activation dimension's neighborhood radius over the activations' leaf footprints
+> (D4, R31). Each entry holds:
 >
 > | Component | Description |
 > |---|---|
@@ -1461,9 +1462,18 @@ activation covered before a reward arrives takes none of it; its covering call t
 
 > **R31 — Observation outcomes carry rewards.** What stands at `f + 1` is known only when `f + 1` arrives (D40).
 > After learning finishes, **every alive uncovered strong activation at `1 <= age <= T` records every strong
-> activation standing on the apex of `f + 1` admitted by the `future` policy** (D25, D50), along with that frame's
-> reward share (R33). An activation covered on that frame takes one final update and writes no further outcomes
-> afterward (D10). Weak activations record nothing and take no rewards.
+> activation standing on the apex of `f + 1` admitted by the `future` policy and within shared spatial radius**
+> (D4, D25, D50), along with that frame's reward share (R33). An activation covered on that frame takes one final
+> update and writes no further outcomes afterward (D10). Weak activations record nothing and take no rewards.
+>
+> **Spatial locality on shared axes (zero free parameters).** When a holder and an apex target share one or more
+> spatial activation dimensions (`axis >= 1`), the holder records an outcome for the target only when their spatial
+> footprints lie within that axis's declared neighborhood radius (`radius = 1`, D4): `target_min <= holder_max +
+> radius` and `holder_min <= target_max + radius`, where an activation's footprint on each spatial axis is the
+> `[min, max]` interval over its own position, any retained past tip positions, and all of its live covered leaves.
+> Base activations therefore credit and vote on their own position and immediate radius-1 neighbors, while
+> higher-level Calls automatically earn predictive reach over every position they cover plus their 1-hop border.
+> Unshared spatial axes (for example, a 2D image predicting a time-only class action) impose no spatial restriction.
 >
 > **Every activation records across `1 <= age <= T` while alive and uncovered.** The offset is the exact signed
 > displacement from the activation's stance `pos` to the target (`dt = age`, `dx, dy, …`), keyed by its own
@@ -1657,8 +1667,10 @@ learns of the outcome only what actually happened (R32).
 >
 > Each voter `(neuron, phase_id, pos)` reads its neuron's `H` `Observation`s (D25), proposing what lands at `f + 1`
 > (base targets directly at `offset_t = age + 1`, and interneuron targets expanded down to base symbols at `f + 1`
-> via R28/R49 once higher-level expansion is in place). Because outcomes are read from `H` `Observation`s, newly
-> created or extended Calls vote with up-to-date rewards.
+> via R28/R49 once higher-level expansion is in place). Because outcomes are read from `H` `Observation`s—which
+> `R31` already scopes by radius 1 of each activation's spatial leaf footprint on shared spatial axes—newly created
+> or extended Calls vote with up-to-date rewards over their own spatial footprint and 1-hop border (and globally on
+> any target with which they share no spatial axes).
 >
 > **Neighborhood-weighted observation summaries (`1 + Jaccard`, zero free parameters).** When a voter reads its
 > neuron's `H` `Observation`s at `(phase_id, offset_t)`, it passes its live board neighborhood `C` (the sorted

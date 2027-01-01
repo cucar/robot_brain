@@ -4,7 +4,7 @@
  * Each lap prints the right share per stock; at the end, each stock's laps, the dictionary and the apex.
  *
  * usage: node apps/stocks/jobs/multi-channel-test.js [--mode three] [--laps 20] [--all4] [--volume] [--timeframe 1D]
- *        [--save-brain <label>] [--load-brain <label>] [--disable-learning]
+ *        [--layout none|line] [--save-brain <label>] [--load-brain <label>] [--disable-learning]
  * The modes: one, two, three, three4, lap, lap65 (see lap-channels.js).
  */
 import path from 'node:path';
@@ -26,6 +26,7 @@ export function readLapSettings(mode) {
 		offset: 0,
 		holdout: 0,
 		maxFrames: null,
+		layout: readFlag('--layout', 'none'),
 		trader: { maxPositions: 1, costPercent: 0, initialCapital: 15000, minPrice: 0, maxPrice: 5000 },
 	};
 }

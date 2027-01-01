@@ -2135,3 +2135,81 @@ fn assert_neuron_index_parity(
     scan_matches.sort_by_key(|m| (m.edge_id, m.from_id, m.to_id, m.relation_id, m.relation_no));
     assert_eq!(indexed_matches.len(), scan_matches.len(), "indexed board match count mismatch on neuron {}", neuron.id);
 }
+
+/// Verify consequences on shared spatial axes follow radius-1 over base positions and Call leaf footprints,
+/// while unshared spatial axes (such as a time-only action channel) impose no spatial filter.
+#[test]
+fn test_spatial_consequences_respect_shared_radius_and_call_footprint() {
+
+    // Build a 1D spatial brain (`slot` of size 5) with 4 spatial stock channels plus 1 time-only global action.
+    let mut brain = Brain::new(64, Policy::events_to_actions(), 1, 1, true, activation_dimensions(4, &[("slot", 5)]));
+    let ch0 = brain.declare_channel("s0", Some(("m", 2)), Some(("a", 2)), &[1]);
+    let ch1 = brain.declare_channel("s1", Some(("m", 2)), Some(("a", 2)), &[1]);
+    let ch2 = brain.declare_channel("s2", Some(("m", 2)), Some(("a", 2)), &[1]);
+    let ch3 = brain.declare_channel("s3", Some(("m", 2)), Some(("a", 2)), &[1]);
+    let global_ch = brain.declare_channel("global", None, Some(("g", 2)), &[]);
+    let e0 = brain.channels[ch0 as usize].event.unwrap();
+    let e1 = brain.channels[ch1 as usize].event.unwrap();
+    let a0 = brain.channels[ch0 as usize].action.unwrap();
+    let a1 = brain.channels[ch1 as usize].action.unwrap();
+    let a2 = brain.channels[ch2 as usize].action.unwrap();
+    let a3 = brain.channels[ch3 as usize].action.unwrap();
+    let ag = brain.channels[global_ch as usize].action.unwrap();
+
+    // Repeat `(s0@0, s1@1)` followed by all 4 spatial actions + global action so a Call over `{0, 1}` forms.
+    for _ in 0..4 {
+        brain.process_frame(
+            &[
+                Input { neuron_dimension: e0, bucket: 1, pos: Position::from_slice(&[0, 0]) },
+                Input { neuron_dimension: e1, bucket: 1, pos: Position::from_slice(&[0, 1]) },
+            ],
+            Vec::new(),
+        );
+        brain.process_frame(
+            &[
+                Input { neuron_dimension: a0, bucket: 1, pos: Position::from_slice(&[0, 0]) },
+                Input { neuron_dimension: a1, bucket: 1, pos: Position::from_slice(&[0, 1]) },
+                Input { neuron_dimension: a2, bucket: 1, pos: Position::from_slice(&[0, 2]) },
+                Input { neuron_dimension: a3, bucket: 1, pos: Position::from_slice(&[0, 3]) },
+                Input { neuron_dimension: ag, bucket: 1, pos: Position::zero() },
+            ],
+            Vec::new(),
+        );
+    }
+
+    // Base `e0@0` must record consequences for `a0@0`, `a1@1`, and time-only `ag`, but NOT `a2@2` or `a3@3`.
+    let n_e0 = brain.find_base_neuron(e0, 1);
+    let n_a0 = brain.find_base_neuron(a0, 1);
+    let n_a1 = brain.find_base_neuron(a1, 1);
+    let n_a2 = brain.find_base_neuron(a2, 1);
+    let n_a3 = brain.find_base_neuron(a3, 1);
+    let n_ag = brain.find_base_neuron(ag, 1);
+    let e0_targets = collect_recorded_consequence_targets(&brain, n_e0);
+    assert!(e0_targets.contains(&n_a0), "base at 0 must credit action at 0");
+    assert!(e0_targets.contains(&n_a1), "base at 0 must credit neighbor action at 1");
+    assert!(e0_targets.contains(&n_ag), "base at 0 must credit time-only global action");
+    assert!(!e0_targets.contains(&n_a2), "base at 0 must NOT credit action at 2");
+    assert!(!e0_targets.contains(&n_a3), "base at 0 must NOT credit action at 3");
+
+    // The Call covering `{0, 1}` must credit `a0@0`, `a1@1`, `a2@2` (radius 1 from leaf 1), and `ag`, but NOT `a3@3`.
+    let call_id = brain
+        .get_dictionary_entries()
+        .into_iter()
+        .map(|entry| entry.interneuron_id)
+        .find(|&id| !collect_recorded_consequence_targets(&brain, id).is_empty())
+        .expect("Call over (s0@0, s1@1) should form and record consequences");
+    let call_targets = collect_recorded_consequence_targets(&brain, call_id);
+    assert!(call_targets.contains(&n_a0), "Call over [0..1] must credit action at 0");
+    assert!(call_targets.contains(&n_a1), "Call over [0..1] must credit action at 1");
+    assert!(call_targets.contains(&n_a2), "Call over [0..1] must credit action at 2 (radius 1 from leaf 1)");
+    assert!(call_targets.contains(&n_ag), "Call over [0..1] must credit time-only global action");
+    assert!(!call_targets.contains(&n_a3), "Call over [0..1] must NOT credit action at 3");
+}
+
+/// Collect all distinct target `NeuronId`s recorded across `neuron_id`'s history observations.
+fn collect_recorded_consequence_targets(brain: &Brain, neuron_id: NeuronId) -> rustc_hash::FxHashSet<NeuronId> {
+
+    // Flatten every recorded neuron target from `neuron_id`'s retained observations.
+    let neuron = brain.thalamus.neuron(neuron_id).expect("neuron must exist");
+    neuron.history.iter().flat_map(|obs| obs.rewards.iter().filter_map(|r| r.target.read_neuron())).collect()
+}

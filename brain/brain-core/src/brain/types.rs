@@ -45,6 +45,7 @@ pub struct DictionaryEntry {
 /// Snapshot of one strong apex activation standing at a frame.
 #[derive(Clone)]
 pub(crate) struct ApexEntry {
+    pub(crate) activation_id: ActivationId,
     pub(crate) neuron_id: NeuronId,
     pub(crate) phase: PhaseId,
     pub(crate) kind: NeuronKind,

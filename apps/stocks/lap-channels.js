@@ -357,8 +357,14 @@ export class LapChannelsJob extends Job {
 		this.historyDepth = settings.historyDepth ?? 256;
 		// how many frames the board holds at once, 10 where the job names none
 		this.timeWindow = settings.timeWindow ?? 10;
+		// spatial arrangement of stock channels: 'none' (all-to-all) or 'line' (1D radius-1 neighbors by index)
+		this.layout = settings.layout ?? 'none';
+		if (this.layout !== 'none' && this.layout !== 'line') {
+			throw new Error(`unknown layout "${this.layout}" (expected "none" or "line")`);
+		}
 		// the stocks given a volume channel: with volume on, those whose data has volume
 		this.volumeSeries = settings.volume ? series.filter(s => s.volumes) : [];
+		this.volumeIndices = this.volumeSeries.map(s => series.indexOf(s));
 		this.trader = new LapTrader(series.map(s => s.name), settings.trader);
 		this.random = settings.randomBaseline ? makeRandom(settings.seed ?? 1) : null;
 		this.prepareCounts();
@@ -391,14 +397,21 @@ export class LapChannelsJob extends Job {
 	}
 
 	getBrainOptions() {
-		return { h: this.historyDepth, t: this.timeWindow, policy: 'eventsToActions' };
+		const options = { h: this.historyDepth, t: this.timeWindow, policy: 'eventsToActions' };
+		if (this.layout === 'line') {
+			options.activationDimensions = [{ name: 'slot', size: this.series.length }];
+		}
+		return options;
 	}
 
 	declareChannels() {
+		const spatial = this.layout === 'line' ? { activationDimensions: [1] } : {};
 		for (const { name } of this.series) {
-			this.brain.declareChannel({ name, event: { name: 'move', resolution: 2 }, action: { name: 'position', resolution: 2 } });
+			this.brain.declareChannel({ name, event: { name: 'move', resolution: 2 }, action: { name: 'position', resolution: 2 }, ...spatial });
 		}
-		for (const { name } of this.volumeSeries) this.brain.declareChannel({ name: `${name} volume`, event: { name: 'volume', resolution: 2 } });
+		for (const { name } of this.volumeSeries) {
+			this.brain.declareChannel({ name: `${name} volume`, event: { name: 'volume', resolution: 2 }, ...spatial });
+		}
 	}
 
 	/**
@@ -479,13 +492,15 @@ export class LapChannelsJob extends Job {
 			const move = readMove(percent);
 			const channel = this.channelList[i];
 			const action = this.pending[i] ?? move;
-			inputs.push({ dim: channel.eventDim, bucket: move });
-			inputs.push({ dim: channel.actionDim, bucket: action });
+			const pos = this.layout === 'line' ? { position: [i] } : {};
+			inputs.push({ dim: channel.eventDim, bucket: move, ...pos });
+			inputs.push({ dim: channel.actionDim, bucket: action, ...pos });
 			rewards.push({ reward: action === 1 ? percent : -percent, channels: [channel.channelId], frames: 1 });
 		});
 		this.volumeSeries.forEach((stock, i) => {
 			if (isFilled(stock, k)) return;
-			inputs.push({ dim: this.volumeChannels[i].eventDim, bucket: readMove(stock.volumes[k % stock.volumes.length]) });
+			const pos = this.layout === 'line' ? { position: [this.volumeIndices[i]] } : {};
+			inputs.push({ dim: this.volumeChannels[i].eventDim, bucket: readMove(stock.volumes[k % stock.volumes.length]), ...pos });
 		});
 		return this.brain.processFrame(inputs, rewards);
 	}
