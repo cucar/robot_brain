@@ -28,7 +28,7 @@ mod types;
 pub use activation::Activation;
 pub use activation_stack::ActivationStack;
 pub use activation_state::ActivationState;
-pub use board::Board;
+pub use board::{Board, OrientedEdgeKey};
 pub use edge::Edge;
 pub(crate) use position_index::PositionIndex;
 pub use types::{AppliedCallExtension, AppliedFit, Frame};

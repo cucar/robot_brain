@@ -8,6 +8,9 @@ use crate::core::{ActivationDimensions, EdgeSnapshot, Offset, Policy, Position};
 use crate::dictionary::Function;
 use crate::types::*;
 
+/// Oriented active-edge lookup key `(near_top_neuron, near_top_phase, far_top_neuron, offset)`.
+pub type OrientedEdgeKey = (NeuronId, PhaseId, NeuronId, Offset);
+
 /// Ephemeral working memory spanning the declared board window `(T, X, Y, …)`.
 ///
 /// Two primary things live on the board:
@@ -43,6 +46,8 @@ pub struct Board {
     pub activation_edges: FxHashMap<ActivationId, Vec<EdgeId>>,
     /// Active edges indexed by their current top endpoint neuron IDs (`top_a.neuron_id`, `top_b.neuron_id`).
     pub top_neuron_edges: FxHashMap<NeuronId, Vec<EdgeId>>,
+    /// Active edges indexed by both oriented top-endpoint keys `(near_neuron, near_phase, far_neuron, offset)`.
+    pub oriented_key_edges: FxHashMap<OrientedEdgeKey, Vec<EdgeId>>,
     /// Per-frame spatial trie indexing base activations by position for radius-1 neighbor lookup.
     frame_positions: FxHashMap<FrameNumber, PositionIndex>,
     /// `(neuron_dimension, board_position)` slots already claimed on the current frame (at most one base activation per slot).
@@ -78,6 +83,7 @@ impl Board {
             frames: VecDeque::new(),
             activation_edges: FxHashMap::default(),
             top_neuron_edges: FxHashMap::default(),
+            oriented_key_edges: FxHashMap::default(),
             frame_positions: FxHashMap::default(),
             current_frame_positions: FxHashSet::default(),
             function_matches: FxHashMap::default(),
@@ -505,43 +511,78 @@ impl Board {
         }
     }
 
-    /// Index `edge.id` under its current top endpoint neuron IDs in `self.top_neuron_edges`.
+    /// Index `edge.id` under its current top endpoint neurons and oriented top-endpoint keys.
     pub(crate) fn index_edge_top_neurons(&mut self, edge: &Edge) {
-        self.index_top_neuron_pair(edge.id, edge.top_a().neuron_id, edge.top_b().neuron_id);
+        let top_a = (edge.top_a().neuron_id, edge.top_a().phase_id);
+        let top_b = (edge.top_b().neuron_id, edge.top_b().phase_id);
+        self.index_top_endpoint_pair(edge.id, top_a, top_b, &edge.offset);
     }
 
-    /// Unindex `edge.id` from its current top endpoint neuron IDs in `self.top_neuron_edges`.
+    /// Unindex `edge.id` from its current top endpoint neurons and oriented top-endpoint keys.
     pub(super) fn unindex_edge_top_neurons(&mut self, edge: &Edge) {
-        self.unindex_top_neuron_pair(edge.id, edge.top_a().neuron_id, edge.top_b().neuron_id);
+        let top_a = (edge.top_a().neuron_id, edge.top_a().phase_id);
+        let top_b = (edge.top_b().neuron_id, edge.top_b().phase_id);
+        self.unindex_top_endpoint_pair(edge.id, top_a, top_b, &edge.offset);
     }
 
-    /// Update `self.top_neuron_edges` when lifting `edge_id` changes its top endpoint neuron pair.
+    /// Update `top_neuron_edges` and `oriented_key_edges` when lifting `edge_id` changes its top endpoints.
     pub(super) fn retarget_edge_top_neurons(
         &mut self,
         edge_id: EdgeId,
-        old_top_a: NeuronId,
-        old_top_b: NeuronId,
-        new_top_a: NeuronId,
-        new_top_b: NeuronId,
+        old_top_a: (NeuronId, PhaseId),
+        old_top_b: (NeuronId, PhaseId),
+        new_top_a: (NeuronId, PhaseId),
+        new_top_b: (NeuronId, PhaseId),
+        offset: &Offset,
     ) {
         if old_top_a == new_top_a && old_top_b == new_top_b { return; }
-        self.unindex_top_neuron_pair(edge_id, old_top_a, old_top_b);
-        self.index_top_neuron_pair(edge_id, new_top_a, new_top_b);
+        self.unindex_top_endpoint_pair(edge_id, old_top_a, old_top_b, offset);
+        self.index_top_endpoint_pair(edge_id, new_top_a, new_top_b, offset);
     }
 
-    /// Insert `edge_id` into `self.top_neuron_edges` under `top_a` and `top_b` (deduplicated when equal).
-    pub(super) fn index_top_neuron_pair(&mut self, edge_id: EdgeId, top_a: NeuronId, top_b: NeuronId) {
-        self.top_neuron_edges.entry(top_a).or_default().push(edge_id);
-        if top_b != top_a {
-            self.top_neuron_edges.entry(top_b).or_default().push(edge_id);
+    /// Insert `edge_id` into both `top_neuron_edges` and `oriented_key_edges` (deduplicated on self-matches).
+    pub(super) fn index_top_endpoint_pair(
+        &mut self,
+        edge_id: EdgeId,
+        top_a: (NeuronId, PhaseId),
+        top_b: (NeuronId, PhaseId),
+        offset: &Offset,
+    ) {
+
+        // Index both top endpoint neurons and both oriented `(near, phase, far, offset)` keys.
+        self.top_neuron_edges.entry(top_a.0).or_default().push(edge_id);
+        if top_b.0 != top_a.0 {
+            self.top_neuron_edges.entry(top_b.0).or_default().push(edge_id);
+        }
+        let key_a = (top_a.0, top_a.1, top_b.0, offset.clone());
+        let key_b = (top_b.0, top_b.1, top_a.0, offset.negated());
+        let same_oriented = key_a == key_b;
+        self.oriented_key_edges.entry(key_a).or_default().push(edge_id);
+        if !same_oriented {
+            self.oriented_key_edges.entry(key_b).or_default().push(edge_id);
         }
     }
 
-    /// Remove `edge_id` from `self.top_neuron_edges` under `top_a` and `top_b` (deduplicated when equal).
-    pub(super) fn unindex_top_neuron_pair(&mut self, edge_id: EdgeId, top_a: NeuronId, top_b: NeuronId) {
-        self.remove_top_neuron_edge(top_a, edge_id);
-        if top_b != top_a {
-            self.remove_top_neuron_edge(top_b, edge_id);
+    /// Remove `edge_id` from both `top_neuron_edges` and `oriented_key_edges` (deduplicated on self-matches).
+    pub(super) fn unindex_top_endpoint_pair(
+        &mut self,
+        edge_id: EdgeId,
+        top_a: (NeuronId, PhaseId),
+        top_b: (NeuronId, PhaseId),
+        offset: &Offset,
+    ) {
+
+        // Remove from both top-neuron buckets and both oriented-key buckets, pruning empty entries.
+        self.remove_top_neuron_edge(top_a.0, edge_id);
+        if top_b.0 != top_a.0 {
+            self.remove_top_neuron_edge(top_b.0, edge_id);
+        }
+        let key_a = (top_a.0, top_a.1, top_b.0, offset.clone());
+        let key_b = (top_b.0, top_b.1, top_a.0, offset.negated());
+        let same_oriented = key_a == key_b;
+        self.remove_oriented_key_edge(&key_a, edge_id);
+        if !same_oriented {
+            self.remove_oriented_key_edge(&key_b, edge_id);
         }
     }
 
@@ -558,10 +599,37 @@ impl Board {
         }
     }
 
+    /// Remove `edge_id` from `self.oriented_key_edges[key]`, pruning the bucket when empty.
+    fn remove_oriented_key_edge(&mut self, key: &OrientedEdgeKey, edge_id: EdgeId) {
+
+        // Swap-remove `edge_id` in O(1) write and drop the map entry if no edges remain.
+        let Some(list) = self.oriented_key_edges.get_mut(key) else { return; };
+        if let Some(pos) = list.iter().position(|&id| id == edge_id) {
+            list.swap_remove(pos);
+        }
+        if list.is_empty() {
+            self.oriented_key_edges.remove(key);
+        }
+    }
+
     /// Active edge IDs whose top endpoint on either side is `neuron_id`.
     #[inline]
     pub fn top_neuron_edge_ids(&self, neuron_id: NeuronId) -> &[EdgeId] {
         self.top_neuron_edges.get(&neuron_id).map_or(&[], Vec::as_slice)
+    }
+
+    /// Active edge IDs matching oriented top-endpoint key `(near_neuron, near_phase, far_neuron, offset)`.
+    #[inline]
+    pub fn oriented_key_edge_ids(
+        &self,
+        near_neuron: NeuronId,
+        near_phase: PhaseId,
+        far_neuron: NeuronId,
+        offset: &Offset,
+    ) -> &[EdgeId] {
+        self.oriented_key_edges
+            .get(&(near_neuron, near_phase, far_neuron, offset.clone()))
+            .map_or(&[], Vec::as_slice)
     }
 
     /// Return the shorter `top_neuron_edges` bucket for `(neuron_a_id, neuron_b_id)` in O(1).
@@ -1366,6 +1434,7 @@ impl Board {
         self.edges.clear();
         self.activation_edges.clear();
         self.top_neuron_edges.clear();
+        self.oriented_key_edges.clear();
         self.frame_positions.clear();
         self.current_frame_positions.clear();
         self.function_matches.clear();

@@ -209,7 +209,7 @@ impl Thalamus {
         for key in &neuron.join_candidate_keys {
             let (_, phase_a, top_b_neuron_id, offset) = key;
             let Some(index_data) = neuron.edge_index.get(key) else { continue; };
-            let direct_entries = index_data.len();
+            let direct_entries = index_data.distinct_observations() as usize;
             let back_ok = Self::partition_can_win_end(
                 neuron,
                 context.interneuron_id,
@@ -288,11 +288,11 @@ impl Thalamus {
         edge_refs: &mut Vec<(ObservationId, usize)>,
     ) {
 
-        // Skip missing partitions or `len >= 2` partitions already visited via `join_candidate_keys`.
+        // Skip missing partitions or `distinct_observations >= 2` partitions already visited via `join_candidate_keys`.
         let Some(partner_data) = neuron.edge_index.get(&(None, attach_phase, partner_id, offset.clone())) else {
             return;
         };
-        if partner_data.len() == 1 {
+        if partner_data.distinct_observations() == 1 {
             Self::append_partition_edge_positions(neuron, partner_data, edge_refs);
         }
     }
@@ -330,7 +330,7 @@ impl Thalamus {
             neuron
                 .edge_index
                 .get(&(None, attach_phase, partner_id, offset.clone()))
-                .map_or(0, |data| data.len())
+                .map_or(0, |data| data.distinct_observations() as usize)
         });
         let max_hits = (direct_entries + partner_entries).min(eligible_uncovered_len);
         Self::can_join_gain_be_positive(max_hits, eligible_total)

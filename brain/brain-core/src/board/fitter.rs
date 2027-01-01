@@ -255,8 +255,9 @@ impl Board {
         // Resolve which side(s) were covered and clear stale relation matches before lifting or absorbing.
         let Some((a_state, b_state)) = self.prepare_covered_edge_lift(edge_id, state_by_activation_id) else { return; };
         let Some(edge) = self.edges.get_mut(&edge_id) else { return; };
-        let old_top_a = edge.top_a().neuron_id;
-        let old_top_b = edge.top_b().neuron_id;
+        let old_top_a = (edge.top_a().neuron_id, edge.top_a().phase_id);
+        let old_top_b = (edge.top_b().neuron_id, edge.top_b().phase_id);
+        let offset = edge.offset.clone();
         match (a_state, b_state) {
             (Some(sa), Some(sb)) => {
                 edge.a_stack.push(sa);
@@ -264,20 +265,22 @@ impl Board {
                 absorbed.push(edge.snapshot());
                 if let Some(removed) = self.edges.remove(&edge_id) {
                     self.unindex_edge_stacks(&removed);
-                    self.unindex_top_neuron_pair(edge_id, old_top_a, old_top_b);
+                    self.unindex_top_endpoint_pair(edge_id, old_top_a, old_top_b, &offset);
                 }
             }
             (Some(sa), None) => {
                 edge.a_stack.push(sa);
                 self.activation_edges.entry(call_id).or_default().push(edge_id);
                 lifted_peers.extend(edge.b_stack.iter().map(|state| (edge_id, state.activation_id)));
-                self.retarget_edge_top_neurons(edge_id, old_top_a, old_top_b, sa.neuron_id, old_top_b);
+                let new_top_a = (sa.neuron_id, sa.phase_id);
+                self.retarget_edge_top_neurons(edge_id, old_top_a, old_top_b, new_top_a, old_top_b, &offset);
             }
             (None, Some(sb)) => {
                 edge.b_stack.push(sb);
                 self.activation_edges.entry(call_id).or_default().push(edge_id);
                 lifted_peers.extend(edge.a_stack.iter().map(|state| (edge_id, state.activation_id)));
-                self.retarget_edge_top_neurons(edge_id, old_top_a, old_top_b, old_top_a, sb.neuron_id);
+                let new_top_b = (sb.neuron_id, sb.phase_id);
+                self.retarget_edge_top_neurons(edge_id, old_top_a, old_top_b, old_top_a, new_top_b, &offset);
             }
             (None, None) => {}
         }

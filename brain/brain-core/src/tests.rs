@@ -1990,9 +1990,10 @@ fn test_derived_indexes_and_sorted_invariants_parity() {
 /// indexed `refresh_edge_matches_from_board` match primary state across `brain`.
 fn assert_brain_derived_index_parity(brain: &Brain) {
 
-    // Verify `Board.top_neuron_edges` equals the exact inverted index of `Board.edges`.
+    // Verify `Board.top_neuron_edges` and `Board.oriented_key_edges` equal the exact inverted indexes of `Board.edges`.
     let board = brain.get_board();
     assert_board_top_neuron_index_parity(board);
+    assert_board_oriented_key_index_parity(board);
 
     // Verify every living neuron's sorted invariants, `join_candidate_keys`, and indexed board matching.
     let all_edges: Vec<&crate::board::Edge> = board.edges.values().collect();
@@ -2035,6 +2036,42 @@ fn assert_top_neuron_buckets_equal(
     }
 }
 
+/// Assert `board.oriented_key_edges` contains the exact active edge set for every oriented top-endpoint key.
+fn assert_board_oriented_key_index_parity(board: &crate::board::Board) {
+
+    // Build expected `OrientedEdgeKey -> EdgeIds` directly from `board.edges`.
+    let mut expected: rustc_hash::FxHashMap<crate::board::OrientedEdgeKey, Vec<EdgeId>> =
+        rustc_hash::FxHashMap::default();
+    for edge in board.edges.values() {
+        let top_a = edge.top_a();
+        let top_b = edge.top_b();
+        let key_a = (top_a.neuron_id, top_a.phase_id, top_b.neuron_id, edge.offset.clone());
+        let key_b = (top_b.neuron_id, top_b.phase_id, top_a.neuron_id, edge.offset.negated());
+        let same = key_a == key_b;
+        expected.entry(key_a).or_default().push(edge.id);
+        if !same {
+            expected.entry(key_b).or_default().push(edge.id);
+        }
+    }
+    assert_eq!(board.oriented_key_edges.len(), expected.len(), "oriented_key_edges key count mismatch");
+    assert_oriented_key_buckets_equal(&board.oriented_key_edges, &mut expected);
+}
+
+/// Compare each `oriented_key_edges` bucket against `expected` ignoring order while forbidding duplicates.
+fn assert_oriented_key_buckets_equal(
+    actual: &rustc_hash::FxHashMap<crate::board::OrientedEdgeKey, Vec<EdgeId>>,
+    expected: &mut rustc_hash::FxHashMap<crate::board::OrientedEdgeKey, Vec<EdgeId>>,
+) {
+
+    // Sort both buckets per key and confirm exact equality.
+    for (key, expected_ids) in expected.iter_mut() {
+        let mut actual_ids = actual.get(key).expect("missing oriented_key_edges bucket").clone();
+        actual_ids.sort_unstable();
+        expected_ids.sort_unstable();
+        assert_eq!(actual_ids, *expected_ids, "oriented_key_edges mismatch for key {key:?}");
+    }
+}
+
 /// Assert one neuron's sorted `edges`/`rewards`, `join_candidate_keys`, and indexed board match parity.
 fn assert_neuron_index_parity(
     neuron: &crate::storage::Neuron,
@@ -2047,7 +2084,10 @@ fn assert_neuron_index_parity(
         neuron
             .edge_index
             .iter()
-            .filter(|(key, data)| key.0.is_none() && (data.len() >= 2 || (data.len() == 1 && key.2 == neuron.id)))
+            .filter(|(key, data)| {
+                let distinct_obs = crate::storage::Neuron::edge_index_upper_bound(data);
+                key.0.is_none() && (distinct_obs >= 2 || (distinct_obs == 1 && key.2 == neuron.id))
+            })
             .map(|(key, _)| key.clone())
             .collect()
     }
@@ -2055,6 +2095,20 @@ fn assert_neuron_index_parity(
         rustc_hash::FxHashSet::default()
     };
     assert_eq!(neuron.join_candidate_keys, expected_join_keys, "join_candidate_keys drift on neuron {}", neuron.id);
+
+    // Verify `create_candidate_keys` matches uncovered `edge_index` partitions with `upper_bound >= 3`.
+    let expected_create_keys: rustc_hash::FxHashSet<crate::storage::CreateCandidateKey> = neuron
+        .edge_index
+        .iter()
+        .filter(|(key, data)| key.0.is_none() && crate::storage::Neuron::edge_index_upper_bound(data) >= 3)
+        .map(|(key, _)| (key.1, key.2, key.3.clone()))
+        .collect();
+    assert_eq!(
+        neuron.create_candidate_keys,
+        expected_create_keys,
+        "create_candidate_keys drift on neuron {}",
+        neuron.id
+    );
 
     // Verify every observation's `rewards` (and `edges` on base neurons) preserve their sort invariants.
     let is_base = neuron.function.is_none();

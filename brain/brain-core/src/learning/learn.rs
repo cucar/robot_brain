@@ -145,11 +145,12 @@ impl Brain {
         self.last_stats.levels += waves_run;
     }
 
-    /// Run a single creation wave: collect uncovered standing patterns once (full board on wave 1,
-    /// only edges touching `frontier` on subsequent waves), then batch disjoint winners per sub-round.
+    /// Run a single creation wave: collect uncovered standing patterns once (Wave 1 intersects
+    /// `Board` against `Neuron.create_candidate_keys`; Wave 2+ inspects only `frontier` edges),
+    /// then batch disjoint winners per sub-round.
     fn run_create_wave(&mut self, frontier: Option<&[ActivationId]>) -> Vec<ActivationId> {
 
-        // Collect all uncovered standing patterns for this wave's scope.
+        // Collect only mathematically qualifying standing patterns for this wave's scope.
         if self.alive >= self.max_neurons { return Vec::new(); }
         let mut patterns = self.collect_candidate_patterns(frontier);
         if patterns.is_empty() { return Vec::new(); }
@@ -229,18 +230,21 @@ impl Brain {
         }
     }
 
-    /// Collect uncovered standing board edges (all board edges on wave 1, or only edges touching
-    /// `frontier` activations newly elected in the previous wave) grouped by structural `Relation`.
-    fn collect_candidate_patterns(&self, frontier: Option<&[ActivationId]>) -> Vec<CandidatePattern> {
+    /// Collect uncovered standing board edges (Wave 1 intersects `Board` against `Neuron.create_candidate_keys`;
+    /// Wave 2+ inspects only edges touching `frontier` activations newly elected in the previous wave)
+    /// grouped by exact structural `Relation`.
+    fn collect_candidate_patterns(&mut self, frontier: Option<&[ActivationId]>) -> Vec<CandidatePattern> {
 
-        // On follow-up waves, only edges touching newly elected Calls can have gained qualifying patterns.
+        // Gather only candidate edge IDs that can mathematically reach `support >= 3.0`, then group by `Relation`.
         let mut grouped: FxHashMap<Relation, (Vec<EdgeId>, bool)> = FxHashMap::default();
         if let Some(activation_ids) = frontier {
             let frontier_edges = self.board.get_activations_edges(activation_ids);
             self.group_uncovered_edges(frontier_edges.into_iter(), &mut grouped);
         }
         else {
-            self.group_uncovered_edges(self.board.edges.values(), &mut grouped);
+            let candidate_edge_ids = self.thalamus.find_board_create_candidate_edges(&self.board);
+            let candidate_edges = self.board.get_edges_by_ids(&candidate_edge_ids);
+            self.group_uncovered_edges(candidate_edges.into_iter(), &mut grouped);
         }
         grouped
             .into_iter()

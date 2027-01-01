@@ -14,7 +14,7 @@ use std::cmp::Ordering;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::types::{CandidatePattern, CreatePatternEvidence};
-use crate::board::Edge;
+use crate::board::{Board, Edge};
 use crate::dictionary::{Function, Relation};
 use crate::storage::{FunctionIndexUpdate, Neuron, NeuronFacts, RecognitionOp, Thalamus};
 use crate::types::*;
@@ -26,6 +26,27 @@ struct CreateWaveFlushTask {
 }
 
 impl Thalamus {
+    /// Pre-filter Wave 1 `Create` candidates in 1 parallel op across active apex board neurons,
+    /// intersecting `Neuron.create_candidate_keys` (`upper_bound >= 3`) against `board` without
+    /// scanning unrelated board edges.
+    pub(crate) fn find_board_create_candidate_edges(&mut self, board: &Board) -> Vec<EdgeId> {
+
+        // Dispatch across every living neuron currently appearing as a top endpoint on `board`.
+        let tasks: Vec<(NeuronId, ())> = board
+            .top_neuron_edges
+            .keys()
+            .copied()
+            .filter(|&neuron_id| self.registry.contains(neuron_id))
+            .map(|neuron_id| (neuron_id, ()))
+            .collect();
+        if tasks.is_empty() { return Vec::new(); }
+        let batches = self.dispatch(tasks, |neuron, _| neuron.collect_board_create_edge_ids(board));
+        let mut edge_ids: Vec<EdgeId> = batches.into_iter().flatten().collect();
+        edge_ids.sort_unstable();
+        edge_ids.dedup();
+        edge_ids
+    }
+
     /// Op 1 of a `Create` wave: measure uncovered `>= 3.0` co-occurrence counts, `function_index` hits,
     /// and stripped self-duplicates across `top_a` and `top_b` for all `patterns` in 1 parallel op.
     pub(crate) fn measure_create_patterns(&mut self, patterns: &[CandidatePattern]) -> Vec<CreatePatternEvidence> {

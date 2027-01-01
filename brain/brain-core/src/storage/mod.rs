@@ -14,7 +14,7 @@ mod thalamus;
 mod types;
 
 pub use edge_index_data::{EdgeIndexData, EdgeIndexKey};
-pub use neuron::Neuron;
+pub use neuron::{CreateCandidateKey, Neuron};
 pub use outcome_index_data::{ConsequenceIndexData, ConsequenceIndexKey};
 pub use outcome_tally::ConsequenceSummary;
 pub use outcome_target::ConsequenceTarget;

@@ -35,6 +35,7 @@ struct EdgeEntry {
 #[derive(Clone, Debug)]
 struct EdgeIndexMany {
     entries: VecDeque<EdgeEntry>,
+    distinct_observations: u32,
     exact_base_observation_count: u32,
     non_base_entries: u32,
 }
@@ -86,6 +87,7 @@ impl EdgeIndexData {
         let is_base = Self::entry_is_base(existing);
         EdgeIndexMany {
             entries,
+            distinct_observations: 1,
             exact_base_observation_count: u32::from(is_base),
             non_base_entries: u32::from(!is_base),
         }
@@ -94,8 +96,11 @@ impl EdgeIndexData {
     /// Insert `entry` into `many` in non-decreasing `observation_id` order and update counters.
     fn insert_into_many(many: &mut EdgeIndexMany, entry: EdgeEntry) {
 
-        // Update the distinct-observation base counter or lifted-entry counter before inserting.
+        // Update distinct-observation, base-observation, and lifted-entry counters before inserting.
         let insert_pos = Self::find_insert_position(&many.entries, entry.observation_id);
+        if !Self::has_observation_adjacent(&many.entries, entry.observation_id, insert_pos) {
+            many.distinct_observations += 1;
+        }
         let is_base = Self::entry_is_base(entry);
         if is_base && !Self::has_base_edge_for_observation(&many.entries, entry.observation_id, insert_pos) {
             many.exact_base_observation_count += 1;
@@ -137,6 +142,9 @@ impl EdgeIndexData {
             return;
         };
         let removed = many.entries.remove(pos).unwrap();
+        if !Self::has_observation_adjacent(&many.entries, obs_u32, pos) {
+            many.distinct_observations -= 1;
+        }
         let was_base = Self::entry_is_base(removed);
         if was_base && !Self::has_base_edge_for_observation(&many.entries, obs_u32, pos) {
             many.exact_base_observation_count -= 1;
@@ -169,12 +177,15 @@ impl EdgeIndexData {
     fn remove_observation_from_many(many: &mut EdgeIndexMany, obs_u32: u32) {
 
         // Use O(1) front popping when evicting the oldest observation; fall back to full scan otherwise.
-        let removed_base = if Self::starts_with_observation(&many.entries, obs_u32) {
+        let (removed_any, removed_base) = if Self::starts_with_observation(&many.entries, obs_u32) {
             Self::pop_front_observation(many, obs_u32)
         }
         else {
             Self::retain_excluding_observation(many, obs_u32)
         };
+        if removed_any {
+            many.distinct_observations -= 1;
+        }
         if removed_base {
             many.exact_base_observation_count -= 1;
         }
@@ -219,6 +230,16 @@ impl EdgeIndexData {
             EdgeIndexStorage::Many(many) => many.entries.as_slices(),
         };
         front.iter().chain(back.iter()).map(|&entry| Self::unpack_entry(entry))
+    }
+
+    /// Exact count of distinct `ObservationId`s present under this key in O(1).
+    #[inline]
+    pub(crate) fn distinct_observations(&self) -> u32 {
+        match &self.storage {
+            EdgeIndexStorage::Empty => 0,
+            EdgeIndexStorage::One(_) => 1,
+            EdgeIndexStorage::Many(many) => many.distinct_observations,
+        }
     }
 
     /// Distinct observations under this key that hold at least one bare base-to-base edge.
@@ -291,6 +312,14 @@ impl EdgeIndexData {
         idx
     }
 
+    /// True iff `entries` already holds an entry for `obs_u32` immediately adjacent to `pivot`.
+    #[inline]
+    fn has_observation_adjacent(entries: &VecDeque<EdgeEntry>, obs_u32: u32, pivot: usize) -> bool {
+        let left_matches = pivot > 0 && entries[pivot - 1].observation_id == obs_u32;
+        let right_matches = pivot < entries.len() && entries[pivot].observation_id == obs_u32;
+        left_matches || right_matches
+    }
+
     /// True iff `entries` currently contains a base-exact entry for `obs_u32` around `pivot`.
     fn has_base_edge_for_observation(entries: &VecDeque<EdgeEntry>, obs_u32: u32, pivot: usize) -> bool {
         Self::has_base_edge_left(entries, obs_u32, pivot) || Self::has_base_edge_right(entries, obs_u32, pivot)
@@ -326,14 +355,16 @@ impl EdgeIndexData {
         entries.front().map_or(false, |entry| entry.observation_id == obs_u32)
     }
 
-    /// Pop all contiguous entries for `obs_u32` from the front; returns true if any was base-exact.
-    fn pop_front_observation(many: &mut EdgeIndexMany, obs_u32: u32) -> bool {
+    /// Pop all contiguous entries for `obs_u32` from the front; returns `(removed_any, removed_base)`.
+    fn pop_front_observation(many: &mut EdgeIndexMany, obs_u32: u32) -> (bool, bool) {
 
         // Drain every front entry belonging to `obs_u32` and update counters in one pass.
+        let mut removed_any = false;
         let mut removed_base = false;
         while let Some(&entry) = many.entries.front() {
             if entry.observation_id != obs_u32 { break; }
             many.entries.pop_front();
+            removed_any = true;
             if Self::entry_is_base(entry) {
                 removed_base = true;
             }
@@ -341,16 +372,18 @@ impl EdgeIndexData {
                 many.non_base_entries -= 1;
             }
         }
-        removed_base
+        (removed_any, removed_base)
     }
 
-    /// Filter out all entries for `obs_u32` anywhere in `many`; returns true if any was base-exact.
-    fn retain_excluding_observation(many: &mut EdgeIndexMany, obs_u32: u32) -> bool {
+    /// Filter out all entries for `obs_u32` anywhere in `many`; returns `(removed_any, removed_base)`.
+    fn retain_excluding_observation(many: &mut EdgeIndexMany, obs_u32: u32) -> (bool, bool) {
 
         // Retain all entries from other observations while tracking removed base and non-base counts.
+        let mut removed_any = false;
         let mut removed_base = false;
         many.entries.retain(|&entry| {
             if entry.observation_id != obs_u32 { return true; }
+            removed_any = true;
             if Self::entry_is_base(entry) {
                 removed_base = true;
             }
@@ -359,6 +392,6 @@ impl EdgeIndexData {
             }
             false
         });
-        removed_base
+        (removed_any, removed_base)
     }
 }
