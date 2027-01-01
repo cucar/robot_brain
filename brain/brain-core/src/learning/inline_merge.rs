@@ -15,7 +15,7 @@ use std::collections::VecDeque;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::types::{FunctionReview, PreparedInlineMerge};
-use crate::board::Edge;
+use crate::board::Board;
 use crate::dictionary::{Function, Relation};
 use crate::storage::{FunctionIndexUpdate, HistoryRewrite, InlineMergeEvent, Neuron, Thalamus};
 use crate::types::*;
@@ -433,7 +433,7 @@ impl Thalamus {
     pub(super) fn commit_prepared_inline_merge(
         &mut self,
         prepared: PreparedInlineMerge,
-        board_edges: &[&Edge],
+        board: &Board,
     ) -> InlineMergeEvent {
 
         // Mark `child_id` emptied in `Registry` and append lazy history rewrite (0 broadcasts).
@@ -472,7 +472,7 @@ impl Thalamus {
                 parent_id,
                 parent_child_phase,
                 &child_to_parent_phase,
-                board_edges,
+                board,
             )
         });
 
@@ -577,7 +577,7 @@ impl Thalamus {
         parent_id: NeuronId,
         parent_child_phase: PhaseId,
         child_to_parent_phase: &FxHashMap<PhaseId, PhaseId>,
-        board_edges: &[&Edge],
+        board: &Board,
     ) -> Option<InlineMergeCommitOutput> {
 
         // Apply `index_updates` first, then execute whichever role (`parent`, `child`, or `higher_parent`) applies.
@@ -595,7 +595,7 @@ impl Thalamus {
                 next_phase_id,
                 next_relation_id,
                 &child_inners,
-                board_edges,
+                board,
             ));
         }
         if !task.is_higher_parent { return None; }
@@ -605,18 +605,18 @@ impl Thalamus {
             parent_id,
             parent_child_phase,
             child_to_parent_phase,
-            board_edges,
+            board,
         )
     }
 
-    /// Install `merged_def`, updated counters, and remapped `child_inners` onto `parent_neuron`, then match `board_edges`.
+    /// Install `merged_def`, updated counters, and remapped `child_inners` onto `parent_neuron`, then match `board`.
     fn install_merged_parent_on_neuron(
         parent_neuron: &mut Neuron,
         merged_def: Function,
         next_phase_id: PhaseId,
         next_relation_id: RelationId,
         child_inners: &[Vec<(RelationId, f32)>],
-        board_edges: &[&Edge],
+        board: &Board,
     ) -> InlineMergeCommitOutput {
 
         // Write `merged_def` and counters, merge `child_inners` into matching recent rows, rebuild indexes, and match.
@@ -631,7 +631,7 @@ impl Thalamus {
             parent_row.inner.extend(child_inners[child_len - 1 - offset].iter().copied());
         }
         parent_neuron.rebuild_indexes();
-        let (function, matches) = parent_neuron.refresh_edge_matches(board_edges);
+        let (function, matches) = parent_neuron.refresh_edge_matches_from_board(board);
         InlineMergeCommitOutput {
             neuron_id: parent_neuron.id,
             is_higher_parent_changed: false,
@@ -641,14 +641,14 @@ impl Thalamus {
         }
     }
 
-    /// Rewrite `child_id` frames onto `parent_id` inside `higher_parent.function` and match `board_edges` if changed.
+    /// Rewrite `child_id` frames onto `parent_id` inside `higher_parent.function` and match `board` if changed.
     fn rewrite_higher_parent_on_neuron(
         higher_parent: &mut Neuron,
         child_id: NeuronId,
         parent_id: NeuronId,
         parent_child_phase: PhaseId,
         child_to_parent_phase: &FxHashMap<PhaseId, PhaseId>,
-        board_edges: &[&Edge],
+        board: &Board,
     ) -> Option<InlineMergeCommitOutput> {
 
         // Snapshot old references and rewrite both stacks on every relation of `higher_parent`.
@@ -665,7 +665,7 @@ impl Thalamus {
         }
         if !changed { return None; }
         let surviving_def = higher_parent.function.clone();
-        let (function, matches) = higher_parent.refresh_edge_matches(board_edges);
+        let (function, matches) = higher_parent.refresh_edge_matches_from_board(board);
         Some(InlineMergeCommitOutput {
             neuron_id: higher_parent.id,
             is_higher_parent_changed: true,

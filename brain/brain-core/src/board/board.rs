@@ -41,6 +41,8 @@ pub struct Board {
     pub frames: VecDeque<Frame>,
     /// Active edges indexed by every `ActivationId` in either endpoint stack (`a_stack` or `b_stack`).
     pub activation_edges: FxHashMap<ActivationId, Vec<EdgeId>>,
+    /// Active edges indexed by their current top endpoint neuron IDs (`top_a.neuron_id`, `top_b.neuron_id`).
+    pub top_neuron_edges: FxHashMap<NeuronId, Vec<EdgeId>>,
     /// Per-frame spatial trie indexing base activations by position for radius-1 neighbor lookup.
     frame_positions: FxHashMap<FrameNumber, PositionIndex>,
     /// `(neuron_dimension, board_position)` slots already claimed on the current frame (at most one base activation per slot).
@@ -75,6 +77,7 @@ impl Board {
             edges: FxHashMap::default(),
             frames: VecDeque::new(),
             activation_edges: FxHashMap::default(),
+            top_neuron_edges: FxHashMap::default(),
             frame_positions: FxHashMap::default(),
             current_frame_positions: FxHashSet::default(),
             function_matches: FxHashMap::default(),
@@ -361,6 +364,7 @@ impl Board {
             b_stack,
         };
         self.index_edge_stacks(&edge);
+        self.index_edge_top_neurons(&edge);
         self.edges.insert(edge_id, edge);
     }
 
@@ -501,6 +505,74 @@ impl Board {
         }
     }
 
+    /// Index `edge.id` under its current top endpoint neuron IDs in `self.top_neuron_edges`.
+    pub(crate) fn index_edge_top_neurons(&mut self, edge: &Edge) {
+        self.index_top_neuron_pair(edge.id, edge.top_a().neuron_id, edge.top_b().neuron_id);
+    }
+
+    /// Unindex `edge.id` from its current top endpoint neuron IDs in `self.top_neuron_edges`.
+    pub(super) fn unindex_edge_top_neurons(&mut self, edge: &Edge) {
+        self.unindex_top_neuron_pair(edge.id, edge.top_a().neuron_id, edge.top_b().neuron_id);
+    }
+
+    /// Update `self.top_neuron_edges` when lifting `edge_id` changes its top endpoint neuron pair.
+    pub(super) fn retarget_edge_top_neurons(
+        &mut self,
+        edge_id: EdgeId,
+        old_top_a: NeuronId,
+        old_top_b: NeuronId,
+        new_top_a: NeuronId,
+        new_top_b: NeuronId,
+    ) {
+        if old_top_a == new_top_a && old_top_b == new_top_b { return; }
+        self.unindex_top_neuron_pair(edge_id, old_top_a, old_top_b);
+        self.index_top_neuron_pair(edge_id, new_top_a, new_top_b);
+    }
+
+    /// Insert `edge_id` into `self.top_neuron_edges` under `top_a` and `top_b` (deduplicated when equal).
+    pub(super) fn index_top_neuron_pair(&mut self, edge_id: EdgeId, top_a: NeuronId, top_b: NeuronId) {
+        self.top_neuron_edges.entry(top_a).or_default().push(edge_id);
+        if top_b != top_a {
+            self.top_neuron_edges.entry(top_b).or_default().push(edge_id);
+        }
+    }
+
+    /// Remove `edge_id` from `self.top_neuron_edges` under `top_a` and `top_b` (deduplicated when equal).
+    pub(super) fn unindex_top_neuron_pair(&mut self, edge_id: EdgeId, top_a: NeuronId, top_b: NeuronId) {
+        self.remove_top_neuron_edge(top_a, edge_id);
+        if top_b != top_a {
+            self.remove_top_neuron_edge(top_b, edge_id);
+        }
+    }
+
+    /// Remove `edge_id` from `self.top_neuron_edges[neuron_id]`, pruning the bucket when empty.
+    fn remove_top_neuron_edge(&mut self, neuron_id: NeuronId, edge_id: EdgeId) {
+
+        // Swap-remove `edge_id` in O(1) write and drop the map entry if no edges remain.
+        let Some(list) = self.top_neuron_edges.get_mut(&neuron_id) else { return; };
+        if let Some(pos) = list.iter().position(|&id| id == edge_id) {
+            list.swap_remove(pos);
+        }
+        if list.is_empty() {
+            self.top_neuron_edges.remove(&neuron_id);
+        }
+    }
+
+    /// Active edge IDs whose top endpoint on either side is `neuron_id`.
+    #[inline]
+    pub fn top_neuron_edge_ids(&self, neuron_id: NeuronId) -> &[EdgeId] {
+        self.top_neuron_edges.get(&neuron_id).map_or(&[], Vec::as_slice)
+    }
+
+    /// Return the shorter `top_neuron_edges` bucket for `(neuron_a_id, neuron_b_id)` in O(1).
+    #[inline]
+    pub fn candidate_edge_ids_for_pair(&self, neuron_a_id: NeuronId, neuron_b_id: NeuronId) -> &[EdgeId] {
+        let edges_a = self.top_neuron_edge_ids(neuron_a_id);
+        if neuron_a_id == neuron_b_id { return edges_a; }
+        let edges_b = self.top_neuron_edge_ids(neuron_b_id);
+        if edges_a.len() <= edges_b.len() { edges_a } else { edges_b }
+    }
+
     /// Remove matched edges from the active board before lifting or absorbing remaining neighbor edges.
     pub(super) fn remove_edges(&mut self, edge_ids: &[EdgeId]) {
 
@@ -517,6 +589,7 @@ impl Board {
         let edge = self.edges.remove(&edge_id)?;
         self.clear_edge_relation_matches(edge_id);
         self.unindex_edge_stacks(&edge);
+        self.unindex_edge_top_neurons(&edge);
         Some(edge)
     }
 
@@ -897,9 +970,11 @@ impl Board {
                 continue;
             };
             self.unindex_edge_stacks(&edge);
+            self.unindex_edge_top_neurons(&edge);
             edge.a_stack = self.build_stack_for_base(edge.a_base_activation_id);
             edge.b_stack = self.build_stack_for_base(edge.b_base_activation_id);
             self.index_edge_stacks(&edge);
+            self.index_edge_top_neurons(&edge);
             self.edges.insert(edge_id, edge);
         }
     }
@@ -1290,6 +1365,7 @@ impl Board {
         self.frames.clear();
         self.edges.clear();
         self.activation_edges.clear();
+        self.top_neuron_edges.clear();
         self.frame_positions.clear();
         self.current_frame_positions.clear();
         self.function_matches.clear();

@@ -241,12 +241,6 @@ impl EdgeIndexData {
         }
     }
 
-    /// True when no edge references remain under this key.
-    #[inline]
-    pub(crate) fn is_empty(&self) -> bool {
-        matches!(self.storage, EdgeIndexStorage::Empty)
-    }
-
     /// Pack `(ObservationId, EdgeId, is_base_exact)` into a compact 12-byte `EdgeEntry`.
     #[inline]
     fn pack_entry(observation_id: ObservationId, edge_id: EdgeId, is_base_exact: bool) -> EdgeEntry {

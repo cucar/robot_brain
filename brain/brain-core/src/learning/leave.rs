@@ -11,7 +11,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::types::{FunctionReview, UpdateEvidence};
-use crate::board::Edge;
+use crate::board::Board;
 use crate::dictionary::{Function, Relation};
 use crate::storage::{FunctionEditEffects, FunctionIndexUpdate, LeaveCandidate, Neuron, Thalamus};
 use crate::types::*;
@@ -216,7 +216,7 @@ impl Thalamus {
     pub(super) fn commit_leave_edits(
         &mut self,
         edits: Vec<LeaveDropEdit>,
-        board_edges: &[&Edge],
+        board: &Board,
         effects: &mut FunctionEditEffects,
     ) {
 
@@ -225,7 +225,7 @@ impl Thalamus {
         let mut matches_by_id: FxHashMap<NeuronId, FunctionMatches> = FxHashMap::default();
         let mutated_ids: Vec<NeuronId> = edits.iter().map(|edit| edit.interneuron_id).collect();
         let tasks = self.build_leave_drop_tasks(edits, effects, &mut matches_by_id);
-        let raw_outputs = self.dispatch(tasks, |neuron, task| Self::run_leave_drop_task(neuron, task, board_edges));
+        let raw_outputs = self.dispatch(tasks, |neuron, task| Self::run_leave_drop_task(neuron, task, board));
 
         // Process `K >= 2` outputs and apply their grouped `FunctionIndexUpdate`s in Op 2 if non-empty.
         let pending_updates = self.collect_leave_drop_outputs(raw_outputs, effects, &mut matches_by_id);
@@ -322,7 +322,7 @@ impl Thalamus {
     }
 
     /// Execute one neuron's `LeaveDropTask` inside its owning column.
-    fn run_leave_drop_task(neuron: &mut Neuron, task: LeaveDropTask, board_edges: &[&Edge]) -> Option<LeaveDropOutput> {
+    fn run_leave_drop_task(neuron: &mut Neuron, task: LeaveDropTask, board: &Board) -> Option<LeaveDropOutput> {
 
         // Apply any piggybacked `ClearFor` index updates first.
         if !task.index_updates.is_empty() {
@@ -333,7 +333,7 @@ impl Thalamus {
             return None;
         }
         let drop_index = task.drop_index?;
-        let (old_refs, surviving_def, function_matches) = neuron.apply_leave_drop(drop_index, board_edges);
+        let (old_refs, surviving_def, function_matches) = neuron.apply_leave_drop(drop_index, board);
         Some(LeaveDropOutput { interneuron_id: neuron.id, old_refs, surviving_def, function_matches })
     }
 

@@ -13,6 +13,7 @@
 
 use std::collections::BTreeSet;
 
+use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use super::types::{BucketCandidate, Proposal};
@@ -93,18 +94,38 @@ impl Brain {
 
         // Include every covering Call above each candidate and attach each reader's live board neighbors.
         let (readers, chain_of) = self.collect_covering_chains(&candidates);
-        let reads: Vec<InferQuery> = readers
-            .iter()
-            .filter_map(|activation_id| self.board.activation(*activation_id))
-            .map(|activation| InferQuery {
-                neuron_id: activation.neuron_id,
-                phase_id: activation.phase_id,
-                offset_t: (ahead - activation.pos[0] as FrameNumber) as i32,
-                covered_by: activation.covered_by.map(|state| state.neuron_id),
-                neighbors: self.board.get_activation_neighbor_keys(activation.id),
-            })
-            .collect();
+        let reads = self.build_electorate_queries(&readers, ahead);
         ElectorateReads { candidates, readers, chain_of, reads }
+    }
+
+    /// Build `InferQuery` payloads for `readers` in exact input order, parallelizing across cores when large.
+    fn build_electorate_queries(&self, readers: &[ActivationId], ahead: FrameNumber) -> Vec<InferQuery> {
+
+        // Read `Board` neighbor keys in parallel when the electorate is large enough to amortize dispatch.
+        if readers.len() >= 32 {
+            return readers
+                .par_iter()
+                .filter_map(|&activation_id| self.build_single_infer_query(activation_id, ahead))
+                .collect();
+        }
+        readers
+            .iter()
+            .filter_map(|&activation_id| self.build_single_infer_query(activation_id, ahead))
+            .collect()
+    }
+
+    /// Build one `InferQuery` for `activation_id` against `ahead` from `self.board`.
+    fn build_single_infer_query(&self, activation_id: ActivationId, ahead: FrameNumber) -> Option<InferQuery> {
+
+        // Read the activation metadata and collect its deduplicated live board neighbor keys.
+        let activation = self.board.activation(activation_id)?;
+        Some(InferQuery {
+            neuron_id: activation.neuron_id,
+            phase_id: activation.phase_id,
+            offset_t: (ahead - activation.pos[0] as FrameNumber) as i32,
+            covered_by: activation.covered_by.map(|state| state.neuron_id),
+            neighbors: self.board.get_activation_neighbor_keys(activation.id),
+        })
     }
 
     /// Gather deduplicated reader activation IDs and per-candidate covering ancestor chains.

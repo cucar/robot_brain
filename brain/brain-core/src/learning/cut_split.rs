@@ -14,7 +14,7 @@ use std::collections::VecDeque;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::types::{FunctionReview, UpdateEvidence};
-use crate::board::Edge;
+use crate::board::Board;
 use crate::core::NeuronStack;
 use crate::dictionary::{Function, Relation};
 use crate::storage::{
@@ -123,7 +123,7 @@ impl Thalamus {
         cut_idx: usize,
         h: usize,
         remaining_budget: &mut usize,
-        board_edges: &[&Edge],
+        board: &Board,
         effects: &mut FunctionEditEffects,
     ) {
 
@@ -135,7 +135,7 @@ impl Thalamus {
 
         // Dead split half or exhausted budget: commit kept half + match + `index_deltas` in 1 op.
         if !split_alive || *remaining_budget == 0 {
-            self.commit_dead_cut_split(interneuron_id, kept_def, &old_refs, board_edges, effects);
+            self.commit_dead_cut_split(interneuron_id, kept_def, &old_refs, board, effects);
             return;
         }
 
@@ -148,7 +148,7 @@ impl Thalamus {
             &split_relations,
             &split_phases,
             h,
-            board_edges,
+            board,
             effects,
         );
     }
@@ -256,7 +256,7 @@ impl Thalamus {
         interneuron_id: NeuronId,
         kept_def: Function,
         old_refs: &[NeuronId],
-        board_edges: &[&Edge],
+        board: &Board,
         effects: &mut FunctionEditEffects,
     ) {
 
@@ -270,7 +270,7 @@ impl Thalamus {
             }
             let new_def = task.kept_def?;
             neuron.function = Some(new_def);
-            let (function, matches) = neuron.refresh_edge_matches(board_edges);
+            let (function, matches) = neuron.refresh_edge_matches_from_board(board);
             Some(FunctionMatches { interneuron_id: neuron.id, function, matches })
         });
         effects.function_matches.extend(outputs.into_iter().flatten());
@@ -311,7 +311,7 @@ impl Thalamus {
         split_relations: &VecDeque<Relation>,
         split_phases: &VecDeque<PhaseId>,
         h: usize,
-        board_edges: &[&Edge],
+        board: &Board,
         effects: &mut FunctionEditEffects,
     ) {
 
@@ -321,20 +321,20 @@ impl Thalamus {
         let mut raw_updates = Vec::new();
         Self::append_function_index_updates(interneuron_id, old_refs, Some(&kept_def), &mut raw_updates);
 
-        // Op 2: install `kept_def` on `interneuron_id`, match `board_edges`, and project `f2`'s history.
+        // Op 2: install `kept_def` on `interneuron_id`, match `board`, and project `f2`'s history.
         let mut op2_results = self.dispatch(vec![(interneuron_id, kept_def)], |neuron, new_def| {
             let parents = neuron.used_by_parent_ids();
             let carried = Self::project_cut_split_history(neuron, tip_phase, &relation_map);
             neuron.function = Some(new_def);
-            let (function, matches) = neuron.refresh_edge_matches(board_edges);
+            let (function, matches) = neuron.refresh_edge_matches_from_board(board);
             let board_matches = FunctionMatches { interneuron_id: neuron.id, function, matches };
             (parents, carried, board_matches)
         });
         let (parents, carried_rows, kept_matches) = op2_results.pop().expect("cut_split interneuron exists");
         effects.function_matches.push(kept_matches);
 
-        // Finish constructing `f2` locally, match `board_edges`, and insert into its owning `Region` (0 ops).
-        let f2 = self.finalize_and_insert_split_neuron(&mut f2_neuron, carried_rows, board_edges, effects);
+        // Finish constructing `f2` locally, match `board`, and insert into its owning `Region` (0 ops).
+        let f2 = self.finalize_and_insert_split_neuron(&mut f2_neuron, carried_rows, board, effects);
         Self::append_function_index_updates(f2, &[], f2_neuron.function.as_ref(), &mut raw_updates);
 
         // Record `HistoryRewrite::ReassignPhases` on the lazy ledger and update parents + indexes.
@@ -343,7 +343,7 @@ impl Thalamus {
             to_neuron: f2,
             phase_map: phase_map.clone(),
         });
-        self.propagate_alive_cut_split(interneuron_id, f2, &phase_map, parents, raw_updates, board_edges, effects);
+        self.propagate_alive_cut_split(interneuron_id, f2, &phase_map, parents, raw_updates, board, effects);
     }
 
     /// Build a fresh `Neuron` holding the split-off `Function` with fresh monotonic phase/relation IDs.
@@ -434,20 +434,20 @@ impl Thalamus {
             .collect()
     }
 
-    /// Populate `f2_neuron`'s carried history, match `board_edges`, and insert it into `Region` (0 ops).
+    /// Populate `f2_neuron`'s carried history, match `board`, and insert it into `Region` (0 ops).
     fn finalize_and_insert_split_neuron(
         &mut self,
         f2_neuron: &mut Neuron,
         carried_rows: Vec<Observation>,
-        board_edges: &[&Edge],
+        board: &Board,
         effects: &mut FunctionEditEffects,
     ) -> NeuronId {
 
-        // Populate history and indexes locally, match `board_edges`, and insert the prepared neuron.
+        // Populate history and indexes locally, match `board`, and insert the prepared neuron.
         f2_neuron.next_observation_id = (carried_rows.len() + 1) as ObservationId;
         f2_neuron.history = carried_rows.into_iter().collect();
         f2_neuron.rebuild_indexes();
-        let (function, matches) = f2_neuron.refresh_edge_matches(board_edges);
+        let (function, matches) = f2_neuron.refresh_edge_matches_from_board(board);
         let facts = NeuronFacts {
             kind: NeuronKind::Inter,
             neuron_dimension: None,
@@ -464,7 +464,7 @@ impl Thalamus {
     }
 
     /// Op 3: combine `interneuron`/`f2` `FunctionIndexUpdate`s with higher-parent `Function` rewrites and
-    /// `board_edges` matching in one targeted parallel op, then sync mutated higher-parent indexes if any.
+    /// `board` matching in one targeted parallel op, then sync mutated higher-parent indexes if any.
     #[allow(clippy::too_many_arguments)]
     fn propagate_alive_cut_split(
         &mut self,
@@ -473,7 +473,7 @@ impl Thalamus {
         phase_map: &FxHashMap<PhaseId, PhaseId>,
         parents: Vec<NeuronId>,
         raw_updates: Vec<(NeuronId, FunctionIndexUpdate)>,
-        board_edges: &[&Edge],
+        board: &Board,
         effects: &mut FunctionEditEffects,
     ) {
 
@@ -481,7 +481,7 @@ impl Thalamus {
         let tasks = self.build_alive_cut_propagate_tasks(&parents, raw_updates);
         if tasks.is_empty() { return; }
         let outputs = self.dispatch(tasks, |neuron, task| {
-            Self::run_alive_cut_propagate_task(neuron, task, old_n, new_n, phase_map, board_edges)
+            Self::run_alive_cut_propagate_task(neuron, task, old_n, new_n, phase_map, board)
         });
 
         // Apply any index updates produced by higher parents whose `Function` changed.
@@ -537,7 +537,7 @@ impl Thalamus {
         old_n: NeuronId,
         new_n: NeuronId,
         phase_map: &FxHashMap<PhaseId, PhaseId>,
-        board_edges: &[&Edge],
+        board: &Board,
     ) -> Option<CutParentRewriteOutput> {
 
         // Apply `index_updates` first, then rewrite `neuron.function` if it is a higher parent.
@@ -552,7 +552,7 @@ impl Thalamus {
             .collect();
         let (changed, became_empty) = Self::apply_cut_split_to_parent(neuron, old_n, new_n, phase_map);
         if !changed { return None; }
-        let (function, matches) = neuron.refresh_edge_matches(board_edges);
+        let (function, matches) = neuron.refresh_edge_matches_from_board(board);
         Some(CutParentRewriteOutput {
             parent_id: neuron.id,
             changed,

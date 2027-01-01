@@ -287,13 +287,14 @@ impl ContextCsv {
         }
     }
 
-    /// Insert restored active edges into `board.edges` and rebuild `board.activation_edges`.
+    /// Insert restored active edges into `board.edges` and rebuild `board.activation_edges` and `top_neuron_edges`.
     fn restore_board_edges(board: &mut Board, edges: Vec<Edge>) {
 
-        // Insert each edge and register its ID under every activation in both endpoint stacks.
+        // Insert each edge and register its ID under stack activations and top endpoint neurons.
         for edge in edges {
             let edge_id = edge.id;
             board.index_edge_stacks(&edge);
+            board.index_edge_top_neurons(&edge);
             board.edges.insert(edge_id, edge);
         }
     }

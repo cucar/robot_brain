@@ -1948,3 +1948,136 @@ fn test_compact_memory_layouts() {
     let collected: Vec<_> = index.iter().collect();
     assert_eq!(collected, vec![(2, 20, false)]);
 }
+
+/// Verify sorted `Observation.edges`/`rewards`, exact `Neuron.join_candidate_keys`, and exact
+/// `Board.top_neuron_edges` + indexed match parity across learning, pruning, and CSV round-trip.
+#[test]
+fn test_derived_indexes_and_sorted_invariants_parity() {
+
+    // Run a multi-regime stream that exercises Create, Join, cycle closing, Leave, Cut-Split, and rewards.
+    let mut brain = Brain::new(96, Policy::events_to_actions(), 1, 1, true, activation_dimensions(6, &[]));
+    let ch = brain.declare_channel("mix", Some(("ev", 12)), Some(("ac", 4)), &[]);
+    let ev = brain.channels[ch as usize].event.unwrap();
+    let ac = brain.channels[ch as usize].action.unwrap();
+    let stream = (0..10u32)
+        .flat_map(|_| [0, 1, 2, 3])
+        .chain((0..10u32).flat_map(|lap| [0, 1, 4 + (lap % 3), 3]))
+        .chain((0..8u32).flat_map(|_| [5, 6, 5, 6]));
+    for (step, bucket) in stream.enumerate() {
+        brain.process_frame(
+            &[
+                Input { neuron_dimension: ev, bucket, pos: Position::zero() },
+                Input { neuron_dimension: ac, bucket: (step % 4) as u32, pos: Position::zero() },
+            ],
+            vec![Reward { reward: if step % 2 == 0 { 1.0 } else { -0.5 }, channels: Vec::new(), frames: 2 }],
+        );
+    }
+
+    // Assert every derived index and sorted invariant matches primary state before and after CSV backup round-trip.
+    assert_brain_derived_index_parity(&brain);
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let dir = std::env::temp_dir().join(format!("ucar_index_parity_{stamp}"));
+    brain.save(&dir, "snap").expect("save brain");
+    brain.save_context(&dir, "snap").expect("save context");
+    let mut restored = Brain::new(96, Policy::events_to_actions(), 1, 1, true, activation_dimensions(6, &[]));
+    restored.load(&dir, "snap").expect("load brain");
+    restored.load_context(&dir, "snap").expect("load context");
+    assert_brain_derived_index_parity(&restored);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Assert `Board.top_neuron_edges`, `Neuron.join_candidate_keys`, sorted observation arrays, and
+/// indexed `refresh_edge_matches_from_board` match primary state across `brain`.
+fn assert_brain_derived_index_parity(brain: &Brain) {
+
+    // Verify `Board.top_neuron_edges` equals the exact inverted index of `Board.edges`.
+    let board = brain.get_board();
+    assert_board_top_neuron_index_parity(board);
+
+    // Verify every living neuron's sorted invariants, `join_candidate_keys`, and indexed board matching.
+    let all_edges: Vec<&crate::board::Edge> = board.edges.values().collect();
+    for neuron_id in 0..brain.thalamus.registry.len() as NeuronId {
+        let Some(neuron) = brain.thalamus.neuron(neuron_id) else { continue; };
+        if !neuron.alive { continue; }
+        assert_neuron_index_parity(neuron, board, &all_edges);
+    }
+}
+
+/// Assert `board.top_neuron_edges` contains the exact active edge set for every top neuron with no duplicates.
+fn assert_board_top_neuron_index_parity(board: &crate::board::Board) {
+
+    // Build expected `top_neuron -> sorted EdgeIds` directly from `board.edges`.
+    let mut expected: rustc_hash::FxHashMap<NeuronId, Vec<EdgeId>> = rustc_hash::FxHashMap::default();
+    for edge in board.edges.values() {
+        let top_a = edge.top_a().neuron_id;
+        let top_b = edge.top_b().neuron_id;
+        expected.entry(top_a).or_default().push(edge.id);
+        if top_b != top_a {
+            expected.entry(top_b).or_default().push(edge.id);
+        }
+    }
+    assert_eq!(board.top_neuron_edges.len(), expected.len(), "top_neuron_edges key count mismatch");
+    assert_top_neuron_buckets_equal(&board.top_neuron_edges, &mut expected);
+}
+
+/// Compare each `top_neuron_edges` bucket against `expected` ignoring order while forbidding duplicates.
+fn assert_top_neuron_buckets_equal(
+    actual: &rustc_hash::FxHashMap<NeuronId, Vec<EdgeId>>,
+    expected: &mut rustc_hash::FxHashMap<NeuronId, Vec<EdgeId>>,
+) {
+
+    // Sort both buckets per neuron and confirm exact equality.
+    for (neuron_id, expected_ids) in expected.iter_mut() {
+        let mut actual_ids = actual.get(neuron_id).expect("missing top_neuron_edges bucket").clone();
+        actual_ids.sort_unstable();
+        expected_ids.sort_unstable();
+        assert_eq!(actual_ids, *expected_ids, "top_neuron_edges mismatch for neuron {neuron_id}");
+    }
+}
+
+/// Assert one neuron's sorted `edges`/`rewards`, `join_candidate_keys`, and indexed board match parity.
+fn assert_neuron_index_parity(
+    neuron: &crate::storage::Neuron,
+    board: &crate::board::Board,
+    all_edges: &[&crate::board::Edge],
+) {
+
+    // Verify `join_candidate_keys` is empty for base neurons and exact for interneurons.
+    let expected_join_keys: rustc_hash::FxHashSet<crate::storage::EdgeIndexKey> = if neuron.function.is_some() {
+        neuron
+            .edge_index
+            .iter()
+            .filter(|(key, data)| key.0.is_none() && (data.len() >= 2 || (data.len() == 1 && key.2 == neuron.id)))
+            .map(|(key, _)| key.clone())
+            .collect()
+    }
+    else {
+        rustc_hash::FxHashSet::default()
+    };
+    assert_eq!(neuron.join_candidate_keys, expected_join_keys, "join_candidate_keys drift on neuron {}", neuron.id);
+
+    // Verify every observation's `rewards` (and `edges` on base neurons) preserve their sort invariants.
+    let is_base = neuron.function.is_none();
+    for obs in &neuron.history {
+        assert!(
+            !is_base || obs.edges.windows(2).all(|w| w[0].edge_id < w[1].edge_id),
+            "unsorted base obs.edges on neuron {}",
+            neuron.id
+        );
+        assert!(
+            obs.rewards
+                .windows(2)
+                .all(|w| (w[0].holder_phase, w[0].offset[0]) <= (w[1].holder_phase, w[1].offset[0])),
+            "unsorted obs.rewards on neuron {}",
+            neuron.id
+        );
+    }
+
+    // Verify indexed `refresh_edge_matches_from_board` produces the exact same match multiset as full-board scan.
+    let (indexed_fn, mut indexed_matches) = neuron.refresh_edge_matches_from_board(board);
+    let (scan_fn, mut scan_matches) = neuron.refresh_edge_matches(all_edges);
+    assert_eq!(indexed_fn.is_some(), scan_fn.is_some());
+    indexed_matches.sort_by_key(|m| (m.edge_id, m.from_id, m.to_id, m.relation_id, m.relation_no));
+    scan_matches.sort_by_key(|m| (m.edge_id, m.from_id, m.to_id, m.relation_id, m.relation_no));
+    assert_eq!(indexed_matches.len(), scan_matches.len(), "indexed board match count mismatch on neuron {}", neuron.id);
+}

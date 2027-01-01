@@ -78,11 +78,9 @@ impl Brain {
 
         // Gather evidence and commit all chosen edits across columns in `Thalamus`.
         let remaining_budget = self.max_neurons.saturating_sub(self.alive);
-        let effects = {
-            let board_edges: Vec<&Edge> = self.board.edges.values().collect();
-            self.thalamus
-                .update_functions_from_reviews(reviews, self.h, remaining_budget, &board_edges)
-        };
+        let effects = self
+            .thalamus
+            .update_functions_from_reviews(reviews, self.h, remaining_budget, &self.board);
 
         // Sync `Board`, living counters, retired queue, inline splices, and grown-Call extensions.
         self.apply_function_edit_effects(effects);
@@ -135,29 +133,31 @@ impl Brain {
     /// strong edges on `Board` (1 batched flush op per wave for all disjoint winners, 0 Recognition hops).
     pub(crate) fn create_functions(&mut self) {
 
-        // Run creation waves until no standing `CandidatePattern` qualifies or `MAX_WAVES` is reached.
+        // Run creation waves starting from all board edges on wave 1, then only edges lifted by the previous wave.
         let mut waves_run = 0usize;
+        let mut frontier: Option<Vec<ActivationId>> = None;
         for _wave in 0..MAX_WAVES {
-            if !self.run_create_wave() { break; }
+            let created = self.run_create_wave(frontier.as_deref());
+            if created.is_empty() { break; }
             waves_run += 1;
+            frontier = Some(created);
         }
         self.last_stats.levels += waves_run;
     }
 
-    /// Run a single creation wave: collect uncovered standing patterns once, then batch disjoint
-    /// winners per sub-round (1 measure op + 1 flush op for all disjoint winners, 0 Recognition hops),
-    /// keeping newly elected activations isolated in `created_in_wave` until the next wave.
-    fn run_create_wave(&mut self) -> bool {
+    /// Run a single creation wave: collect uncovered standing patterns once (full board on wave 1,
+    /// only edges touching `frontier` on subsequent waves), then batch disjoint winners per sub-round.
+    fn run_create_wave(&mut self, frontier: Option<&[ActivationId]>) -> Vec<ActivationId> {
 
-        // Collect all uncovered standing patterns once at the start of this wave.
-        if self.alive >= self.max_neurons { return false; }
-        let mut patterns = self.collect_candidate_patterns();
-        if patterns.is_empty() { return false; }
+        // Collect all uncovered standing patterns for this wave's scope.
+        if self.alive >= self.max_neurons { return Vec::new(); }
+        let mut patterns = self.collect_candidate_patterns(frontier);
+        if patterns.is_empty() { return Vec::new(); }
         let mut created_in_wave: FxHashSet<ActivationId> = FxHashSet::default();
 
         // Batch all disjoint winners each sub-round; only rare overlapping survivors repeat inside the wave.
         while !patterns.is_empty() && self.alive < self.max_neurons {
-            let evidence = self.thalamus.measure_create_patterns(&mut patterns);
+            let evidence = self.thalamus.measure_create_patterns(&patterns);
             let remaining_budget = self.max_neurons.saturating_sub(self.alive);
             let winners = self
                 .thalamus
@@ -165,7 +165,7 @@ impl Brain {
             if winners.is_empty() { break; }
             self.instantiate_and_flush_create_wave(winners, &mut patterns, &mut created_in_wave);
         }
-        !created_in_wave.is_empty()
+        created_in_wave.into_iter().collect()
     }
 
     /// Instantiate all disjoint `winners` locally on `Board` (0 ops), prune covered edges from surviving
@@ -229,12 +229,34 @@ impl Brain {
         }
     }
 
-    /// Collect all uncovered standing board edges and group them by exact structural `(a_stack, b_stack, offset)`.
-    fn collect_candidate_patterns(&self) -> Vec<CandidatePattern> {
+    /// Collect uncovered standing board edges (all board edges on wave 1, or only edges touching
+    /// `frontier` activations newly elected in the previous wave) grouped by structural `Relation`.
+    fn collect_candidate_patterns(&self, frontier: Option<&[ActivationId]>) -> Vec<CandidatePattern> {
 
-        // Group identical uncovered standing edges into `CandidatePattern` proposals.
+        // On follow-up waves, only edges touching newly elected Calls can have gained qualifying patterns.
         let mut grouped: FxHashMap<Relation, (Vec<EdgeId>, bool)> = FxHashMap::default();
-        for edge in self.board.edges.values() {
+        if let Some(activation_ids) = frontier {
+            let frontier_edges = self.board.get_activations_edges(activation_ids);
+            self.group_uncovered_edges(frontier_edges.into_iter(), &mut grouped);
+        }
+        else {
+            self.group_uncovered_edges(self.board.edges.values(), &mut grouped);
+        }
+        grouped
+            .into_iter()
+            .map(|(relation, (edge_ids, same_channel))| CandidatePattern { relation, edge_ids, same_channel })
+            .collect()
+    }
+
+    /// Group uncovered edges from `edges` into `grouped` by exact structural `(a_stack, b_stack, offset)`.
+    fn group_uncovered_edges<'a>(
+        &self,
+        edges: impl Iterator<Item = &'a Edge>,
+        grouped: &mut FxHashMap<Relation, (Vec<EdgeId>, bool)>,
+    ) {
+
+        // Build structural `Relation` keys for uncovered standing edges and record their edge IDs and channel match.
+        for edge in edges {
             if !self.is_edge_uncovered(edge) { continue; }
             let relation = Self::build_relation_from_edge(edge);
             let same_channel = self.has_same_channel(edge.top_a().neuron_id, edge.top_b().neuron_id);
@@ -243,10 +265,6 @@ impl Brain {
                 .and_modify(|(edge_ids, _)| edge_ids.push(edge.id))
                 .or_insert_with(|| (vec![edge.id], same_channel));
         }
-        grouped
-            .into_iter()
-            .map(|(relation, (edge_ids, same_channel))| CandidatePattern { relation, edge_ids, same_channel })
-            .collect()
     }
 
     /// Whether both top neurons of an edge belong to the same declared channel.
@@ -283,8 +301,9 @@ impl Brain {
         let negated_offset = relation.offset.negated();
         let mut edge_ids = Vec::new();
 
-        // Keep every active edge that can pass oriented relation matching in forward or reversed order.
-        for edge in self.board.edges.values() {
+        // Inspect only the shorter `top_neuron_edges` bucket and keep edges matching in either orientation.
+        for &edge_id in self.board.candidate_edge_ids_for_pair(neuron_a_id, neuron_b_id) {
+            let Some(edge) = self.board.edge(edge_id) else { continue; };
             let top_a_id = edge.top_a().neuron_id;
             let top_b_id = edge.top_b().neuron_id;
             let matches_forward =
@@ -292,9 +311,10 @@ impl Brain {
             let matches_reverse =
                 top_a_id == neuron_b_id && top_b_id == neuron_a_id && edge.offset == negated_offset;
             if matches_forward || matches_reverse {
-                edge_ids.push(edge.id);
+                edge_ids.push(edge_id);
             }
         }
+        edge_ids.sort_unstable();
         edge_ids
     }
 

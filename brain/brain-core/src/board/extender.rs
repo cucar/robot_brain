@@ -437,6 +437,8 @@ impl Board {
         // Resolve which endpoint(s) were covered, clear stale matches, and push `chain` onto those stack(s).
         let Some((a_new, b_new)) = self.prepare_covered_edge_lift(edge_id, slot_by_activation_id) else { return; };
         let Some(edge) = self.edges.get_mut(&edge_id) else { return; };
+        let old_top_a = edge.top_a().neuron_id;
+        let old_top_b = edge.top_b().neuron_id;
         if let Some(sa) = a_new {
             edge.a_stack.push(sa);
             edge.a_stack.extend_from_slice(ancestors);
@@ -445,19 +447,23 @@ impl Board {
             edge.b_stack.push(sb);
             edge.b_stack.extend_from_slice(ancestors);
         }
+        let new_top_a = edge.top_a().neuron_id;
+        let new_top_b = edge.top_b().neuron_id;
 
         // Absorb the edge if both ends now pass through any Call in `chain`.
         let depth_a = chain.iter().position(|id| edge.a_stack.contains_activation(*id));
         let depth_b = chain.iter().position(|id| edge.b_stack.contains_activation(*id));
         if let (Some(da), Some(db)) = (depth_a, depth_b) {
+            self.unindex_top_neuron_pair(edge_id, old_top_a, old_top_b);
             self.absorb_extended_edge(edge_id, call_id, chain[da.max(db)], extended);
             return;
         }
 
-        // Otherwise notify both stacks and index `edge_id` under every newly pushed Call in `chain`.
+        // Otherwise notify both stacks, retarget `top_neuron_edges`, and index `edge_id` under `chain`.
         let other_stack = if a_new.is_some() { &edge.b_stack } else { &edge.a_stack };
         extended.lifted_peers.extend(other_stack.iter().map(|frame| (edge_id, frame.activation_id)));
         extended.lifted_peers.extend(chain.iter().map(|&cid| (edge_id, cid)));
+        self.retarget_edge_top_neurons(edge_id, old_top_a, old_top_b, new_top_a, new_top_b);
         self.index_edge_for_activations(edge_id, chain);
     }
 

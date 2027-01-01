@@ -11,7 +11,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::types::{FunctionReview, JoinNeuronScan, PendingSupportQuery, UpdateEvidence};
-use crate::board::Edge;
+use crate::board::Board;
 use crate::core::Offset;
 use crate::dictionary::Relation;
 use crate::storage::{
@@ -251,7 +251,7 @@ impl Thalamus {
         reviews: Vec<FunctionReview>,
         h: usize,
         mut remaining_budget: usize,
-        board_edges: &[&Edge],
+        board: &Board,
     ) -> FunctionEditEffects {
 
         // Skip completely when nothing was reviewed on this frame.
@@ -269,10 +269,10 @@ impl Thalamus {
 
         // Step 3c: commit chosen edits across columns (0 ops on quiet frames).
         let mut effects = FunctionEditEffects::default();
-        self.commit_leave_edits(leave_edits, board_edges, &mut effects);
-        self.commit_split_edits(split_edits, h, &mut remaining_budget, board_edges, &mut effects);
-        self.commit_inline_merge_edits(merge_edits, board_edges, &mut effects);
-        self.commit_join_edits(join_edits, board_edges, &mut effects);
+        self.commit_leave_edits(leave_edits, board, &mut effects);
+        self.commit_split_edits(split_edits, h, &mut remaining_budget, board, &mut effects);
+        self.commit_inline_merge_edits(merge_edits, board, &mut effects);
+        self.commit_join_edits(join_edits, board, &mut effects);
         effects
     }
 
@@ -282,13 +282,13 @@ impl Thalamus {
         split_edits: Vec<(NeuronId, crate::dictionary::Function, usize)>,
         h: usize,
         remaining_budget: &mut usize,
-        board_edges: &[&Edge],
+        board: &Board,
         effects: &mut FunctionEditEffects,
     ) {
 
         // Apply each non-overlapping split while decrementing the remaining neuron budget.
         for (interneuron_id, old_def, cut_idx) in split_edits {
-            self.execute_cut_split(interneuron_id, &old_def, cut_idx, h, remaining_budget, board_edges, effects);
+            self.execute_cut_split(interneuron_id, &old_def, cut_idx, h, remaining_budget, board, effects);
         }
     }
 
@@ -296,13 +296,13 @@ impl Thalamus {
     fn commit_inline_merge_edits(
         &mut self,
         merge_edits: Vec<super::types::PreparedInlineMerge>,
-        board_edges: &[&Edge],
+        board: &Board,
         effects: &mut FunctionEditEffects,
     ) {
 
         // Execute each validated non-overlapping splice and record its parent growth and child retirement.
         for prepared in merge_edits {
-            let event = self.commit_prepared_inline_merge(prepared, board_edges);
+            let event = self.commit_prepared_inline_merge(prepared, board);
             effects.mutated.push(event.parent_id);
             effects.retired.push(event.child_id);
             effects.extended_interneurons.push(event.parent_id);

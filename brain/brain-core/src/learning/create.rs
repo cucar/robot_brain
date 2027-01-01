@@ -26,15 +26,11 @@ struct CreateWaveFlushTask {
 }
 
 impl Thalamus {
-    /// Op 1 of a `Create` wave: sort `patterns` by priority and measure uncovered `>= 3.0` co-occurrence
-    /// counts, `function_index` hits, and stripped self-duplicates across `top_a` and `top_b` in 1 op.
-    pub(crate) fn measure_create_patterns(
-        &mut self,
-        patterns: &mut [CandidatePattern],
-    ) -> Vec<CreatePatternEvidence> {
+    /// Op 1 of a `Create` wave: measure uncovered `>= 3.0` co-occurrence counts, `function_index` hits,
+    /// and stripped self-duplicates across `top_a` and `top_b` for all `patterns` in 1 parallel op.
+    pub(crate) fn measure_create_patterns(&mut self, patterns: &[CandidatePattern]) -> Vec<CreatePatternEvidence> {
 
-        // Sort descending by creation priority and dispatch all pattern queries in 1 parallel op.
-        patterns.sort_by(Self::compare_pattern_priority);
+        // Dispatch all pattern queries in 1 parallel op (only surviving patterns are sorted afterward).
         if patterns.is_empty() { return Vec::new(); }
         let reversed: Vec<Relation> = patterns.iter().map(|pattern| pattern.relation.reversed()).collect();
         let tasks = self.group_create_query_tasks(patterns, &reversed);
@@ -323,18 +319,6 @@ impl Thalamus {
             index += 1;
             keep
         });
-    }
-
-    /// Compare two standing edge patterns in descending creation priority order:
-    /// (1) highest `standing_count`, (2) same-channel preference, and (3) older relation first.
-    fn compare_pattern_priority(a: &CandidatePattern, b: &CandidatePattern) -> Ordering {
-
-        // Sort higher standing count and same-channel patterns first, breaking ties by older relation.
-        b.edge_ids
-            .len()
-            .cmp(&a.edge_ids.len())
-            .then_with(|| b.same_channel.cmp(&a.same_channel))
-            .then_with(|| Self::compare_relation_age(&a.relation, &b.relation))
     }
 
     /// Compare two valid survivors in descending priority: `(standing_count, same_channel, support, age)`.

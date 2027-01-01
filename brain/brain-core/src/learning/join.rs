@@ -8,7 +8,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::types::{
     FunctionReview, JoinCandidate, JoinCollectionContext, JoinEligibility, JoinNeuronScan, UpdateEvidence,
 };
-use crate::board::Edge;
+use crate::board::Board;
 use crate::core::{EdgeSnapshot, NeuronStack, Offset};
 use crate::dictionary::{Function, Relation};
 use crate::storage::{FunctionEditEffects, FunctionIndexUpdate, Neuron, Observation, Thalamus};
@@ -196,18 +196,19 @@ impl Thalamus {
         context.candidates
     }
 
-    /// Gather `(observation_id, edge_pos)` references from uncovered `neuron.edge_index` partitions
-    /// whose O(1) entry count can mathematically achieve positive Join gain, sorted chronologically.
+    /// Gather `(observation_id, edge_pos)` references from `neuron.join_candidate_keys` whose O(1)
+    /// entry count can mathematically achieve positive Join gain, sorted chronologically.
     fn collect_promising_outside_edges(
         neuron: &Neuron,
         context: &JoinCollectionContext,
         eligibility: &JoinEligibility,
     ) -> Vec<(ObservationId, usize)> {
 
-        // Prune partitions in O(1) before opening any observation or building any `Relation`.
+        // Prune candidate partitions in O(1) before opening any observation or building any `Relation`.
         let mut edge_refs: Vec<(ObservationId, usize)> = Vec::new();
-        for ((covered_by, phase_a, top_b_neuron_id, offset), index_data) in &neuron.edge_index {
-            if covered_by.is_some() { continue; }
+        for key in &neuron.join_candidate_keys {
+            let (_, phase_a, top_b_neuron_id, offset) = key;
+            let Some(index_data) = neuron.edge_index.get(key) else { continue; };
             let direct_entries = index_data.len();
             let back_ok = Self::partition_can_win_end(
                 neuron,
@@ -235,12 +236,65 @@ impl Thalamus {
             );
             if !back_ok && !front_ok { continue; }
             Self::append_partition_edge_positions(neuron, index_data, &mut edge_refs);
+            if *top_b_neuron_id == context.interneuron_id {
+                Self::append_singleton_cycle_partners(neuron, context, offset, back_ok, front_ok, &mut edge_refs);
+            }
         }
 
         // Sort chronologically by `(observation_id, edge_pos)` so candidate tie-breaking matches history order.
         edge_refs.sort_unstable();
         edge_refs.dedup();
         edge_refs
+    }
+
+    /// When a self-neighbor (`top_b == interneuron_id`) partition qualifies for cycle closing, also emit
+    /// any `len == 1` partner partition (which is omitted from `join_candidate_keys`) for exact parity.
+    fn append_singleton_cycle_partners(
+        neuron: &Neuron,
+        context: &JoinCollectionContext,
+        offset: &Offset,
+        back_ok: bool,
+        front_ok: bool,
+        edge_refs: &mut Vec<(ObservationId, usize)>,
+    ) {
+
+        // Check back-end and front-end partner keys and append only `len == 1` partitions not visited directly.
+        if back_ok && context.front_neuron_id != context.interneuron_id {
+            Self::append_singleton_partner_partition(
+                neuron,
+                context.back_phase,
+                context.front_neuron_id,
+                offset,
+                edge_refs,
+            );
+        }
+        if front_ok && context.back_neuron_id != context.interneuron_id {
+            Self::append_singleton_partner_partition(
+                neuron,
+                context.front_phase,
+                context.back_neuron_id,
+                offset,
+                edge_refs,
+            );
+        }
+    }
+
+    /// Append `(observation_id, edge_pos)` entries from `(None, attach_phase, partner_id, offset)` when its length is 1.
+    fn append_singleton_partner_partition(
+        neuron: &Neuron,
+        attach_phase: PhaseId,
+        partner_id: NeuronId,
+        offset: &Offset,
+        edge_refs: &mut Vec<(ObservationId, usize)>,
+    ) {
+
+        // Skip missing partitions or `len >= 2` partitions already visited via `join_candidate_keys`.
+        let Some(partner_data) = neuron.edge_index.get(&(None, attach_phase, partner_id, offset.clone())) else {
+            return;
+        };
+        if partner_data.len() == 1 {
+            Self::append_partition_edge_positions(neuron, partner_data, edge_refs);
+        }
     }
 
     /// True when an uncovered `edge_index` partition (plus its cycle-closing partner partition, if any)
@@ -290,9 +344,10 @@ impl Thalamus {
     ) {
 
         // Locate each surviving indexed edge inside its observation's edge list.
+        let sorted_by_id = neuron.function.is_none();
         for (observation_id, edge_id, _) in index_data.iter() {
             let Some(observation) = neuron.find_observation(observation_id) else { continue; };
-            let Some(edge_pos) = observation.edges.iter().position(|edge| edge.edge_id == edge_id) else {
+            let Some(edge_pos) = Neuron::find_observation_edge_pos(&observation.edges, edge_id, sorted_by_id) else {
                 continue;
             };
             out.push((observation_id, edge_pos));
@@ -961,19 +1016,19 @@ impl Thalamus {
         }
     }
 
-    /// Commit ALL winning `Join` edits, their `board_edges` matching, and their `FunctionIndexUpdate`s
+    /// Commit ALL winning `Join` edits, their indexed `board` matching, and their `FunctionIndexUpdate`s
     /// together in **1 single parallel op**.
     pub(super) fn commit_join_edits(
         &mut self,
         winners: Vec<(NeuronId, Function, JoinCandidate)>,
-        board_edges: &[&Edge],
+        board: &Board,
         effects: &mut FunctionEditEffects,
     ) {
 
         // Precompute `FunctionIndexUpdate`s for every winner and batch all installs + updates into 1 op.
         if winners.is_empty() { return; }
         let tasks = self.build_join_commit_tasks(winners, effects);
-        let outputs = self.dispatch(tasks, |neuron, task| Self::run_join_commit_task(neuron, task, board_edges));
+        let outputs = self.dispatch(tasks, |neuron, task| Self::run_join_commit_task(neuron, task, board));
         let mut board_matches: Vec<FunctionMatches> = outputs.into_iter().flatten().collect();
         board_matches.sort_unstable_by_key(|entry| entry.interneuron_id);
         effects.function_matches.extend(board_matches);
@@ -1054,16 +1109,16 @@ impl Thalamus {
     fn run_join_commit_task(
         neuron: &mut Neuron,
         task: JoinCommitTask,
-        board_edges: &[&Edge],
+        board: &Board,
     ) -> Option<FunctionMatches> {
 
-        // Apply `index_updates` first, then install `winner` and match `board_edges` on the winning interneuron.
+        // Apply `index_updates` first, then install `winner` and match `board` on the winning interneuron.
         if !task.index_updates.is_empty() {
             neuron.apply_function_index_updates(task.index_updates);
         }
         let winner = task.winner?;
         Self::install_join_winner_on_neuron(neuron, winner);
-        let (function, matches) = neuron.refresh_edge_matches(board_edges);
+        let (function, matches) = neuron.refresh_edge_matches_from_board(board);
         Some(FunctionMatches { interneuron_id: neuron.id, function, matches })
     }
 
