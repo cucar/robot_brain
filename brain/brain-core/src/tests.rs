@@ -693,10 +693,10 @@ fn test_votes_normalize_by_mean_magnitude_and_weigh_by_evidence() {
         let tallies = brain.thalamus.neuron(holder).unwrap().summarize_consequences(0, 1);
         tallies.into_iter().find(|t| t.target.read_neuron() == Some(target)).map(|t| (t.count, t.total, t.abs_total))
     };
-    assert_eq!(tally(&brain, a0, act0), Some((2, 8.0, 8.0)));
-    assert_eq!(tally(&brain, a0, act1), Some((1, -1.0, 1.0)));
-    assert_eq!(tally(&brain, b0, act0), Some((1, -1.0, 1.0)));
-    assert_eq!(tally(&brain, b0, act1), Some((1, 0.5, 0.5)));
+    assert_eq!(tally(&brain, a0, act0), Some((2.0, 8.0, 8.0)));
+    assert_eq!(tally(&brain, a0, act1), Some((1.0, -1.0, 1.0)));
+    assert_eq!(tally(&brain, b0, act0), Some((1.0, -1.0, 1.0)));
+    assert_eq!(tally(&brain, b0, act1), Some((1.0, 0.5, 0.5)));
 
     // Each voter alone: its best action, output with its mean reward in reward units.
     let said = teach_lesson(&mut brain, dims, (Some(0), None), None).expect("a0 votes");
@@ -762,12 +762,12 @@ fn test_a_call_weighs_its_height_against_a_base_voter() {
     assert_eq!(height, 1);
     let q = brain.find_base_neuron(dim, letter_bucket('q'));
     let act1 = brain.find_base_neuron(act, 1);
-    let read = |holder: NeuronId, holder_phase: PhaseId| -> (u32, f64, f64, u32) {
+    let read = |holder: NeuronId, holder_phase: PhaseId| -> (f64, f64, f64, f64) {
         let tallies = brain.thalamus.neuron(holder).unwrap().summarize_consequences(holder_phase, 1);
-        let count: u32 = tallies.iter().map(|t| t.count).sum();
+        let count: f64 = tallies.iter().map(|t| t.count).sum();
         let magnitude: f64 = tallies.iter().map(|t| t.abs_total).sum();
         let one = tallies.iter().find(|t| t.target.read_neuron() == Some(act1)).expect("action 1 was observed");
-        (one.count, one.total / one.count as f64, magnitude / count as f64, count)
+        (one.count, one.total / one.count, magnitude / count, count)
     };
 
     // The Call at this phase saw action 1 pay +1 every time; the q saw it pay -1 every time, and at least as often.
@@ -775,7 +775,7 @@ fn test_a_call_weighs_its_height_against_a_base_voter() {
     let (q_count, q_mean, q_scale, _) = read(q, 0);
     assert_eq!((call_mean, call_scale), (1.0, 1.0));
     assert_eq!((q_mean, q_scale), (-1.0, 1.0));
-    assert!(q_count >= call_count && call_count > 0, "q {q_count}, Call {call_count}");
+    assert!(q_count >= call_count && call_count > 0.0, "q {q_count}, Call {call_count}");
 
     // The Call weighs sqrt(count) * (1 + 1), the q sqrt(count) * (1 + 0): action 1 wins on the Call's height.
     // On evidence alone the q would outweigh the Call or tie it, and action 0 would win.
@@ -1336,9 +1336,9 @@ fn test_a_call_votes_across_unseen_frames_at_a_share_that_falls_with_its_gap() {
 
         // Its share is what its observations give the action, times 1 / (gap + 1).
         let tallies = brain.thalamus.neuron(outer).unwrap().summarize_consequences(cover.phase_id, fno + 1 - cover.pos[0]);
-        let seen: u32 = tallies.iter().map(|t| t.count).sum();
+        let seen: f64 = tallies.iter().map(|t| t.count).sum();
         let named = tallies.iter().find(|t| t.target.read_neuron() == Some(brain.find_base_neuron(act, bucket))).unwrap().count;
-        let expected = named as f64 / seen as f64 / (gap + 1) as f64;
+        let expected = named / seen / (gap + 1) as f64;
         assert!((said.share - expected).abs() < 1e-12, "share {} against {expected}", said.share);
     }
 }
@@ -1385,13 +1385,13 @@ fn test_silence_is_recorded_and_outvotes_a_stale_action_only_under_the_nothing_p
         show(&mut brain, false, false);
 
         // What a go holds two frames on: the tap of the long stretch once, and under Nothing the silence four times.
-        let two_on: Vec<(ConsequenceTarget, u32)> =
+        let two_on: Vec<(ConsequenceTarget, f64)> =
             brain.thalamus.neuron(go).unwrap().summarize_consequences(0, 2).into_iter().map(|t| (t.target, t.count)).collect();
         let silent = two_on.iter().find(|(target, _)| *target == ConsequenceTarget::Silent(act)).map(|(_, count)| *count);
         let tapped = two_on.iter().find(|(target, _)| target.read_neuron() == Some(tap)).map(|(_, count)| *count);
-        assert_eq!(tapped, Some(1));
+        assert_eq!(tapped, Some(1.0));
         match action {
-            ActionPolicy::Nothing => assert_eq!(silent, Some(4)),
+            ActionPolicy::Nothing => assert_eq!(silent, Some(4.0)),
             ActionPolicy::LeastBad => {
                 assert_eq!(silent, None);
                 let rewards = brain.thalamus.neuron(go).unwrap().history.iter().flat_map(|o| o.rewards.iter());
@@ -1480,8 +1480,8 @@ fn test_a_call_that_expects_silence_silences_the_activations_under_it() {
 
     // The b holds a rewarded tap for the frame after, and more often than silence.
     let of_b = brain.thalamus.neuron(b).unwrap().summarize_consequences(0, 1);
-    let taps = of_b.iter().find(|t| t.target.read_neuron() == Some(tap)).map_or(0, |t| t.count);
-    let silences = of_b.iter().find(|t| t.target == ConsequenceTarget::Silent(act)).map_or(0, |t| t.count);
+    let taps = of_b.iter().find(|t| t.target.read_neuron() == Some(tap)).map_or(0.0, |t| t.count);
+    let silences = of_b.iter().find(|t| t.target == ConsequenceTarget::Silent(act)).map_or(0.0, |t| t.count);
     assert!(taps > silences, "taps {taps}, silences {silences}");
 
     // The Call speaks in the action dimension, so the b and the a under it are silent: one voter, and nothing is output.
@@ -1827,4 +1827,77 @@ fn test_full_lifecycle_parity_across_regions_and_columns() {
     let baseline = run_full_lifecycle_signature(1, 1);
     assert!(baseline.3 > 0, "expected retirements during regime shifts");
     assert_eq!(run_full_lifecycle_signature(2, 4), baseline, "2x4 lifecycle differed from 1x1 baseline");
+}
+
+#[test]
+/// Neighbor-weighted inference lets neuron `A` disambiguate `A+B -> digit 1` from `A+C -> digit 2`
+/// before any `AB` or `AC` interneuron is compressed (`< 3` sightings each).
+fn test_neighbor_weighted_inference_disambiguates_shared_context() {
+
+    // Build a 1D spatial event channel (`A`, `B`, `C`) and a digit action channel (`0..3`).
+    let dims = activation_dimensions(2, &[("x", 2)]);
+    let mut brain = Brain::new(32, Policy::events_to_actions(), 1, 1, true, dims);
+    let sym_ch = brain.declare_channel("sym", Some(("symbol", 3)), None, &[1]);
+    let dig_ch = brain.declare_channel("digit", None, Some(("digit", 3)), &[]);
+    let sym_dim = brain.channels[sym_ch as usize].event.unwrap();
+    let dig_dim = brain.channels[dig_ch as usize].action.unwrap();
+    let (a, b, c) = (
+        brain.find_base_neuron(sym_dim, 0),
+        brain.find_base_neuron(sym_dim, 1),
+        brain.find_base_neuron(sym_dim, 2),
+    );
+    let (d1, d2) = (brain.find_base_neuron(dig_dim, 1), brain.find_base_neuron(dig_dim, 2));
+
+    // Teach `(A@0, B@1) -> digit 1` twice and `(A@0, C@1) -> digit 2` twice (below compression threshold 3).
+    let pairs = [(1u32, 1u32), (2u32, 2u32), (1u32, 1u32), (2u32, 2u32)];
+    for (neighbor_bucket, digit_bucket) in pairs {
+        brain.reset_context();
+        brain.process_frame(
+            &[
+                Input { neuron_dimension: sym_dim, bucket: 0, pos: Position::from_slice(&[0, 0]) },
+                Input { neuron_dimension: sym_dim, bucket: neighbor_bucket, pos: Position::from_slice(&[0, 1]) },
+            ],
+            Vec::new(),
+        );
+        brain.process_frame(
+            &[Input { neuron_dimension: dig_dim, bucket: digit_bucket, pos: Position::zero() }],
+            vec![Reward { reward: 1.0, channels: vec![dig_ch], frames: 1 }],
+        );
+    }
+    assert!(brain.get_dictionary_entries().is_empty(), "expected no compressed function at 2 sightings");
+
+    // Directly query `A` conditioned on `B` vs `C`: `A` itself overwhelmingly prefers digit 1 with `B` and digit 2 with `C`.
+    let right_offset = Offset::from_slice(&[0, 1]);
+    let neuron_a = brain.thalamus.neuron(a).unwrap();
+    let with_b = neuron_a.summarize_consequences_weighted(0, 1, None, &[(b, right_offset.clone())]);
+    let with_c = neuron_a.summarize_consequences_weighted(0, 1, None, &[(c, right_offset)]);
+    let b_d1 = with_b.iter().find(|s| s.target.read_neuron() == Some(d1)).map_or(0.0, |s| s.count);
+    let b_d2 = with_b.iter().find(|s| s.target.read_neuron() == Some(d2)).map_or(0.0, |s| s.count);
+    let c_d1 = with_c.iter().find(|s| s.target.read_neuron() == Some(d1)).map_or(0.0, |s| s.count);
+    let c_d2 = with_c.iter().find(|s| s.target.read_neuron() == Some(d2)).map_or(0.0, |s| s.count);
+    assert!(b_d2 > 0.0 && b_d1 >= 2.0 * b_d2 - 1e-9, "expected A+B to prefer d1 without zeroing d2 ({b_d1} vs {b_d2})");
+    assert!(c_d1 > 0.0 && c_d2 >= 2.0 * c_d1 - 1e-9, "expected A+C to prefer d2 without zeroing d1 ({c_d2} vs {c_d1})");
+
+    // Verify end-to-end frozen inference picks digit 1 for `(A, B)` and digit 2 for `(A, C)`.
+    brain.learning = false;
+    brain.reset_context();
+    let out_ab = brain.process_frame(
+        &[
+            Input { neuron_dimension: sym_dim, bucket: 0, pos: Position::from_slice(&[0, 0]) },
+            Input { neuron_dimension: sym_dim, bucket: 1, pos: Position::from_slice(&[0, 1]) },
+        ],
+        Vec::new(),
+    );
+    assert_eq!(out_ab.iter().find(|o| o.neuron_dimension == dig_dim).map(|o| o.bucket), Some(1));
+
+    // Confirm `(A, C)` infers digit 2 cleanly under the same frozen brain.
+    brain.reset_context();
+    let out_ac = brain.process_frame(
+        &[
+            Input { neuron_dimension: sym_dim, bucket: 0, pos: Position::from_slice(&[0, 0]) },
+            Input { neuron_dimension: sym_dim, bucket: 2, pos: Position::from_slice(&[0, 1]) },
+        ],
+        Vec::new(),
+    );
+    assert_eq!(out_ac.iter().find(|o| o.neuron_dimension == dig_dim).map(|o| o.bucket), Some(2));
 }

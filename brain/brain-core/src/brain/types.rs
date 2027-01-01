@@ -60,7 +60,7 @@ pub(crate) struct Proposal {
     pub(crate) neuron_dimension: NeuronDimensionId,
     pub(crate) pos: Position,
     pub(crate) bucket: Option<u32>,
-    pub(crate) count: u32,
+    pub(crate) count: f64,
     pub(crate) total: f64,
     pub(crate) abs_total: f64,
 }

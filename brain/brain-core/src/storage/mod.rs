@@ -23,5 +23,6 @@ pub use relation_index_data::RelationIndexData;
 pub use thalamus::Thalamus;
 pub use types::{
     Consequence, ConsequenceWrite, DecommissionOutcome, FunctionEditEffects, FunctionIndexUpdate, HistoryRewrite,
-    InlineMergeEvent, LeaveCandidate, NeuronFacts, Observation, RecognitionOp, SplitCandidate, UpdateSupportQuery,
+    InferQuery, InlineMergeEvent, LeaveCandidate, NeuronFacts, Observation, RecognitionOp, SplitCandidate,
+    UpdateSupportQuery,
 };

@@ -109,11 +109,12 @@ The key boundary is **strict separation between `Board` and `Thalamus`**:
    - Retires every empty interneuron on `self.ledger` with no activation left on `Board`, scrubs it from `used_by`
      parents (cascading if a parent empties), and calls `Neuron::forget_neurons` across living neurons.
 7. **`infer`** (`brain/selection.rs` → `Board` → `Thalamus`):
-   - Gathers eligible voters in `0 <= age < T` and their `covered_by` chains from `Board`, reads live outcome
-     tallies from `Thalamus::tally_outcomes`, silences covered activations where any covering ancestor proposes,
-     tallies weighted ballots per `(neuron_dimension, position)`, resolves one winner per dimension (applying
-     dynamic untried-action exploration when all action estimates are negative), and stashes the winners in
-     `pending_weak` for the next frame.
+   - Gathers eligible voters in `0 <= age < T`, their `covered_by` chains, and each voter's live board neighbor keys
+     `C` from `Board`, reads `1 + Jaccard(C, P)` neighbor-weighted consequence summaries via the fused end-of-frame op
+     (`Neuron::summarize_consequences_weighted`, using `outcome_index` for the `1.0` base plus `edge_index` for
+     matched rows), silences covered activations where any covering ancestor proposes, tallies weighted ballots per
+     `(neuron_dimension, position)`, resolves one winner per dimension (applying dynamic untried-action exploration
+     when all action estimates are negative), and stashes the winners in `pending_weak` for the next frame.
 8. **`finish_frame`** (`brain/brain.rs`):
    - Snapshots `FrameStats` (`base_activations`, `apex_activations`, `levels`, `added`, `retired`, `neurons`,
      `patterns`, `connections` = total outcome count, `voters`, `voters_above_base`, `elapsed_ms`) and stores

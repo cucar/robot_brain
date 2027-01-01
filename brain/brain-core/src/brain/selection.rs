@@ -18,7 +18,7 @@ use rustc_hash::FxHashMap;
 use super::types::{BucketCandidate, Proposal};
 use crate::brain::{Brain, Output};
 use crate::core::Position;
-use crate::storage::{ConsequenceSummary, ConsequenceTarget, ConsequenceWrite, FunctionIndexUpdate};
+use crate::storage::{ConsequenceSummary, ConsequenceTarget, ConsequenceWrite, FunctionIndexUpdate, InferQuery};
 use crate::types::*;
 
 /// Aggregated voter ballots for the next frame, keyed by `(neuron_dimension, board_position)`.
@@ -35,7 +35,7 @@ struct ElectorateReads {
     candidates: Vec<ActivationId>,
     readers: Vec<ActivationId>,
     chain_of: FxHashMap<ActivationId, Vec<ActivationId>>,
-    reads: Vec<(NeuronId, (PhaseId, i32))>,
+    reads: Vec<InferQuery>,
 }
 
 impl Brain {
@@ -91,13 +91,17 @@ impl Brain {
             .collect();
         candidates.sort_unstable();
 
-        // Include every covering Call above each candidate so we know which dimensions it silences.
+        // Include every covering Call above each candidate and attach each reader's live board neighbors.
         let (readers, chain_of) = self.collect_covering_chains(&candidates);
-        let reads: Vec<(NeuronId, (PhaseId, i32))> = readers
+        let reads: Vec<InferQuery> = readers
             .iter()
             .filter_map(|activation_id| self.board.activation(*activation_id))
-            .map(|activation| {
-                (activation.neuron_id, (activation.phase_id, (ahead - activation.pos[0] as FrameNumber) as i32))
+            .map(|activation| InferQuery {
+                neuron_id: activation.neuron_id,
+                phase_id: activation.phase_id,
+                offset_t: (ahead - activation.pos[0] as FrameNumber) as i32,
+                covered_by: activation.covered_by.map(|state| state.neuron_id),
+                neighbors: self.board.get_activation_neighbor_keys(activation.id),
             })
             .collect();
         ElectorateReads { candidates, readers, chain_of, reads }
@@ -167,7 +171,7 @@ impl Brain {
         // Merge summaries projecting onto the same `(neuron_dimension, pos, bucket)` target.
         let Some(activation) = self.board.activation(activation_id) else { return Vec::new(); };
         let dim_count = self.activation_dimensions.len();
-        let mut merged: FxHashMap<(NeuronDimensionId, Position, Option<u32>), (u32, f64, f64)> = FxHashMap::default();
+        let mut merged: FxHashMap<(NeuronDimensionId, Position, Option<u32>), (f64, f64, f64)> = FxHashMap::default();
         for summary in summaries {
             self.record_summary_proposal(&activation.pos, dim_count, summary, ahead, &mut merged);
         }
@@ -195,7 +199,7 @@ impl Brain {
         dim_count: usize,
         summary: &ConsequenceSummary,
         ahead: FrameNumber,
-        merged: &mut FxHashMap<(NeuronDimensionId, Position, Option<u32>), (u32, f64, f64)>,
+        merged: &mut FxHashMap<(NeuronDimensionId, Position, Option<u32>), (f64, f64, f64)>,
     ) {
 
         // Silence in an action neuron dimension is proposed for the frame ahead, at zero in space.
@@ -206,7 +210,7 @@ impl Brain {
                 let pos = Position::make(dim_count, |axis| {
                     if axis == 0 { Some(ahead as i32) } else { silent_dims.has(axis).then_some(0) }
                 });
-                merged.entry((neuron_dim, pos, None)).or_insert((0, 0.0, 0.0)).0 += summary.count;
+                merged.entry((neuron_dim, pos, None)).or_insert((0.0, 0.0, 0.0)).0 += summary.count;
                 return;
             }
         };
@@ -229,7 +233,7 @@ impl Brain {
                 None
             }
         });
-        let entry = merged.entry((neuron_dim, pos, Some(target.bucket))).or_insert((0, 0.0, 0.0));
+        let entry = merged.entry((neuron_dim, pos, Some(target.bucket))).or_insert((0.0, 0.0, 0.0));
         entry.0 += summary.count;
         entry.1 += summary.total;
         entry.2 += summary.abs_total;
@@ -315,12 +319,12 @@ impl Brain {
     }
 
     /// Compute one voter's own `(total_count, symbol_count, abs_total)` per `(neuron_dimension, position)`.
-    fn compute_voter_scale(named: &[Proposal]) -> FxHashMap<(NeuronDimensionId, Position), (u32, u32, f64)> {
+    fn compute_voter_scale(named: &[Proposal]) -> FxHashMap<(NeuronDimensionId, Position), (f64, f64, f64)> {
 
         // Accumulate total observations and non-silent reward magnitude totals per `(neuron_dimension, pos)`.
-        let mut scale: FxHashMap<(NeuronDimensionId, Position), (u32, u32, f64)> = FxHashMap::default();
+        let mut scale: FxHashMap<(NeuronDimensionId, Position), (f64, f64, f64)> = FxHashMap::default();
         for proposal in named {
-            let entry = scale.entry((proposal.neuron_dimension, proposal.pos.clone())).or_insert((0, 0, 0.0));
+            let entry = scale.entry((proposal.neuron_dimension, proposal.pos.clone())).or_insert((0.0, 0.0, 0.0));
             entry.0 += proposal.count;
             if proposal.bucket.is_some() {
                 entry.1 += proposal.count;
@@ -333,7 +337,7 @@ impl Brain {
     /// Record voter counts and any untried action buckets for each key in `scale`.
     fn record_voter_participation(
         &self,
-        scale: &FxHashMap<(NeuronDimensionId, Position), (u32, u32, f64)>,
+        scale: &FxHashMap<(NeuronDimensionId, Position), (f64, f64, f64)>,
         named: &[Proposal],
         ballots: &mut BallotBox,
     ) {
@@ -342,7 +346,7 @@ impl Brain {
         for (key, &(_, symbols, _)) in scale {
             *ballots.voters_at.entry(key.clone()).or_default() += 1;
             let neuron_dim = &self.neuron_dimensions[key.0 as usize];
-            if neuron_dim.kind != NeuronKind::Action || symbols == 0 { continue; }
+            if neuron_dim.kind != NeuronKind::Action || symbols <= 0.0 { continue; }
             let untried = ballots.untried_at.entry(key.clone()).or_default();
             Self::record_untried_action_buckets(key, neuron_dim.resolution, named, untried);
         }
@@ -370,7 +374,7 @@ impl Brain {
     /// Cast one voter's silent shares and normalized/raw weighted bucket votes into `ballots`.
     fn cast_voter_proposals(
         named: &[Proposal],
-        scale: &FxHashMap<(NeuronDimensionId, Position), (u32, u32, f64)>,
+        scale: &FxHashMap<(NeuronDimensionId, Position), (f64, f64, f64)>,
         height: u32,
         recency: f64,
         ballots: &mut BallotBox,
@@ -380,16 +384,16 @@ impl Brain {
         for proposal in named {
             let key = (proposal.neuron_dimension, proposal.pos.clone());
             let (count, symbols, abs_total) = scale[&key];
-            if count == 0 || proposal.count == 0 { continue; }
+            if count <= 0.0 || proposal.count <= 0.0 { continue; }
             let Some(bucket) = proposal.bucket else {
-                *ballots.silent_share.entry(key).or_default() += proposal.count as f64 / count as f64 * recency;
+                *ballots.silent_share.entry(key).or_default() += proposal.count / count * recency;
                 continue;
             };
-            let mean = proposal.total / proposal.count as f64;
-            let mean_abs = abs_total / symbols as f64;
-            let weight = (proposal.count as f64).sqrt() * (1 + height) as f64 * recency;
+            let mean = proposal.total / proposal.count;
+            let mean_abs = abs_total / symbols;
+            let weight = proposal.count.sqrt() * (1 + height) as f64 * recency;
             let candidate = ballots.table.entry(key).or_default().entry(bucket).or_default();
-            candidate.share += proposal.count as f64 / count as f64 * recency;
+            candidate.share += proposal.count / count * recency;
             candidate.norm_weighted += weight * if mean_abs > 0.0 { mean / mean_abs } else { 0.0 };
             candidate.raw_weighted += weight * mean;
             candidate.weight_sum += weight;

@@ -2555,6 +2555,179 @@ impl Neuron {
             .map_or_else(Vec::new, |index_data| index_data.to_summaries(holder_phase))
     }
 
+    /// Summarize consequences at `(holder_phase, offset_t)` weighted by `1 + Jaccard(C, P)`
+    /// (`1 + |C ∩ P| / |C ∪ P|` over causal edges), where neuron `self` contributes `1.0` and its
+    /// neighborhood similarity adds `[0, 1]`; uses `outcome_index` for the base `1.0` weight and adds
+    /// `|C ∩ P| / |C ∪ P|` only for matched rows.
+    pub fn summarize_consequences_weighted(
+        &self,
+        holder_phase: PhaseId,
+        offset_t: i32,
+        covered_by: Option<NeuronId>,
+        neighbors: &[(NeuronId, Offset)],
+    ) -> Vec<ConsequenceSummary> {
+
+        // Fast path: skip neighbor lookup when unconditioned or no votable consequences exist here.
+        if neighbors.is_empty() || !self.outcome_index.contains_key(&(holder_phase, offset_t)) {
+            return self.summarize_consequences(holder_phase, offset_t);
+        }
+
+        // Count shared live neighbors via `edge_index`; zero matches means every row keeps exact weight `1.0`.
+        let match_counts = self.count_neighbor_edge_matches(holder_phase, covered_by, neighbors);
+        if match_counts.is_empty() {
+            return self.summarize_consequences(holder_phase, offset_t);
+        }
+        self.accumulate_weighted_consequences(holder_phase, offset_t, neighbors.len(), &match_counts)
+    }
+
+    /// Count how many distinct live `neighbors` appeared in each past observation via `self.edge_index`.
+    fn count_neighbor_edge_matches(
+        &self,
+        holder_phase: PhaseId,
+        covered_by: Option<NeuronId>,
+        neighbors: &[(NeuronId, Offset)],
+    ) -> FxHashMap<ObservationId, u32> {
+
+        // Look up each live `(neighbor_id, offset)` under uncovered history (and `covered_by` when covered).
+        let mut counts: FxHashMap<ObservationId, u32> = FxHashMap::default();
+        let mut seen_for_edge: FxHashSet<ObservationId> = FxHashSet::default();
+        for (neighbor_id, offset) in neighbors {
+            seen_for_edge.clear();
+            self.record_edge_bucket_matches(None, holder_phase, *neighbor_id, offset, &mut seen_for_edge, &mut counts);
+            if let Some(parent_id) = covered_by {
+                self.record_edge_bucket_matches(
+                    Some(parent_id),
+                    holder_phase,
+                    *neighbor_id,
+                    offset,
+                    &mut seen_for_edge,
+                    &mut counts,
+                );
+            }
+        }
+        counts
+    }
+
+    /// Increment `counts[observation_id]` once per distinct observation in `self.edge_index` for one neighbor edge.
+    fn record_edge_bucket_matches(
+        &self,
+        covered_by: Option<NeuronId>,
+        holder_phase: PhaseId,
+        neighbor_id: NeuronId,
+        offset: &Offset,
+        seen_for_edge: &mut FxHashSet<ObservationId>,
+        counts: &mut FxHashMap<ObservationId, u32>,
+    ) {
+
+        // Look up the matching `edge_index` partition and credit each observation at most once per neighbor.
+        let Some(data) = self.edge_index.get(&(covered_by, holder_phase, neighbor_id, offset.clone())) else {
+            return;
+        };
+        for &(observation_id, _, _) in data.entries() {
+            if seen_for_edge.insert(observation_id) {
+                *counts.entry(observation_id).or_default() += 1;
+            }
+        }
+    }
+
+    /// Aggregate `1 + Jaccard(C, P)`-weighted `ConsequenceSummary` entries by starting from the
+    /// indexed `1.0` baseline and adding `|C ∩ P| / |C ∪ P|` over causal edges for matched rows.
+    fn accumulate_weighted_consequences(
+        &self,
+        holder_phase: PhaseId,
+        offset_t: i32,
+        neighbor_count: usize,
+        match_counts: &FxHashMap<ObservationId, u32>,
+    ) -> Vec<ConsequenceSummary> {
+
+        // Seed every `(target, offset)` summary with the exact `1.0` baseline from `outcome_index`.
+        let (mut summaries, mut index_of) = self.seed_base_weighted_summaries(holder_phase, offset_t);
+
+        // Sort matched observations by `ObservationId` so floating-point accumulation order is deterministic.
+        let mut matched: Vec<(ObservationId, u32)> = match_counts.iter().map(|(&id, &count)| (id, count)).collect();
+        matched.sort_unstable_by_key(|&(observation_id, _)| observation_id);
+
+        // Add each matched observation's causal Jaccard similarity `|C ∩ P| / |C ∪ P|` onto its baseline `1.0`.
+        let max_causal_t = offset_t - 1;
+        for (observation_id, matches) in matched {
+            let Some(row) = self.find_observation(observation_id) else { continue; };
+            if row.rewards.is_empty() { continue; }
+            let matches_usize = matches as usize;
+            let past_count = row
+                .edges
+                .iter()
+                .filter(|edge| edge.offset[0] <= max_causal_t)
+                .count()
+                .max(matches_usize);
+            let union = neighbor_count + past_count - matches_usize;
+            let jaccard = matches_usize as f64 / union as f64;
+            self.accumulate_weighted_row_consequences(
+                &row.rewards,
+                holder_phase,
+                offset_t,
+                jaccard,
+                &mut summaries,
+                &mut index_of,
+            );
+        }
+        summaries.sort_by(|a, b| (a.target, &a.offset).cmp(&(b.target, &b.offset)));
+        summaries
+    }
+
+    /// Read all indexed consequence summaries at `(holder_phase, offset_t)` and build a lookup index
+    /// by `(target, offset)`.
+    fn seed_base_weighted_summaries(
+        &self,
+        holder_phase: PhaseId,
+        offset_t: i32,
+    ) -> (Vec<ConsequenceSummary>, FxHashMap<(ConsequenceTarget, Offset), usize>) {
+
+        // Index each baseline summary's slot for O(1) matched-row updates.
+        let summaries = self.summarize_consequences(holder_phase, offset_t);
+        let mut index_of: FxHashMap<(ConsequenceTarget, Offset), usize> =
+            FxHashMap::with_capacity_and_hasher(summaries.len(), Default::default());
+        for (position, summary) in summaries.iter().enumerate() {
+            index_of.insert((summary.target, summary.offset.clone()), position);
+        }
+        (summaries, index_of)
+    }
+
+    /// Merge one observation row's matching votable consequences into `summaries` scaled by `weight`.
+    fn accumulate_weighted_row_consequences(
+        &self,
+        rewards: &[Consequence],
+        holder_phase: PhaseId,
+        offset_t: i32,
+        weight: f64,
+        summaries: &mut Vec<ConsequenceSummary>,
+        index_of: &mut FxHashMap<(ConsequenceTarget, Offset), usize>,
+    ) {
+
+        // Accumulate weighted count, reward sum, and reward-magnitude sum per `(target, offset)`.
+        for consequence in rewards {
+            let matches_query = consequence.holder_phase == holder_phase
+                && consequence.offset[0] == offset_t
+                && Self::is_votable_target(consequence.target, self.base_neuron_count);
+            if !matches_query { continue; }
+            let key = (consequence.target, consequence.offset.clone());
+            let at = *index_of.entry(key).or_insert_with(|| {
+                summaries.push(ConsequenceSummary {
+                    holder_phase,
+                    target: consequence.target,
+                    offset: consequence.offset.clone(),
+                    count: 0.0,
+                    total: 0.0,
+                    abs_total: 0.0,
+                });
+                summaries.len() - 1
+            });
+            let summary = &mut summaries[at];
+            summary.count += weight;
+            summary.total += weight * consequence.reward;
+            summary.abs_total += weight * consequence.reward.abs();
+        }
+    }
+
     /// Number of recorded consequences held across the `H` observations in O(1).
     #[inline]
     pub fn count_outcomes(&self) -> usize {
@@ -2591,14 +2764,14 @@ impl Neuron {
                     holder_phase: consequence.holder_phase,
                     target: consequence.target,
                     offset: consequence.offset.clone(),
-                    count: 0,
+                    count: 0.0,
                     total: 0.0,
                     abs_total: 0.0,
                 });
                 summaries.len() - 1
             });
             let summary = &mut summaries[at];
-            summary.count += 1;
+            summary.count += 1.0;
             summary.total += consequence.reward;
             summary.abs_total += consequence.reward.abs();
         }

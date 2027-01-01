@@ -49,11 +49,11 @@ Each frame, the machine:
    onto live activations' `H`-bounded observations (`Observation.rewards`).
 5. **Prunes & decommissions (`prune_outside`, `decommission_neurons`):** drops activations and edges outside the
    sliding board window `(T, X, Y, …)` and retires empty interneurons once no activations remain on the board.
-6. **Infers & outputs (`infer`, `finish_frame`):** reads live reward outcomes from apex voters (with covered
-   children falling through only where no covering call speaks), resolves one winner per dimension (normalized
-   reward estimate with dynamic exploration for actions, voter share for events), stashes weak predictions for the
-   next frame, and outputs the winners. The world executes the actions and reports what ran, what was observed,
-   and what it earned.
+6. **Infers & outputs (`infer`, `finish_frame`):** reads `1 + Jaccard` live-neighborhood-weighted reward outcomes from
+   apex voters (with covered children falling through only where no covering call speaks), resolves one winner per
+   dimension (evidence-, height-, and recency-weighted normalized reward estimate with dynamic exploration for actions,
+   voter share for events), stashes weak predictions for the next frame, and outputs the winners. The world executes
+   the actions and reports what ran, what was observed, and what it earned.
 
 ## Quick Start
 
@@ -99,7 +99,14 @@ runnable commands, expected output, and the benchmarks it holds.
 - **[Shape Demos](docs/demos/shape-demos.md)** — lines, squares, and a 2 and a 3 on a grid of pixels.
 - **[Tap Demos](docs/demos/tap-demos.md)** — tap while go, then done: an action taught with rewards.
 
-Every demo runs on included data with no API key.
+Text, shape, and tap demos run out of the box. Large datasets (MNIST and stock histories) are not stored in the
+repository so clones stay fast — both download free with no API key:
+- **MNIST:** downloads automatically when running benchmarks, or via `node apps/mnist/jobs/download.js`.
+- **Stocks (daily `1D`):** download via Yahoo Finance and build the aligned CSVs (see [Downloading Stock Data](docs/demos/stock-demos.md#downloading-stock-data)):
+  ```bash
+  node apps/stocks/jobs/download-yahoo.js --timeframe 1D --start 2005-01-01 --end 2026-05-13
+  node apps/stocks/jobs/setup.js --timeframe 1D --start 2005-01-01 --end 2026-05-13
+  ```
 
 ## Benchmarks
 
@@ -114,8 +121,10 @@ The runner builds the Node addon, runs each benchmark's job (listed in `apps/ben
 from what it printed, and compares its result lines with the saved stdout: `same` or `different` per benchmark, with
 its run time; it exits non-zero where any differs. `--record` saves each run's output as the expected one; `--flag`
 passes a flag to every job. The MNIST benchmarks read the data from `apps/mnist/data`, downloading it there if it is
-missing. Every benchmark gives the same output on every run: nothing in the brain reads the clock or a random number
-into a result.
+missing. The real-history stock benchmarks read daily data from `apps/stocks/data/1D` — download it first with
+`download-yahoo.js` + `setup.js` (see [Downloading Stock Data](docs/demos/stock-demos.md#downloading-stock-data)).
+Every benchmark gives the same output on every run: nothing in the brain reads the clock or a random number into a
+result.
 
 ## Architecture
 
@@ -186,6 +195,9 @@ over. A frame reports one value per dimension the world fires, and rewards are s
 | Job | Description |
 |-----|-------------|
 | `apps/stocks/jobs/test.js` | Trading on real daily history, one channel per stock, with a trader |
+| `apps/stocks/jobs/download-yahoo.js` | Downloads free ~21-year daily (`1D`) stock bars from Yahoo Finance (no API key) |
+| `apps/stocks/jobs/download-alpaca.js` | Downloads stock bars (including intraday timeframes) from Alpaca |
+| `apps/stocks/jobs/setup.js` | Builds aligned per-symbol CSV training files from downloaded JSON bars |
 | `apps/stocks/jobs/multi-channel-test.js` | Several stocks on a lap that repeats (by default KGC, GLD and SPY, 12 bars, 20 laps) |
 | `apps/stocks/jobs/synthetic-extended-test.js` | One stock, KGC, on its 12-bar lap |
 | `apps/stocks/jobs/synthetic-cycle-test.js` | One stock on the six-bar lap +1 −2 −3 +2 +3 −1 |
@@ -321,7 +333,7 @@ app. It is not part of the brain core; the brain has no DB dependency.
 
 Take a backup, push it through MySQL, pull it back out, and verify the rehydrated
 brain reproduces the exact same result. Uses the 3-stock sequence config (`KGC,GOLD,SPY`
-with `--volume`) — Episode 1 ends at `$34,272,371.06` net profit (`891` functions).
+with `--volume`) — Episode 1 ends at `$30,100,947.23` net profit (`891` functions).
 
 ```bash
 # 1. Run one episode and save the brain (and board context)
@@ -335,7 +347,7 @@ Remove-Item -Recurse -Force apps/stocks/jobs/test/backups/roundtrip
 node apps/db/export.js apps/stocks/jobs/test/backups/roundtrip
 
 # 4. Load the round-tripped backup and run another episode — produces the exact same
-#    result as loading directly from disk before MySQL ($517,648,747.26, 10375 trades, 1456 functions)
+#    result as loading directly from disk before MySQL ($405,017,381.59, 10361 trades, 1456 functions)
 node apps/stocks/jobs/test.js --symbols KGC,GOLD,SPY --volume --load-brain roundtrip --load-context roundtrip
 ```
 

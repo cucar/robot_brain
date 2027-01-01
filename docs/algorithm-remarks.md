@@ -391,22 +391,38 @@ taking that action, conditioned on nothing else — a habit. It votes like any a
 reward; when context matters, a function naming the action beside its events covers it and speaks with a sharper
 estimate, and when the habit pays on its own, it stays.
 
-**On R47 — why per-voter normalization and equal weight replace share-weighted raw averages.** Two mathematical
-flaws break naive share-weighted averaging of raw rewards:
+**On R46 — why `1 + Jaccard(C, P)` neighbor weighting needs no free parameters and never drops rows.** Before
+compression binds a recurring co-occurrence `(A, B)` into a dedicated Call, neuron `A` holds observations from both
+`(A, B)` and `(A, C)` in its `H` ring. Weighting each past observation `i` by `w_i = 1 + |C ∩ P_i| / |C ∪ P_i|` over
+causal edges (`edge.offset_t <= offset_t - 1`) gives neuron `self` a fixed `1.0` baseline and adds `[0, 1]` from its
+live neighborhood overlap:
+1. **Zero free parameters:** Self and neighborhood share equal `[0, 1]` scale with no tunable temperature or `beta`.
+2. **No zero weights / no shrunk voter evidence:** Every observation retains weight `>= 1.0`, so sparse matches on
+   dense graphs (like multi-stock boards with ~20 neighbors per day) never discard history or crush busy voters'
+   `sqrt(count)` relative to sparse voters.
+3. **Noise resilience on dense graphs:** A single coincidental neighbor match out of 20 adds only `~0.026` (`1.026`
+   vs `1.0`), whereas an exact contextual match (`A+B` vs `A+C`) doubles the observation's weight (`2.0` vs `1.0`).
+4. **O(matched observations) fast path:** Because the baseline `1.0` sum is already stored in `outcome_index`, only
+   historical observations sharing at least one live neighbor edge via `edge_index` need to be visited.
+
+**On R47 — why per-voter `mean |r|` normalization and `sqrt(count) · (1 + height) · recency` weighting replace
+share-weighted raw averages.** Two mathematical flaws break naive share-weighted averaging of raw rewards:
 1. **Self-muting of avoided actions:** Weighting a voter's estimate of action `a` by `share_a = count_a /
    total_count` conflates *how often the voter picked `a`* with *how much to trust its estimate of `a`*. A smart
    voter that learns to avoid a losing action drives `share_a → 0`, muting its own negative warning until a
-   coarser voter hijacks `a`. Giving every voter equal weight removes self-muting.
+   coarser voter hijacks `a`. Weighting by `sqrt(count_a) · (1 + height) · recency` scales smoothly with evidence,
+   abstraction level, and recency without self-muting rare negative warnings.
 2. **Coarse-magnitude override:** When an older multi-frame Call and a fresh uncovered base activation both vote
    on `f + 1` (un-nested, so `R48` does not silence the base), a coarse voter with large average swings (`±2.4%`)
    can swamp a specific voter's exact smaller-magnitude reward (`±0.5%`). Normalizing each voter's action means
-   by its own `max |r|` in that dimension (`[-1, +1]`) preserves reward ratios within one voter while preventing
+   by its own weighted `mean |r|` in that dimension preserves reward ratios within one voter while preventing
    scale mismatches across voters.
 
-**On R47 — why hierarchy rank is not a hard override.** Letting a higher Call unconditionally override a lower
-activation regardless of estimate lets compression override reward (violating R34): a high Call with a negative
+**On R47 — why height is a smooth factor, not a hard override.** Letting a higher Call unconditionally override a
+lower activation regardless of estimate lets compression override reward (violating R34): a high Call with a negative
 estimate would beat an un-nested voter with a strong positive estimate. Where a Call *does* cover an activation,
-`R48` already silences that covered activation; un-nested voters meet on normalized estimates alone.
+`R48` already silences that covered activation; un-nested voters meet via `(1 + height)` alongside evidence and
+recency on normalized estimates.
 
 **On R48 — why speaking falls through a covering Call, and when it stops.** A newly created interneuron names a
 situation its covered children were already in, so until it accumulates outcomes of its own in a dimension,

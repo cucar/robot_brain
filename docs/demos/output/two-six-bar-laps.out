@@ -10,10 +10,10 @@ CYCLE 6 | neurons 11 | functions 3 | highest call level in the cycle 3 | the dic
 CYCLE 7 | neurons 11 | functions 3 | highest call level in the cycle 3 | the dictionary last changed at frame 16 | right A 100.00%, B 100.00%
 CYCLE 8 | neurons 11 | functions 3 | highest call level in the cycle 3 | the dictionary last changed at frame 16 | right A 100.00%, B 100.00%
 CYCLE 9 | neurons 11 | functions 3 | highest call level in the cycle 3 | the dictionary last changed at frame 16 | right A 100.00%, B 100.00%
-CYCLE 10 | neurons 11 | functions 3 | highest call level in the cycle 3 | the dictionary last changed at frame 16 | right A 100.00%, B 83.33%
+CYCLE 10 | neurons 11 | functions 3 | highest call level in the cycle 3 | the dictionary last changed at frame 16 | right A 100.00%, B 100.00%
 CYCLE 11 | neurons 11 | functions 3 | highest call level in the cycle 3 | the dictionary last changed at frame 16 | right A 100.00%, B 100.00%
 CYCLE 12 | neurons 11 | functions 3 | highest call level in the cycle 3 | the dictionary last changed at frame 16 | right A 100.00%, B 100.00%
-CYCLE 13 | neurons 11 | functions 3 | highest call level in the cycle 3 | the dictionary last changed at frame 16 | right A 100.00%, B 100.00%
+CYCLE 13 | neurons 11 | functions 3 | highest call level in the cycle 3 | the dictionary last changed at frame 16 | right A 100.00%, B 83.33%
 CYCLE 14 | neurons 11 | functions 3 | highest call level in the cycle 3 | the dictionary last changed at frame 16 | right A 100.00%, B 100.00%
 CYCLE 15 | neurons 11 | functions 3 | highest call level in the cycle 3 | the dictionary last changed at frame 16 | right A 100.00%, B 100.00%
 CYCLE 16 | neurons 11 | functions 3 | highest call level in the cycle 3 | the dictionary last changed at frame 16 | right A 100.00%, B 100.00%
@@ -62,7 +62,7 @@ inference A: right 175 of 179 | every bar right from cycle 4
   A cycle 28: RRRRRR
   A cycle 29: RRRRRR
   A cycle 30: RRRRRR
-inference B: right 167 of 179 | every bar right from cycle 11
+inference B: right 167 of 179 | every bar right from cycle 14
   B cycle  1: -WRWWW
   B cycle  2: WRWWWW
   B cycle  3: RWRWRR
@@ -72,10 +72,10 @@ inference B: right 167 of 179 | every bar right from cycle 11
   B cycle  7: RRRRRR
   B cycle  8: RRRRRR
   B cycle  9: RRRRRR
-  B cycle 10: WRRRRR
+  B cycle 10: RRRRRR
   B cycle 11: RRRRRR
   B cycle 12: RRRRRR
-  B cycle 13: RRRRRR
+  B cycle 13: WRRRRR
   B cycle 14: RRRRRR
   B cycle 15: RRRRRR
   B cycle 16: RRRRRR

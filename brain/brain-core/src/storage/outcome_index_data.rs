@@ -97,7 +97,7 @@ impl ConsequenceIndexData {
                 holder_phase,
                 target: *target,
                 offset: offset.clone(),
-                count,
+                count: count as f64,
                 total,
                 abs_total: abs_total.max(0.0),
             })

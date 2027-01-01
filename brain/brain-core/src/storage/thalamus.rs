@@ -15,7 +15,8 @@ use super::region::Region;
 use crate::core::Offset;
 use crate::dictionary::{Function, Relation};
 use crate::storage::{
-    ConsequenceSummary, ConsequenceWrite, FunctionIndexUpdate, HistoryRewrite, Neuron, NeuronFacts, Registry,
+    ConsequenceSummary, ConsequenceWrite, FunctionIndexUpdate, HistoryRewrite, InferQuery, Neuron, NeuronFacts,
+    Registry,
 };
 use crate::types::*;
 
@@ -25,7 +26,7 @@ use crate::types::*;
 struct EndOfFrameTask {
     consequence_writes: Vec<ConsequenceWrite>,
     index_updates: Vec<FunctionIndexUpdate>,
-    infer_queries: Vec<(usize, PhaseId, i32)>,
+    infer_queries: Vec<(usize, InferQuery)>,
 }
 
 pub struct Thalamus {
@@ -429,7 +430,7 @@ impl Thalamus {
         consequence_tasks: Vec<(NeuronId, Vec<ConsequenceWrite>)>,
         pre_decommission_version: usize,
         decommission_updates: Vec<(NeuronId, Vec<FunctionIndexUpdate>)>,
-        infer_reads: Vec<(NeuronId, (PhaseId, i32))>,
+        infer_reads: Vec<InferQuery>,
     ) -> Vec<Vec<ConsequenceSummary>> {
 
         // Bucket consequence writes, decommission index updates, and inference queries per living neuron.
@@ -462,7 +463,7 @@ impl Thalamus {
         &self,
         consequence_tasks: Vec<(NeuronId, Vec<ConsequenceWrite>)>,
         decommission_updates: Vec<(NeuronId, Vec<FunctionIndexUpdate>)>,
-        infer_reads: Vec<(NeuronId, (PhaseId, i32))>,
+        infer_reads: Vec<InferQuery>,
     ) -> Vec<(NeuronId, EndOfFrameTask)> {
 
         // Seed buckets from consequence tasks, then attach decommission index updates and inference queries.
@@ -509,16 +510,16 @@ impl Thalamus {
     /// Attach inference consequence queries onto living neuron buckets for `execute_end_of_frame_op`.
     fn attach_end_of_frame_infers(
         &self,
-        infer_reads: Vec<(NeuronId, (PhaseId, i32))>,
+        infer_reads: Vec<InferQuery>,
         tasks: &mut Vec<(NeuronId, EndOfFrameTask)>,
         index_of: &mut FxHashMap<NeuronId, usize>,
     ) {
 
-        // Record each `(query_index, phase_id, offset_t)` onto its owning neuron's bucket.
-        for (query_index, (neuron_id, (phase_id, offset_t))) in infer_reads.into_iter().enumerate() {
-            if !self.registry.is_alive(neuron_id) { continue; }
-            let bucket = Self::end_of_frame_bucket(neuron_id, tasks, index_of);
-            bucket.infer_queries.push((query_index, phase_id, offset_t));
+        // Record each `(query_index, InferQuery)` onto its owning neuron's bucket.
+        for (query_index, query) in infer_reads.into_iter().enumerate() {
+            if !self.registry.is_alive(query.neuron_id) { continue; }
+            let bucket = Self::end_of_frame_bucket(query.neuron_id, tasks, index_of);
+            bucket.infer_queries.push((query_index, query));
         }
     }
 
@@ -573,11 +574,19 @@ impl Thalamus {
             neuron.apply_function_index_updates(task.index_updates);
         }
 
-        // Read inference consequence summaries on the scrubbed history and report any net count change.
+        // Read neighbor-weighted inference consequence summaries on the scrubbed history.
         let summaries = task
             .infer_queries
             .into_iter()
-            .map(|(query_index, phase, offset_t)| (query_index, neuron.summarize_consequences(phase, offset_t)))
+            .map(|(query_index, query)| {
+                let summary = neuron.summarize_consequences_weighted(
+                    query.phase_id,
+                    query.offset_t,
+                    query.covered_by,
+                    &query.neighbors,
+                );
+                (query_index, summary)
+            })
             .collect();
         let delta = neuron.outcome_count as isize - before as isize;
         if delta != 0 {

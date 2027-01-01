@@ -58,7 +58,7 @@ node apps/shapes/jobs/shapes.js teach23 30
 | | |
 |---|---|
 | the 2 said 2 | 27 of 30 rounds |
-| the 3 said 3 | 27 of 30 rounds |
+| the 3 said 3 | 28 of 30 rounds |
 | with learning off, the 2 without its digit | says 2 |
 | with learning off, the 3 without its digit | says 3 |
 | functions at the end | 13 |

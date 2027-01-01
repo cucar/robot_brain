@@ -92,13 +92,16 @@ earned (R31, R33). Each frame, alive activations on the apex infer from their ne
 covered activations falling through where no covering call speaks (R48). If an inference names an interneuron, it
 expands down to base symbols (R28) and is matched against what stood (R49).
 
-In each action dimension, every voter normalizes its per-action average rewards by its own `max |reward|` in that
-dimension and casts one equal vote per action. The action with the highest unweighted mean wins if it is `>= 0.0`.
-If every candidate is negative, dynamic exploration picks the first untried action (R47, R37). In each event
-dimension, the event with the largest voter share wins, and reward is not read. That is the whole of it: **act on
-the best normalized estimate you hold, for the situation you are actually in.** *(Higher-level interneuron
-inference, expansion, and matching — §7.2 and §8.1–§8.3 — are still under construction. Generalization via
-variables and scaling relations is proposed separately in [proposals/generalization.md](proposals/generalization.md).)*
+In each action dimension, every voter first aggregates its `H` observations weighted by live-neighborhood Jaccard
+similarity (`1 + |C ∩ P| / |C ∪ P|`, zero free parameters), normalizes its per-action weighted mean rewards by its
+own weighted mean reward magnitude `mean |reward|` in that dimension, and casts a vote weighted by
+`sqrt(weighted_count) · (1 + height) · recency` (where `recency = 1 / (gap + 1)`). The action with the highest
+weighted normalized estimate wins if it is `>= 0.0`. If every candidate is negative, dynamic exploration picks the
+first untried action (R47, R37). In each event dimension, the event with the largest recency-scaled voter share wins,
+and reward is not read. That is the whole of it: **act on the best context-weighted normalized estimate you hold, for
+the situation you are actually in.** *(Higher-level interneuron inference, expansion, and matching — §7.2 and
+§8.1–§8.3 — are still under construction. Generalization via variables and scaling relations is proposed separately in
+[proposals/generalization.md](proposals/generalization.md).)*
 
 **Inference does not inhibit.** What is inferred covers nothing. Only a call recognized at the present covers, and
 only what has happened (D54, R40). An action is chosen by observation rewards, never by a function: a function
@@ -1656,39 +1659,59 @@ learns of the outcome only what actually happened (R32).
 > (base targets directly at `offset_t = age + 1`, and interneuron targets expanded down to base symbols at `f + 1`
 > via R28/R49 once higher-level expansion is in place). Because outcomes are read from `H` `Observation`s, newly
 > created or extended Calls vote with up-to-date rewards.
+>
+> **Neighborhood-weighted observation summaries (`1 + Jaccard`, zero free parameters).** When a voter reads its
+> neuron's `H` `Observation`s at `(phase_id, offset_t)`, it passes its live board neighborhood `C` (the sorted
+> distinct `(neighbor_neuron_id, offset)` pairs of its active edges on the board). Each historical observation `i`
+> holding consequences at `(phase_id, offset_t)` is weighted by:
+>
+> $$w_i = 1 + \frac{|C \cap P_i|}{|C \cup P_i|} \in [1, 2]$$
+>
+> where $P_i$ is the set of causal edges (`edge.offset_t <= offset_t - 1`) recorded on observation `i` (with the
+> fraction taken as `0` whenever $C \cap P_i = \emptyset$, so an unconditioned voter or one with no matching
+> historical neighbor falls back cleanly to exact weight `1.0` per observation). Neuron `self` always contributes
+> `1.0` (so no observation receives zero weight and no history is discarded), while observations whose past
+> neighborhood matches the live board neighborhood receive up to `2×` weight—disambiguating shared context (e.g.
+> `A` beside `B` vs. `A` beside `C`) before compression merges them into separate Calls, with zero free parameters.
 
-> **R47 — Resolution.** One winner per base dimension per position at `f + 1`, action and event alike, with no
-> hierarchy rank bias. Every voter meets on normalized estimate (actions) or share (events) alone.
+> **R47 — Resolution.** One winner per base dimension per position at `f + 1`, action and event alike. Each voter `v`
+> summarizes its `1 + Jaccard`-weighted observations (`count_v,a = Σ w_i`, `total_v,a = Σ w_i r_i`,
+> `abs_total_v,a = Σ w_i |r_i|`), with board recency `recency_v = 1 / (gap_v + 1)` where `gap_v = frame_no -
+> latest_covered_frame(v) >= 0`.
 >
-> **An action dimension resolves by unweighted mean of per-voter normalized estimates:**
-> 1. **Per-voter `max |r|` normalization:** For each voter `v` with outcomes in action dimension `d` at `(phase_id,
->    offset_t = age + 1)`, let `S_v = max |r|` be the largest single reward magnitude across `v`'s individual entries
->    in dimension `d` at that `(phase_id, offset)` within `H`. Normalize each observed action `a`'s mean reward as:
+> **An action dimension resolves by evidence-, height-, and recency-weighted normalized estimates:**
+> 1. **Per-voter `mean |r|` normalization:** For each voter `v` with outcomes in action dimension `d` at `(phase_id,
+>    offset_t = age + 1)`, let `mean_abs_v = (Σ_a abs_total_v,a) / (Σ_a count_v,a)` be the voter's weighted mean
+>    reward magnitude across non-silent observations in dimension `d`. Normalize each observed action `a`'s weighted
+>    mean reward `mean_v,a = total_v,a / count_v,a` as:
 >
->    $$\hat{e}_{v,a} = \frac{\text{mean}(r_{v,a})}{S_v} \in [-1, +1]$$
+>    $$\hat{e}_{v,a} = \frac{\text{mean}_{v,a}}{\text{mean\_abs}_v}$$
 >
->    (or `0.0` if `S_v == 0`). This preserves reward ratios within one voter, keeps noisy voters near `0`, and stops
->    coarse voters with large swings from drowning out specific voters with smaller exact rewards.
-> 2. **Equal weight per voter (no `share` weighting on action estimates):** For each candidate base action `a`
->    observed by at least one voter, its combined estimate is the **unweighted mean** of $\hat{e}_{v,a}$ across all
->    voters `V_a` that observed `a`:
+>    (or `0.0` if `mean_abs_v == 0`). This preserves reward ratios within one voter and stops coarse voters with large
+>    swings from drowning out specific voters with smaller exact rewards.
+> 2. **Evidence-, height-, and recency-weighted ballots:** Each voter `v` casts a ballot on observed action `a` with
+>    weight:
 >
->    $$E(a) = \frac{1}{|V_a|} \sum_{v \in V_a} \hat{e}_{v,a}$$
+>    $$W_{v,a} = \sqrt{\text{count}_{v,a}} \cdot (1 + \text{height}_v) \cdot \text{recency}_v$$
 >
->    Every voter carries weight `1` on `a` regardless of how rarely it picked `a`, so avoiding a losing action never
->    self-mutes a voter's warning. Per-voter `share` (`count_a / total_count_v`) is accumulated strictly for
->    tie-breaking and event dimensions.
+>    For each candidate base action `a` observed by at least one voter, its combined normalized estimate is:
+>
+>    $$E(a) = \frac{\sum_{v \in V_a} W_{v,a} \, \hat{e}_{v,a}}{\sum_{v \in V_a} W_{v,a}}$$
+>
+>    (with raw weighted mean `Σ W_{v,a} mean_v,a / Σ W_{v,a}` and recency-scaled `share_v,a = (count_v,a /
+>    total_count_v) · recency_v` accumulated for tie-breaking, event dimensions, and silence comparison under `D51`).
 > 3. **Winner selection, dynamic `R37`, and `D51`:**
->    - If the highest combined estimate `max_a E(a) >= 0.0`, output that action (ties go to larger accumulated share,
->      then older/lower action bucket).
+>    - If the highest combined estimate `max_a E(a) >= 0.0`, output that action (ties go to larger raw weighted mean,
+>      then larger accumulated share, then older/lower action bucket).
 >    - If **every** observed candidate has `E(a) < 0.0` and any voter in that dimension still has an **untried**
 >      base action, output the first untried base action in declared alphabet order (`R37`).
 >    - Otherwise (every voter has tried every action and all `E(a) < 0.0`), follow `D51` (least bad or nothing).
 >
-> **An event dimension resolves by share of voters.** Every base event named by voters' `Observation`s is a
-> candidate. Each voter splits one vote across the events it observed at `(phase_id, offset_t = age + 1)` by count
-> (`share = count / total_count`). **The candidate with the largest accumulated share is output** (R40; ties go to
-> the older/lower event bucket). Reward is not read for event dimensions.
+> **An event dimension resolves by recency-scaled share of voters.** Every base event named by voters' `Observation`s
+> is a candidate. Each voter splits its recency-scaled vote across the events it observed at `(phase_id, offset_t =
+> age + 1)` by weighted count (`share = (count / total_count) · recency`). **The candidate with the largest
+> accumulated share is output** (R40; ties go to the older/lower event bucket). Reward is not read for event
+> dimensions.
 
 > **D51 — Action policy.** Declared once for the machine, as the alphabet and the neighborhood policy are (D1,
 > D50): what an action dimension outputs when every candidate in it carries a negative combined estimate (R47) and

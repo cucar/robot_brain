@@ -1513,9 +1513,9 @@ LASTEP image 996 (digit 6) | calls on the apex 3 | bare pixels on the apex 0 | l
 LASTEP image 997 (digit 0) | calls on the apex 4 | bare pixels on the apex 0 | levels 4
 LASTEP image 998 (digit 3) | calls on the apex 4 | bare pixels on the apex 0 | levels 4
 LASTEP image 999 (digit 6) | calls on the apex 4 | bare pixels on the apex 0 | levels 3
-EPISODE 1 | dictionary changed | functions 261 | right 232/1000 | calls on the apex per image 3.8
+EPISODE 1 | dictionary changed | functions 261 | right 231/1000 | calls on the apex per image 3.8
 NEVERCALLED 0 of 261
-  train: 1000 images | spoke 999 | right 232 (23.2% of all, 23.2% of spoken) | lessons 1000 | apex/image 4.2 | neurons 273 functions 261
+  train: 1000 images | spoke 999 | right 231 (23.1% of all, 23.1% of spoken) | lessons 1000 | apex/image 4.2 | neurons 273 functions 261
   dictionary by (relations, nodes, cycle, has interneuron): {(1, 1, true, true): 14, (1, 2, false, true): 243, (2, 2, true, true): 1, (2, 3, false, true): 3}
     #58(thread): #15@p2(l0)→#1@p0(l0)[+0,+0,+1] ; #1@p0(l0)→#47@p1(l0)[+0,+0,+1]
     #127(thread): #23@p2(l0)→#40@p0(l0)[+0,+1,+1] ; #40@p0(l0)→#65@p1(l0)[+0,+0,+1]

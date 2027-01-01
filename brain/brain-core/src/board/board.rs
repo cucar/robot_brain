@@ -974,6 +974,26 @@ impl Board {
         edges
     }
 
+    /// Return deduplicated `(neighbor_top_neuron_id, oriented_offset)` keys for all active edges touching `activation_id`.
+    pub fn get_activation_neighbor_keys(&self, activation_id: ActivationId) -> Vec<(NeuronId, Offset)> {
+
+        // Extract oriented `(far_top_neuron, offset)` pairs directly from indexed edges without allocating snapshots.
+        let Some(edge_ids) = self.activation_edges.get(&activation_id) else { return Vec::new(); };
+        let mut neighbors = Vec::with_capacity(edge_ids.len());
+        for &edge_id in edge_ids {
+            let Some(edge) = self.edge(edge_id) else { continue; };
+            if edge.a_stack.contains_activation(activation_id) {
+                neighbors.push((edge.top_b().neuron_id, edge.offset.clone()));
+            }
+            else if edge.b_stack.contains_activation(activation_id) {
+                neighbors.push((edge.top_a().neuron_id, edge.offset.negated()));
+            }
+        }
+        neighbors.sort_unstable();
+        neighbors.dedup();
+        neighbors
+    }
+
     /// For every active edge touching `activation_id`, return each activation sitting on the opposite
     /// stack paired with that edge oriented outward from that neighbor.
     pub fn get_neighbor_edges(&self, activation_id: ActivationId) -> Vec<(ActivationId, EdgeSnapshot)> {

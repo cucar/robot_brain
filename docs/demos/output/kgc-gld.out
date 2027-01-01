@@ -2,24 +2,24 @@ two: 10 cycles of 12 bars
   KGC moves per cycle: DUDUDUUDUDUU
   GLD moves per cycle: UDDDDDDUDDUU
 CYCLE 1 | neurons 10 | functions 2 | highest call level in the cycle 1 | the dictionary last changed at frame 9 | right KGC 60.00%, GLD 60.00%
-CYCLE 2 | neurons 12 | functions 4 | highest call level in the cycle 2 | the dictionary last changed at frame 22 | right KGC 75.00%, GLD 66.67%
-CYCLE 3 | neurons 12 | functions 4 | highest call level in the cycle 2 | the dictionary last changed at frame 22 | right KGC 91.67%, GLD 75.00%
-CYCLE 4 | neurons 14 | functions 6 | highest call level in the cycle 3 | the dictionary last changed at frame 46 | right KGC 75.00%, GLD 91.67%
-CYCLE 5 | neurons 14 | functions 6 | highest call level in the cycle 4 | the dictionary last changed at frame 58 | right KGC 100.00%, GLD 83.33%
+CYCLE 2 | neurons 12 | functions 4 | highest call level in the cycle 2 | the dictionary last changed at frame 22 | right KGC 58.33%, GLD 66.67%
+CYCLE 3 | neurons 12 | functions 4 | highest call level in the cycle 2 | the dictionary last changed at frame 22 | right KGC 83.33%, GLD 75.00%
+CYCLE 4 | neurons 14 | functions 6 | highest call level in the cycle 3 | the dictionary last changed at frame 46 | right KGC 91.67%, GLD 91.67%
+CYCLE 5 | neurons 14 | functions 6 | highest call level in the cycle 4 | the dictionary last changed at frame 58 | right KGC 91.67%, GLD 83.33%
 CYCLE 6 | neurons 15 | functions 7 | highest call level in the cycle 3 | the dictionary last changed at frame 63 | right KGC 83.33%, GLD 91.67%
-CYCLE 7 | neurons 15 | functions 7 | highest call level in the cycle 4 | the dictionary last changed at frame 82 | right KGC 100.00%, GLD 100.00%
-CYCLE 8 | neurons 16 | functions 8 | highest call level in the cycle 3 | the dictionary last changed at frame 87 | right KGC 83.33%, GLD 91.67%
+CYCLE 7 | neurons 15 | functions 7 | highest call level in the cycle 4 | the dictionary last changed at frame 82 | right KGC 91.67%, GLD 100.00%
+CYCLE 8 | neurons 16 | functions 8 | highest call level in the cycle 3 | the dictionary last changed at frame 87 | right KGC 75.00%, GLD 91.67%
 CYCLE 9 | neurons 16 | functions 8 | highest call level in the cycle 4 | the dictionary last changed at frame 106 | right KGC 100.00%, GLD 91.67%
 CYCLE 10 | neurons 17 | functions 9 | highest call level in the cycle 3 | the dictionary last changed at frame 111 | right KGC 83.33%, GLD 91.67%
-inference KGC: right 101 of 118 | every bar right from cycle never
+inference KGC: right 97 of 118 | every bar right from cycle never
   KGC cycle  1: --WRRWWRRRWR
-  KGC cycle  2: RWRWWRRRRRRR
-  KGC cycle  3: RRRRWRRRRRRR
-  KGC cycle  4: RRRWWRRRRRWR
-  KGC cycle  5: RRRRRRRRRRRR
+  KGC cycle  2: RWRWWRWRRRWR
+  KGC cycle  3: RRRWWRRRRRRR
+  KGC cycle  4: RRRWRRRRRRRR
+  KGC cycle  5: RRRRRRRRRRWR
   KGC cycle  6: RRRWWRRRRRRR
-  KGC cycle  7: RRRRRRRRRRRR
-  KGC cycle  8: RRRWWRRRRRRR
+  KGC cycle  7: RRRRRRRRRRWR
+  KGC cycle  8: RRRWWRRRRRWR
   KGC cycle  9: RRRRRRRRRRRR
   KGC cycle 10: RRRWWRRRRRRR
 inference GLD: right 100 of 118 | every bar right from cycle never

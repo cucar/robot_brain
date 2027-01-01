@@ -10,18 +10,18 @@ pub struct ConsequenceSummary {
     pub holder_phase: PhaseId,
     pub target: ConsequenceTarget,
     pub offset: Offset,
-    /// Number of recorded occurrences.
-    pub count: u32,
-    /// Sum of the occurrences' rewards.
+    /// Weighted occurrence count (`1.0` per observation when unconditioned).
+    pub count: f64,
+    /// Weighted sum of the occurrences' rewards.
     pub total: f64,
-    /// Sum of the occurrences' reward magnitudes.
+    /// Weighted sum of the occurrences' reward magnitudes.
     pub abs_total: f64,
 }
 
 impl ConsequenceSummary {
-    /// Mean reward across the recorded occurrences.
+    /// Weighted mean reward across the recorded occurrences.
     #[inline]
     pub fn mean(&self) -> f64 {
-        if self.count == 0 { 0.0 } else { self.total / self.count as f64 }
+        if self.count <= 0.0 { 0.0 } else { self.total / self.count }
     }
 }

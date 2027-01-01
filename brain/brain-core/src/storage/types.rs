@@ -210,3 +210,13 @@ pub enum FunctionIndexUpdate {
         depth: u32,
     },
 }
+
+/// One end-of-frame inference query routed to a voting activation's neuron with its live board neighbors.
+#[derive(Clone, Debug)]
+pub struct InferQuery {
+    pub neuron_id: NeuronId,
+    pub phase_id: PhaseId,
+    pub offset_t: i32,
+    pub covered_by: Option<NeuronId>,
+    pub neighbors: Vec<(NeuronId, Offset)>,
+}
